@@ -11,64 +11,74 @@ import { UndError } from '../errors.js';
 
 export const FLOW_VERSION = 1;
 
+/*
+ * Flows are untrusted input (a file someone hands you): the schema is strict. Unknown step
+ * types and unknown keys are rejected, strings and arrays are bounded, numbers are finite.
+ */
+const MAX_TEXT = 8192;
+const str = () => z.string().max(MAX_TEXT);
+const nonEmpty = () => z.string().min(1).max(MAX_TEXT);
+const num = () => z.number().finite();
+
 const locator = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('css'), selector: z.string().min(1), source: z.enum(['testid', 'id', 'class', 'attr']).optional() }),
-  z.object({ kind: z.literal('role'), role: z.string().min(1), name: z.string(), nth: z.number().int().min(0).optional() }),
-  z.object({ kind: z.literal('text'), text: z.string().min(1) }),
-  z.object({ kind: z.literal('path'), selector: z.string().min(1) }),
+  z.strictObject({ kind: z.literal('css'), selector: nonEmpty(), source: z.enum(['testid', 'id', 'class', 'attr']).optional() }),
+  z.strictObject({ kind: z.literal('role'), role: z.string().min(1).max(64), name: str(), nth: z.number().int().min(0).max(10_000).optional() }),
+  z.strictObject({ kind: z.literal('text'), text: nonEmpty() }),
+  z.strictObject({ kind: z.literal('path'), selector: nonEmpty() }),
 ]);
 
-const frameRef = z.object({ title: z.string().optional(), name: z.string().optional() });
+const frameRef = z.strictObject({ title: str().optional(), name: str().optional() });
 
-const target = z.object({
+const target = z.strictObject({
   /** Human-readable, e.g. `button "Sign in"`. */
-  description: z.string(),
-  role: z.string().optional(),
-  name: z.string().optional(),
+  description: str(),
+  role: str().optional(),
+  name: str().optional(),
   /** Ordered: the first is the primary locator, the rest are fallbacks used for self-healing. */
-  locators: z.array(locator),
+  locators: z.array(locator).max(32),
   /** The element lives in this iframe (matched by accessible name / title). */
   frame: frameRef.optional(),
 });
 
 const actor = z.enum(['agent', 'human']).optional();
-const note = z.string().optional();
+const note = str().optional();
+const timeoutMs = z.number().int().min(0).max(600_000).optional();
 
 const baseSteps = [
-  z.object({ type: z.literal('goto'), url: z.string().min(1), actor, note }),
-  z.object({ type: z.literal('click'), target, actor, note }),
-  z.object({ type: z.literal('fill'), target, value: z.string(), actor, note }),
-  z.object({ type: z.literal('type'), target, value: z.string(), actor, note }),
-  z.object({ type: z.literal('select'), target, values: z.array(z.string()), actor, note }),
-  z.object({ type: z.literal('press'), key: z.string().min(1), target: target.optional(), actor, note }),
-  z.object({ type: z.literal('scroll'), direction: z.enum(['up', 'down', 'left', 'right']).optional(), amount: z.number().optional(), actor, note }),
-  z.object({ type: z.literal('wait'), ms: z.number().min(0).max(600_000).optional(), text: z.string().optional(), timeoutMs: z.number().optional(), note }),
-  z.object({ type: z.literal('assert'), text: z.string().min(1), frame: frameRef.optional(), timeoutMs: z.number().optional(), note }),
-  z.object({ type: z.literal('assertUrl'), includes: z.string().min(1), note }),
+  z.strictObject({ type: z.literal('goto'), url: nonEmpty(), actor, note }),
+  z.strictObject({ type: z.literal('click'), target, actor, note }),
+  z.strictObject({ type: z.literal('fill'), target, value: str(), actor, note }),
+  z.strictObject({ type: z.literal('type'), target, value: str(), actor, note }),
+  z.strictObject({ type: z.literal('select'), target, values: z.array(str()).max(256), actor, note }),
+  z.strictObject({ type: z.literal('press'), key: z.string().min(1).max(64), target: target.optional(), actor, note }),
+  z.strictObject({ type: z.literal('scroll'), direction: z.enum(['up', 'down', 'left', 'right']).optional(), amount: num().min(-100_000).max(100_000).optional(), actor, note }),
+  z.strictObject({ type: z.literal('wait'), ms: z.number().int().min(0).max(600_000).optional(), text: str().optional(), timeoutMs, note }),
+  z.strictObject({ type: z.literal('assert'), text: nonEmpty(), frame: frameRef.optional(), timeoutMs, note }),
+  z.strictObject({ type: z.literal('assertUrl'), includes: nonEmpty(), note }),
 ] as const;
 
 const simpleStep = z.discriminatedUnion('type', [...baseSteps]);
 
 const step = z.discriminatedUnion('type', [
   ...baseSteps,
-  z.object({
+  z.strictObject({
     type: z.literal('handoff'),
-    reason: z.string(),
+    reason: str(),
     /** What the human did (informational; never replayed automatically). */
-    humanSteps: z.array(simpleStep).optional(),
+    humanSteps: z.array(simpleStep).max(1000).optional(),
     note,
   }),
 ]);
 
-const variable = z.object({ default: z.string().optional(), secret: z.boolean().optional(), description: z.string().optional() });
+const variable = z.strictObject({ default: str().optional(), secret: z.boolean().optional(), description: str().optional() });
 
-export const flowSchema = z.object({
+export const flowSchema = z.strictObject({
   version: z.literal(FLOW_VERSION),
-  name: z.string(),
-  createdAt: z.string().optional(),
-  engine: z.string().optional(),
-  vars: z.record(z.string(), variable).default({}),
-  steps: z.array(step),
+  name: z.string().max(200),
+  createdAt: z.string().max(64).optional(),
+  engine: z.string().max(64).optional(),
+  vars: z.record(z.string().regex(/^[A-Za-z_]\w{0,63}$/), variable).default({}),
+  steps: z.array(step).max(5000),
 });
 
 export type Locator = z.infer<typeof locator>;
