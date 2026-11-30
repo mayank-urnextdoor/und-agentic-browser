@@ -10,8 +10,12 @@
  *   never share cookies, storage, cache or targets. The profile is deleted afterwards.
  * - Chromium is driven over --remote-debugging-pipe: it opens no DevTools port.
  * - Every web request goes through a loopback policy proxy (see policy-proxy.ts).
- * - Client commands pass through `filterCommand` (see cdp-filter.ts); a watchdog closes
- *   any target that ends up on file:, chrome:, devtools: and similar URLs.
+ * - Client commands pass through `filterCommand` (see cdp-filter.ts): a deny-by-default
+ *   allowlist, applied identically to the root connection and every flattened session;
+ *   non-flattened sessions and `Target.sendMessageToTarget` are refused.
+ * - Downloads are denied for every browser context (and land in the profile if not).
+ * - A watchdog on private sessions (see watchdog.ts) closes any page whose target, frame
+ *   or worker ends up on file:, chrome:, devtools: and similar URLs.
  * - Token required for non-loopback binds; WebSocket upgrades carrying an `Origin`
  *   header (i.e. from a web page) are refused unless allowed; the Host header must be an
  *   IP literal, `localhost`, or an allowed name (DNS-rebinding protection).
