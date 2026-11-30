@@ -13,6 +13,7 @@
  * Lightpanda has no rendering/layout engine: no screenshots, no PDF, no layout-based
  * visibility. The router escalates to chromium for those.
  */
+import fs from 'node:fs';
 import { readEnvConfig } from '../config.js';
 import { BROWSER_UA_SUFFIX } from '../version.js';
 import type { ManagedEngineSpec } from './managed.js';
@@ -71,6 +72,8 @@ export const lightpandaFactory: EngineFactory = {
     'no CDP auth token: bound to 127.0.0.1 on a random port',
   ],
   async detect(config) {
+    const explicit = config.lightpandaBinary ?? readEnvConfig().lightpandaBinary;
+    if (explicit && !fs.existsSync(explicit)) return { available: false, detail: `UND_LIGHTPANDA_BIN points to ${explicit}, but no file was found there` };
     const loc = lightpandaBinary(config);
     if (!loc) return { available: false, detail: 'lightpanda not found (set UND_LIGHTPANDA_BIN or put lightpanda on PATH; Linux/macOS/WSL2 only)' };
     const v = binaryVersion(loc.path) ?? binaryVersion(loc.path, ['version']);
