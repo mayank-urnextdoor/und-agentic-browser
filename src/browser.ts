@@ -352,6 +352,8 @@ export class UndPage {
   private readonly browser: UndBrowser;
   private session: Session | undefined;
   private refs: Record<string, RefInfo> = {};
+  /** Document the cached `refs` describe (URL without fragment at snapshot time). */
+  private refsDoc = '';
   private initialStorage: StorageState | undefined;
   private _lastDecision: RouterDecision | undefined;
   private lastGoto: GotoOptions = {};
@@ -692,9 +694,16 @@ export class UndPage {
   private async targetInfo(target: ElementTarget | undefined): Promise<{ ref?: string; selector?: string; info?: ActionTarget }> {
     if (target === undefined) return {};
     if (typeof target !== 'string') return { selector: target.selector };
-    const live = ((await this.session?.describe(target).catch(() => null)) ?? undefined) as ActionTarget | undefined;
-    const info = live ?? (this.refs[target] as ActionTarget | undefined);
-    return { ref: target, info };
+    let failed = false;
+    const live = ((await this.session?.describe(target).catch(() => {
+      failed = true;
+      return null;
+    })) ?? undefined) as ActionTarget | undefined;
+    // The snapshot's cached RefInfo is only a fallback when describing failed, and only for the
+    // document it was taken on: refs restart at e1 on every document, so after a navigation
+    // "e5" is a different element (and `null` from describe means the ref is not there at all).
+    const cached = failed && this.refsDoc === docKey(this.session?.url() ?? '') ? (this.refs[target] as ActionTarget | undefined) : undefined;
+    return { ref: target, info: live ?? cached };
   }
 
   /** Rule of Two property B: logged-in cookies on a declared sensitive origin. */
@@ -860,12 +869,16 @@ export class UndPage {
     }
     const auditTarget = t.info ? { role: t.info.role, name: t.info.name, secret: t.info.secret } : undefined;
     const run = this.hooks.size && target !== undefined ? (s2: Session) => this.runHooks(kind, t, s2).then(() => fn(s2)) : fn;
+    const docBefore = docKey(s.url());
     try {
       const out = await this.withEscalation(kind, run);
+      // An action that navigated (link, form, script) leaves a new document: its refs are new.
+      if (docKey(this.session?.url() ?? '') !== docBefore) this.refs = {};
       await this.policy.audit({ action: kind, sessionId: this.id, outcome: 'ok', engine: this.engine, url: this.url(), ref: t.ref, selector: t.selector, target: auditTarget, valueLength: extra.valueLength, secretRef: extra.secretRef, durationMs: Date.now() - t0 });
       report('ok');
       return out;
     } catch (err) {
+      if (docKey(this.session?.url() ?? '') !== docBefore) this.refs = {};
       await this.policy.audit({ action: kind, sessionId: this.id, outcome: err instanceof PolicyViolationError ? 'blocked' : 'error', engine: this.engine, url: this.url(), ref: t.ref, selector: t.selector, target: auditTarget, valueLength: extra.valueLength, secretRef: extra.secretRef, rules: err instanceof PolicyViolationError ? [err.rule] : undefined, error: (err as Error).message, durationMs: Date.now() - t0 });
       if (err instanceof Error) err.message = this.policy.safety.secrets.scrub(err.message);
       const wrapped = wrapEngineError(kind, err);
@@ -877,8 +890,10 @@ export class UndPage {
   // ---------------------------------------------------------------- reading
 
   async snapshot(opts: SnapshotOptions = {}): Promise<Snapshot> {
-    const snap = this.scrub(await this.requireSession().snapshot(opts));
+    const session = this.requireSession();
+    const snap = countRedactions(this.scrub(await session.snapshot(opts)));
     this.refs = snap.refs;
+    this.refsDoc = docKey(session.url());
     this.noteRead(snap.text, Object.values(snap.refs).map((r) => r.href));
     this.emit('snapshot', snap);
     return snap;
@@ -1045,6 +1060,34 @@ export class UndPage {
     this.emit('close');
     this.events.removeAllListeners();
   }
+}
+
+/**
+ * The snapshot's "N secret-looking value(s) were redacted" warning counts only the values the
+ * renderer itself redacted; values the page agent already masked (password / OTP fields) and
+ * secrets scrubbed afterwards were missing from the count. Count what the agent actually gets.
+ */
+function countRedactions(snap: Snapshot): Snapshot {
+  const marker = /\[REDACTED\]/g;
+  const body = snap.text.replace(/^# - \[redacted\].*$/m, '');
+  const n = (body.match(marker) ?? []).length;
+  const w = snap.warnings.find((x) => x.kind === 'redacted');
+  if (!n || (w && w.message.startsWith(`${n} `))) return snap;
+  const message = `${n} secret-looking value(s) were redacted`;
+  if (w) {
+    const old = w.message;
+    w.message = message;
+    snap.text = snap.text.replace(`[redacted] ${old}`, `[redacted] ${message}`);
+  } else {
+    snap.warnings.push({ kind: 'redacted', message });
+  }
+  return snap;
+}
+
+/** A document's identity for the ref cache: its URL without the fragment. */
+function docKey(url: string): string {
+  const i = url.indexOf('#');
+  return i < 0 ? url : url.slice(0, i);
 }
 
 /**

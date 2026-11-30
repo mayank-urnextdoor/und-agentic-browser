@@ -5,8 +5,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { parseDocument } from '../src/engines/lite.js';
-import { buildSnapshot, createAgentState, pageAgent } from '../src/index.js';
-import type { RawSnapshot } from '../src/index.js';
+import { buildSnapshot, createAgentState, pageAgent } from '../src/advanced.js';
+import type { RawSnapshot } from '../src/advanced.js';
 import { fixture, md, raw, snap } from './qa-helpers.js';
 
 describe('snapshot: truncation priorities and budgets (en.wikipedia.org)', () => {

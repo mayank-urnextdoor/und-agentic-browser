@@ -5,6 +5,8 @@
  * replays non-interactively with `und replay --approve-origin`.
  */
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runCli } from '../src/cli/run.js';
@@ -62,6 +64,28 @@ describe.skipIf(!hasChromium)('chromium: network errors and wrapped engine error
     expect(err).toBeInstanceOf(NetworkError);
     expect((err as Error).message).toContain('net::ERR_CONNECTION_REFUSED');
     await page.close();
+  });
+
+  it('the cached RefInfo of the previous document is dropped when an action navigates', async () => {
+    const srv = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(req.url === '/b' ? '<title>B</title><button>OK</button>' : '<title>A</title><a href="/b">Next page</a>');
+    });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+    const page = await browser.newPage();
+    try {
+      await page.goto(`${base}/a`);
+      const s1 = await page.snapshot();
+      const refs = () => (page as unknown as { refs: Record<string, unknown> }).refs;
+      expect(Object.keys(refs()).length).toBeGreaterThan(0);
+      await page.click(refOf(s1, 'link', 'Next page'));
+      expect(page.url()).toBe(`${base}/b`);
+      expect(refs()).toEqual({});
+    } finally {
+      await page.close();
+      srv.close();
+    }
   });
 
   it('engine errors are UndError subclasses with a code and the original as cause', async () => {

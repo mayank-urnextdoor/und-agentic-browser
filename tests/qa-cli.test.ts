@@ -58,6 +58,10 @@ beforeAll(async () => {
     switch (u.pathname) {
       case '/robots.txt':
         return send(200, 'text/plain', 'User-agent: *\nAllow: /\n');
+      case '/shell':
+        return send(200, 'text/html', '<html><head><title>App</title><script src="/app.js"></script></head><body><div id="root">Loading...</div></body></html>');
+      case '/secrets':
+        return send(200, 'text/html', '<html><head><title>Secrets</title></head><body><main><h1>Account</h1><p>Card on file 4111 1111 1111 1111 for billing.</p><form><label>Password <input type="password" value="hunter2-secret"></label><label>OTP <input name="otp" value="123456"></label></form></main></body></html>');
       case '/ok':
         return send(200, 'text/html', '<html><head><title>OK</title></head><body><main><h1>Fine page</h1><p>Plenty of ordinary text on this page.</p></main></body></html>');
       case '/missing':
@@ -244,5 +248,19 @@ describe('CLI network errors', () => {
     expect(r.code).toBe(1);
     expect(r.err).toContain('NETWORK_ERROR');
     expect(r.err).not.toContain('POLICY_VIOLATION');
+  });
+});
+
+describe('CLI warnings', () => {
+  it('fetch prints app-shell warnings on stderr (markdown has no warnings of its own)', async () => {
+    const r = await run('fetch', `${base}/shell`, ...lite);
+    expect(r.err).toContain('und: warning: page looks like an unrendered JavaScript app shell');
+  });
+
+  it('the redaction warning counts every redacted value the agent sees', async () => {
+    const r = await run('fetch', `${base}/secrets`, ...lite, '--dump', 'snapshot');
+    const shown = (r.out.replace(/^# - \[redacted\].*$/m, '').match(/\[REDACTED\]/g) ?? []).length;
+    expect(shown).toBeGreaterThanOrEqual(3);
+    expect(r.out).toContain(`[redacted] ${shown} secret-looking value(s) were redacted`);
   });
 });

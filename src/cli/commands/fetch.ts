@@ -27,6 +27,9 @@ type Dump = (typeof DUMPS)[number];
 const WAITS = ['load', 'domcontentloaded', 'networkidle', 'commit'];
 const MODES = ['full', 'viewport', 'interactive', 'diff'];
 
+/** Snapshot warnings worth a line on stderr when the dump itself cannot show them. */
+const STDERR_WARNINGS = new Set(['app-shell', 'page-truncated', 'prompt-injection-suspect']);
+
 /** Output files with these extensions get the dump (text); anything else gets the raw bytes of a binary response. */
 const TEXT_OUTPUT = /\.(md|markdown|txt|text|json|ndjson|html?|csv|log)$/i;
 
@@ -131,6 +134,13 @@ export async function cmdFetch(args: string[], v: Values, io: CliIO): Promise<nu
     if (kind === 'pdf' && v.eval === undefined && dump !== 'json' && typeof out === 'string' && !out.trim()) {
       io.stderr.write(`und: application/pdf response has no extractable text (scanned images, encrypted, or unsupported fonts); use --output file.pdf to save it\n`);
       return httpError(nav.status) ? EXIT.HTTP : EXIT.ERROR;
+    }
+    // Markdown / text / links / HTML carry no warnings of their own: say on stderr when the page
+    // is an unrendered app shell, was truncated, or looks like a prompt-injection attempt.
+    if (v.eval === undefined && kind === 'html' && dump !== 'snapshot' && dump !== 'json') {
+      const snap = await page.snapshot({ mode: 'interactive' }).catch(() => undefined);
+      for (const w of snap?.warnings ?? []) if (STDERR_WARNINGS.has(w.kind)) io.stderr.write(`und: warning: ${w.message}
+`);
     }
     if (v.screenshot) await page.screenshot({ path: path.resolve(v.screenshot as string), fullPage: true });
     if (v.pdf) await page.pdf({ path: path.resolve(v.pdf as string) });
