@@ -144,7 +144,7 @@ describe('MCP server: tools and reading (lite)', () => {
       expect(names).toEqual(
         [
           'browser_back', 'browser_click', 'browser_close', 'browser_engine', 'browser_extract_markdown', 'browser_fill', 'browser_fill_form', 'browser_forward',
-          'browser_handoff', 'browser_hover', 'browser_links', 'browser_navigate', 'browser_press_key', 'browser_reload', 'browser_screenshot', 'browser_scroll',
+          'browser_handle_dialog', 'browser_handoff', 'browser_hover', 'browser_links', 'browser_navigate', 'browser_press_key', 'browser_reload', 'browser_screenshot', 'browser_scroll',
           'browser_select_option', 'browser_snapshot', 'browser_tabs', 'browser_type', 'browser_wait_for',
         ].sort(),
       );

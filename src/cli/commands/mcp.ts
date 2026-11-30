@@ -1,24 +1,30 @@
 /**
  * `und mcp`: run the MCP server over stdio (default) or Streamable HTTP (`--http`).
  * stdout belongs to the protocol in stdio mode: every human-readable line goes to stderr.
+ *
+ * Startup speed matters (clients wait for `initialize`): only the MCP SDK and the server's
+ * own small modules load here; the browser layer, Playwright and the policy load on the first
+ * tool call, the HTTP transport and the live view only when their flags are used.
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { parseArgs } from 'node:util';
 import type { ParseArgsConfig } from 'node:util';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { readEnvConfig } from '../../config.js';
-import { generateToken, startHttpServer } from '../../mcp/http.js';
+import type { LiveHub } from '../../live/hub.js';
+import type { LiveServer } from '../../live/server.js';
 import type { ActionSnapshot, Cap, ConfirmMode, McpServerOptions } from '../../mcp/options.js';
 import { CAPS } from '../../mcp/options.js';
-import { createMcpServer } from '../../mcp/server.js';
 import { readAuditHead } from '../../policy/audit.js';
-import { LiveHub } from '../../live/hub.js';
-import { LiveServer } from '../../live/server.js';
 import { VERSION } from '../../version.js';
 
 export interface McpIO {
   stdout: { write(s: string): unknown };
   stderr: { write(s: string): unknown };
 }
+
+/** Engines `--engine` accepts (built-ins; `auto` = router). Kept here so startup does not load the engines. */
+export const MCP_ENGINES = ['auto', 'lite', 'obscura', 'lightpanda', 'cdp', 'chromium'] as const;
 
 export const MCP_HELP = `und mcp ${VERSION} — MCP server (stdio by default)
 
@@ -27,22 +33,33 @@ Usage:
   und mcp --http [--port 8931] [options]   Streamable HTTP on http://127.0.0.1:<port>/mcp
 
 Browser:
-  --engine auto|lite|cdp|chromium     Engine (default auto, with escalation)
+  --engine <name>                     auto (default: cheapest engine first, escalates when a page needs more),
+                                      lite, obscura, lightpanda, cdp or chromium
   --no-escalate                       Never switch engines automatically
-  --headed | --headless               Show the browser window (needed for browser_handoff); default headless
+  --headed | --headless               Show a browser window (one way to make browser_handoff work); default headless
   --cdp-endpoint <url>                CDP endpoint for the cdp engine
   --timeout <seconds>                 Navigation/action timeout (default 30; 0 = no limit)
   --isolated                          Fresh cookies every run (default)
   --profile <dir>                     Persistent profile: cookies saved in <dir>/storage-state.json
   --output-dir <dir>                  Where screenshots/PDFs are saved (default: <tmp>/und-mcp-output)
 
+Human in the loop:
+  --confirm auto|token                auto (default): ask the user in the client (MCP elicitation) when it
+                                      supports it, else in the live view (with --live), else return a
+                                      single-use confirm_token for the model to relay; token: always tokens
+  --live                              Loopback live view in the user's browser: watch the pages, audit tail,
+                                      hand-offs (browser_handoff works headless) and, when the client cannot
+                                      ask, approvals. Its URL carries an access token: printed on stderr at
+                                      startup and written owner-only to <cache>/live/mcp-<pid>.url
+  --live-port N                       Live view port (default random)
+  --live-open                         Open the live view in the default browser when a hand-off or an approval
+                                      is waiting and nobody has it open
+
 Policy:
   --allowed-origins <list>            Only navigate to these origins (comma-separated; e.g. example.com,*.example.org)
   --allowed-write-origins <list>      Only act (click/fill/...) on pages from these origins
   --blocked-hosts <list>              Never visit these hosts
   --allow-private-network             Permit localhost / private IPs (SSRF protection off)
-  --confirm auto|token                auto: ask the user via MCP elicitation when the client supports it,
-                                      else return a single-use confirm_token (default); token: always tokens
   --audit <file>                      Append a redacted, hash-chained JSONL audit log (und audit verify <file>);
                                       the head hash is printed at exit (und audit verify --expect-head)
                                       (alias: --audit-log)
@@ -52,12 +69,11 @@ Policy:
   --strict-scope                      Sub-resources (scripts, XHR, images) must also be in the read scope
   --sensitive <list>                  Origins whose logged-in state is sensitive (Rule of Two), or "all" to
                                       treat the whole session as sensitive
-  --live                              Serve a loopback live view (screencast, confirmations, hand-off);
-                                      browser_handoff then works headless. --live-port N (default random)
 
 Snapshots:
   --snapshot-mode full|interactive|viewport   Mode for navigate/snapshot (default full)
-  --snapshot-max-tokens N             Token budget for returned snapshots (default 5000; 0 = unlimited)
+  --snapshot-max-tokens N             Budget for each returned snapshot, header and warnings included
+                                      (default 5000; 0 = unlimited)
   --action-snapshot diff|interactive|full|none   What actions return (default diff)
 
 Optional tools:
@@ -70,6 +86,9 @@ HTTP:
   --host <addr>                       Bind address (default 127.0.0.1; anything else is reachable from the network)
   --token <token>                     Bearer token (or UND_MCP_TOKEN); generated and printed if absent
   --allowed-http-origin <origin>      Browser Origin allowed to call the endpoint (repeatable)
+
+Environment: UND_ENGINE, UND_ALLOW_PRIVATE_NETWORK, UND_CDP_ENDPOINT, UND_HEADLESS, UND_AUDIT_LOG, UND_CACHE_DIR,
+UND_OBSCURA_BIN, UND_LIGHTPANDA_BIN, UND_MCP_TOKEN. Flags win.
 `;
 
 const OPTIONS: ParseArgsConfig['options'] = {
@@ -95,6 +114,7 @@ const OPTIONS: ParseArgsConfig['options'] = {
   sensitive: { type: 'string', multiple: true },
   live: { type: 'boolean' },
   'live-port': { type: 'string' },
+  'live-open': { type: 'boolean' },
   'snapshot-mode': { type: 'string' },
   'snapshot-max-tokens': { type: 'string' },
   'action-snapshot': { type: 'string' },
@@ -129,15 +149,6 @@ function int(name: string, v: unknown, dflt: number): number {
   return n;
 }
 
-/** Placeholder until runMcpCommand binds it to the command's stderr. */
-let liveLog: (url: string) => void = () => undefined;
-
-/** Print the live view URL (it carries an access token) for the human on stderr, never to the model. */
-function withLiveUrl<T extends { controller: { onLiveUrl: ((url: string) => void) | undefined } }>(m: T): T {
-  m.controller.onLiveUrl = (url) => liveLog(url);
-  return m;
-}
-
 /** Parse `und mcp` flags into server options + transport settings. Exported for tests. */
 export function parseMcpArgs(argv: string[]): { options: McpServerOptions; http?: { host: string; port: number; token?: string; allowedOrigins: string[] }; help: boolean } {
   let parsed;
@@ -147,16 +158,21 @@ export function parseMcpArgs(argv: string[]): { options: McpServerOptions; http?
     throw new UsageError((err as Error).message);
   }
   const v = parsed.values as Record<string, unknown>;
+  if (v.help) return { options: {}, help: true };
   if (v.headed && v.headless) throw new UsageError('use either --headed or --headless');
   if (v.profile && v.isolated) throw new UsageError('use either --profile <dir> or --isolated');
   const env = readEnvConfig();
+  const engine = (v.engine as string | undefined) ?? env.engine ?? 'auto';
+  if (!(MCP_ENGINES as readonly string[]).includes(engine)) {
+    throw new UsageError(`unknown engine "${engine}"${v.engine === undefined ? ' (from UND_ENGINE)' : ''}; use one of: ${MCP_ENGINES.join(', ')}`);
+  }
   const capsRaw = list(v.caps);
   const caps = (capsRaw.includes('all') ? [...CAPS] : capsRaw) as Cap[];
   for (const cap of caps) if (!(CAPS as readonly string[]).includes(cap)) throw new UsageError(`unknown cap "${cap}" (known: ${CAPS.join(', ')}, all)`);
   const uploadRoots = list(v['upload-root']);
   if (uploadRoots.length && !caps.includes('upload')) throw new UsageError('--upload-root needs --caps upload');
   const options: McpServerOptions = {
-    engine: (v.engine as string | undefined) ?? env.engine ?? 'auto',
+    engine,
     escalate: !v['no-escalate'],
     headed: v.headed === true ? true : v.headless === true ? false : !env.headless,
     cdpEndpoint: (v['cdp-endpoint'] as string | undefined) ?? env.cdpEndpoint,
@@ -185,7 +201,8 @@ export function parseMcpArgs(argv: string[]): { options: McpServerOptions; http?
   const sensitiveOrigins = sensitive.filter((x) => x !== 'all');
   if (sensitiveOrigins.length) options.sensitiveOrigins = sensitiveOrigins;
   if (v['live-port'] !== undefined && !v.live) throw new UsageError('--live-port needs --live');
-  if (v.live) options.live = { port: int('live-port', v['live-port'], 0) };
+  if (v['live-open'] && !v.live) throw new UsageError('--live-open needs --live');
+  if (v.live) options.live = { port: int('live-port', v['live-port'], 0), ...(v['live-open'] ? { open: true } : {}) };
   const httpOn = v.http === true;
   if (!httpOn && (v.port !== undefined || v.host !== undefined || v.token !== undefined || v['allowed-http-origin'] !== undefined)) {
     throw new UsageError('--port, --host, --token and --allowed-http-origin need --http');
@@ -200,7 +217,7 @@ export function parseMcpArgs(argv: string[]): { options: McpServerOptions; http?
           allowedOrigins: list(v['allowed-http-origin']),
         }
       : undefined,
-    help: v.help === true,
+    help: false,
   };
 }
 
@@ -212,14 +229,34 @@ function waitForSignal(): Promise<void> {
   });
 }
 
+/**
+ * Write the live view URL owner-only (file 0600 in a 0700 directory; on Windows the per-user
+ * cache directory's ACL applies) so users of clients that hide server logs can find it.
+ * Returns the path, or undefined if it could not be written.
+ */
+export function writeLiveUrlFile(url: string, dir = path.join(readEnvConfig().cacheDir, 'live')): string | undefined {
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const file = path.join(dir, `mcp-${process.pid}.url`);
+    fs.writeFileSync(file, `${url}\n`, { mode: 0o600 });
+    try {
+      fs.chmodSync(file, 0o600);
+    } catch {
+      /* not supported on this file system */
+    }
+    return fs.realpathSync.native(file);
+  } catch {
+    return undefined;
+  }
+}
+
 export async function runMcpCommand(argv: string[], io: McpIO): Promise<number> {
-  liveLog = (url) => io.stderr.write(`live view (watch, audit tail, hand-off; contains an access token, open it only on this machine): ${url}\n`);
   let cfg;
   try {
     cfg = parseMcpArgs(argv);
   } catch (err) {
     if (err instanceof UsageError) {
-      io.stderr.write(`und mcp: ${err.message}\n\n${MCP_HELP}`);
+      io.stderr.write(`und mcp: ${err.message}\nRun "und mcp --help" for all options.\n`);
       return 2;
     }
     throw err;
@@ -228,38 +265,59 @@ export async function runMcpCommand(argv: string[], io: McpIO): Promise<number> 
     io.stdout.write(MCP_HELP);
     return 0;
   }
+  const { createMcpServer } = await import('../../mcp/server.js');
+
+  // --live: one live view for the whole process, started now so its URL is known before the
+  // first tool call (and, over HTTP, shared by every session: a fixed --live-port works).
+  let shared: { hub: LiveHub; server: LiveServer } | undefined;
+  let liveFile: string | undefined;
+  if (cfg.options.live) {
+    const live = typeof cfg.options.live === 'object' ? cfg.options.live : {};
+    shared = await startSharedLive(live.port ?? 0, { confirmTimeoutMs: 5 * 60_000 });
+    const url = shared.server.url;
+    liveFile = writeLiveUrlFile(url);
+    io.stderr.write(`live view (watch, audit tail, hand-offs, approvals; contains an access token, open it only on this machine): ${url}\n`);
+    if (liveFile) io.stderr.write(`live view URL also written to ${liveFile} (owner-only; removed at exit)\n`);
+    shared.hub.events.on('pending', () => io.stderr.write(`waiting for approval in the live view: ${url}\n`));
+    shared.hub.events.on('handoff', () => io.stderr.write(`waiting for the user to finish a hand-off in the live view: ${url}\n`));
+  }
+  const serverOptions: McpServerOptions = shared ? { ...cfg.options, liveShared: shared, liveUrlFile: liveFile } : cfg.options;
+  const cleanup = async () => {
+    if (liveFile) fs.rmSync(liveFile, { force: true });
+    if (shared) {
+      await shared.server.close().catch(() => undefined);
+      await shared.hub.close();
+    }
+  };
 
   if (cfg.http) {
+    const { generateToken, startHttpServer } = await import('../../mcp/http.js');
     const generated = !cfg.http.token;
     const token = cfg.http.token ?? generateToken();
     if (token.length < 16) {
       io.stderr.write('und mcp: --token must be at least 16 characters\n');
+      await cleanup();
       return 2;
     }
-    // --live over HTTP: one live view for every session (fixed --live-port works with any number of sessions).
-    const shared = cfg.options.live ? await startSharedLive(typeof cfg.options.live === 'object' ? (cfg.options.live.port ?? 0) : 0) : undefined;
     let running;
     try {
-      running = await startHttpServer(() => withLiveUrl(createMcpServer(shared ? { ...cfg.options, liveShared: shared } : cfg.options)), { host: cfg.http.host, port: cfg.http.port, token, allowedOrigins: cfg.http.allowedOrigins });
+      running = await startHttpServer(() => createMcpServer(serverOptions), { host: cfg.http.host, port: cfg.http.port, token, allowedOrigins: cfg.http.allowedOrigins });
     } catch (err) {
-      await shared?.server.close().catch(() => undefined);
+      await cleanup();
       throw err;
     }
-    if (shared) liveLog(shared.server.url);
     io.stderr.write(`und mcp ${VERSION}: Streamable HTTP on ${running.url}\n`);
     if (generated) io.stderr.write(`bearer token (set UND_MCP_TOKEN or --token to fix it): ${token}\n`);
     if (!['127.0.0.1', 'localhost', '::1'].includes(cfg.http.host)) io.stderr.write(`warning: bound to ${cfg.http.host}; the endpoint is reachable from the network (token still required)\n`);
     await waitForSignal();
     await running.close();
-    if (shared) {
-      await shared.server.close().catch(() => undefined);
-      await shared.hub.close();
-    }
+    await cleanup();
     printAuditHead(cfg.options.auditLog, io);
     return 0;
   }
 
-  const mcp = withLiveUrl(createMcpServer(cfg.options));
+  const { StdioServerTransport } = await import('@modelcontextprotocol/sdk/server/stdio.js');
+  const mcp = createMcpServer(serverOptions);
   const transport = new StdioServerTransport();
   const closed = new Promise<void>((resolve) => {
     transport.onclose = () => resolve();
@@ -267,17 +325,19 @@ export async function runMcpCommand(argv: string[], io: McpIO): Promise<number> 
     process.stdin.once('close', () => resolve());
   });
   await mcp.server.connect(transport);
-  io.stderr.write(`und mcp ${VERSION}: ready on stdio (engine ${cfg.options.engine}${cfg.options.headed ? ', headed' : ''}${cfg.options.profileDir ? `, profile ${cfg.options.profileDir}` : ''})\n`);
+  io.stderr.write(`und mcp ${VERSION}: ready on stdio (engine ${cfg.options.engine}${cfg.options.headed ? ', headed' : ''}${cfg.options.profileDir ? `, profile ${cfg.options.profileDir}` : ''}${shared ? ', live view' : ''})\n`);
   await Promise.race([closed, waitForSignal()]);
   await mcp.close();
+  await cleanup();
   printAuditHead(cfg.options.auditLog, io);
   return 0;
 }
 
-/** Start the live view shared by all `--http` sessions. Exported for tests. */
-export async function startSharedLive(port: number): Promise<{ hub: LiveHub; server: LiveServer }> {
-  const hub = new LiveHub({});
-  const server = new LiveServer(hub, { port });
+/** Start the live view shared by the process's MCP sessions. Exported for tests. */
+export async function startSharedLive(port: number, hubOptions: { confirmTimeoutMs?: number } = {}): Promise<{ hub: LiveHub; server: LiveServer }> {
+  const [{ LiveHub: Hub }, { LiveServer: Server }] = await Promise.all([import('../../live/hub.js'), import('../../live/server.js')]);
+  const hub = new Hub(hubOptions);
+  const server = new Server(hub, { port });
   try {
     await server.start();
   } catch (err) {

@@ -104,7 +104,14 @@ export interface LiveHubEvents {
   state: [];
   frame: [MirrorFrame & { pageId: string }];
   human: [HumanActionEvent];
+  /** A confirmation started waiting for the human (consoles print where to approve). */
+  pending: [PendingConfirmation];
+  /** A hand-off started waiting for the human. */
+  handoff: [ActiveHandoff];
 }
+
+/** How a live view confirmation ended. */
+export type ConfirmOutcome = 'approved' | 'denied' | 'timeout' | 'shutdown';
 
 const clip = (s: string, n = 160) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
@@ -129,7 +136,7 @@ export class LiveHub {
   private activePageId: string | undefined;
   private readonly timeline: TimelineItem[] = [];
   private readonly auditTail: AuditEntry[] = [];
-  private readonly confirmations = new Map<string, PendingConfirmation & { resolve: (ok: boolean) => void; timer: NodeJS.Timeout }>();
+  private readonly confirmations = new Map<string, PendingConfirmation & { resolve: (outcome: ConfirmOutcome) => void; timer: NodeJS.Timeout }>();
   private readonly handoffs = new Map<string, ActiveHandoff & { resolve: (r: HandoffResult) => void; timer: NodeJS.Timeout }>();
   private readonly confirmedSessions = new Set<string>();
   /** Timeline items still marked pending, by confirmation / hand-off id. */
@@ -340,18 +347,28 @@ export class LiveHub {
   // ---------------------------------------------------------------- confirmations
 
   /** ConfirmHandler for the policy: asks the human in the live view; timeout denies. */
-  readonly confirm: ConfirmHandler = (action: GateAction, reason: string, safety?: ConfirmationSummary) =>
-    new Promise<boolean>((resolve) => {
-      if (this.closed) return resolve(false);
+  readonly confirm: ConfirmHandler = (action: GateAction, reason: string, safety?: ConfirmationSummary) => this.ask(action, reason, safety).then((o) => o === 'approved');
+
+  /** Ask the human in the live view and say how it ended (approved, denied, timed out, closed). */
+  ask(action: GateAction, reason: string, safety?: ConfirmationSummary): Promise<ConfirmOutcome> {
+    return new Promise<ConfirmOutcome>((resolve) => {
+      if (this.closed) return resolve('shutdown');
       const id = randomBytes(12).toString('hex');
       const now = Date.now();
       const summary = summarizeAction(action, reason, safety);
       const timer = setTimeout(() => this.decide(id, false, 'timeout'), this.opts.confirmTimeoutMs);
       timer.unref();
-      this.confirmations.set(id, { id, pageId: action.sessionId, summary, createdAt: now, expiresAt: now + this.opts.confirmTimeoutMs, resolve, timer });
+      const pending: PendingConfirmation = { id, pageId: action.sessionId, summary, createdAt: now, expiresAt: now + this.opts.confirmTimeoutMs };
+      this.confirmations.set(id, { ...pending, resolve, timer });
       if (this.pages.has(action.sessionId)) this.activate(action.sessionId);
       this.pendingItems.set(id, this.item({ pageId: action.sessionId, actor: 'system', kind: 'confirm', title: 'Approval requested', target: summary.headline, detail: summary.reason, outcome: 'pending' }));
+      try {
+        this.events.emit('pending', pending);
+      } catch {
+        /* observers never break the agent */
+      }
     });
+  }
 
   /** Approve or deny a pending confirmation. Returns false if it is unknown or already decided. */
   decide(id: string, approve: boolean, by: 'human' | 'timeout' | 'shutdown' = 'human'): boolean {
@@ -362,7 +379,7 @@ export class LiveHub {
     this.settleItem(id);
     const title = approve ? 'Approved' : by === 'timeout' ? 'Timed out (denied)' : by === 'shutdown' ? 'Denied (live view closed)' : 'Denied';
     this.item({ pageId: c.pageId, actor: by === 'human' ? 'human' : 'system', kind: 'confirm', title, target: c.summary.headline, outcome: approve ? 'ok' : 'rejected' });
-    c.resolve(approve);
+    c.resolve(approve ? 'approved' : by === 'human' ? 'denied' : by);
     return true;
   }
 
@@ -380,7 +397,7 @@ export class LiveHub {
       timer.unref();
       this.activate(req.page.id);
       void rec.mirror.sync().then(() => this.changed());
-      this.handoffs.set(req.id, {
+      const active: ActiveHandoff = {
         id: req.id,
         pageId: req.page.id,
         reason: clip(redact(req.reason), 300),
@@ -388,10 +405,14 @@ export class LiveHub {
         startedAt: now,
         expiresAt: now + ms,
         input: rec.mirror.state.input,
-        resolve,
-        timer,
-      });
-      this.pendingItems.set(req.id, this.item({ pageId: req.page.id, actor: 'system', kind: 'handoff', title: 'Hand-off to human', detail: clip(redact(req.reason), 300), outcome: 'pending' }));
+      };
+      this.handoffs.set(req.id, { ...active, resolve, timer });
+      this.pendingItems.set(req.id, this.item({ pageId: req.page.id, actor: 'system', kind: 'handoff', title: 'Hand-off to human', target: active.url || undefined, detail: active.reason, outcome: 'pending' }));
+      try {
+        this.events.emit('handoff', active);
+      } catch {
+        /* observers never break the agent */
+      }
     });
 
   /** End a hand-off (the human pressed Done). */

@@ -139,6 +139,8 @@ export const obscuraFactory: EngineFactory = {
   gaps: OBSCURA_GAPS,
   knownGaps: OBSCURA_KNOWN_GAPS,
   async detect(config) {
+    const explicit = config.obscuraBinary ?? readEnvConfig().obscuraBinary;
+    if (explicit && !fs.existsSync(explicit)) return { available: false, detail: `UND_OBSCURA_BIN points to ${explicit}, but no file was found there` };
     const loc = obscuraBinary(config);
     if (!loc) return { available: false, detail: 'obscura not found (set UND_OBSCURA_BIN or put obscura on PATH)' };
     const v = binaryVersion(loc.path);

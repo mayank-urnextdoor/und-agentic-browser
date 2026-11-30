@@ -258,22 +258,69 @@ export function liveClient(): void {
 
   // ---------------------------------------------------------------- live updates
   const conn = $('conn');
-  const es = new EventSource('/api/events');
-  es.addEventListener('open', () => {
-    conn.textContent = 'Live';
-    conn.dataset.state = 'live';
-  });
-  es.addEventListener('error', () => {
-    conn.textContent = 'Reconnecting';
-    conn.dataset.state = 'down';
-  });
-  es.addEventListener('state', (e) => render(JSON.parse((e as MessageEvent<string>).data) as State));
-  es.addEventListener('frame', (e) => {
-    const f = JSON.parse((e as MessageEvent<string>).data) as { data: string };
-    img.src = 'data:image/jpeg;base64,' + f.data;
+  const showFrame = (f: { data: string } | null) => {
+    if (!f?.data) return;
+    const src = 'data:image/jpeg;base64,' + f.data;
+    if (img.src !== src) img.src = src;
     img.hidden = false;
     $('frame-empty').hidden = true;
-  });
+  };
+  // Without EventSource (some embedded / agent browsers), or when the stream keeps failing,
+  // poll the same state and frame over plain fetch.
+  let polling = false;
+  const poll = () => {
+    if (polling) return;
+    polling = true;
+    const tickPoll = async () => {
+      try {
+        const [s, f] = await Promise.all([
+          fetch('/api/state', { credentials: 'same-origin' }).then((r) => (r.ok ? (r.json() as Promise<State>) : null)),
+          fetch('/api/frame', { credentials: 'same-origin' }).then((r) => (r.ok ? (r.json() as Promise<{ data: string } | null>) : null)),
+        ]);
+        if (s) render(s);
+        showFrame(f);
+        conn.textContent = 'Live (polling)';
+        conn.dataset.state = 'live';
+      } catch {
+        conn.textContent = 'Reconnecting';
+        conn.dataset.state = 'down';
+      }
+      window.setTimeout(() => void tickPoll(), 1000);
+    };
+    void tickPoll();
+  };
+  if (typeof EventSource !== 'function') {
+    poll();
+  } else {
+    let opened = false;
+    let failures = 0;
+    const es = new EventSource('/api/events');
+    es.addEventListener('open', () => {
+      opened = true;
+      failures = 0;
+      conn.textContent = 'Live';
+      conn.dataset.state = 'live';
+    });
+    es.addEventListener('error', () => {
+      failures++;
+      conn.textContent = 'Reconnecting';
+      conn.dataset.state = 'down';
+      // Never connected, or keeps dropping: switch to polling for good.
+      if ((!opened && failures >= 2) || failures >= 5) {
+        es.close();
+        poll();
+      }
+    });
+    es.addEventListener('state', (e) => render(JSON.parse((e as MessageEvent<string>).data) as State));
+    es.addEventListener('frame', (e) => showFrame(JSON.parse((e as MessageEvent<string>).data) as { data: string }));
+    // A stream that opens but never delivers the first state (a buffering proxy) also falls back.
+    window.setTimeout(() => {
+      if (!state && !polling) {
+        es.close();
+        poll();
+      }
+    }, 5000);
+  }
 
   // ---------------------------------------------------------------- hand-off input
   const send = (event: unknown) => {

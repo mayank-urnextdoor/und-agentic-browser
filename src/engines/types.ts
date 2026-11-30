@@ -214,6 +214,54 @@ export interface Session {
   adoptRefs(refs: RefInfo[]): Promise<{ adopted: string[]; missing: string[] }>;
 
   close(): Promise<void>;
+
+  // ------------------------------------------------------------ optional: browser engines
+
+  /**
+   * Decide what happens to JavaScript dialogs (alert / confirm / prompt / beforeunload).
+   * Without a handler they are dismissed (the previous default). `hold` leaves the dialog open
+   * (the page is paused) until `answerDialog`; an action that opened a held dialog returns
+   * as soon as it opens.
+   */
+  setDialogHandler?(handler: DialogHandler | undefined): void;
+  /** The dialog currently held open, if any. */
+  openDialog?(): PageDialog | undefined;
+  /** Accept (with optional prompt text) or dismiss the held dialog, then let the page settle. */
+  answerDialog?(accept: boolean, promptText?: string, opts?: ActionOptions): Promise<void>;
+  /**
+   * Receive new tabs / windows the page opens (target=_blank, window.open). Without a handler
+   * they stay unmanaged (still policy-checked).
+   */
+  setPopupHandler?(handler: ((popup: PopupHandle) => void) | undefined): void;
+  /** Increments each time the main frame commits a new document (same-document navigations do not count). */
+  documentCount?(): number;
+  /** False once the page or its browser is gone (crash, closed by the page or the user). */
+  alive?(): boolean;
+  /** Reload the current document (same-document URLs included). */
+  reload?(opts?: GotoOptions): Promise<GotoResult>;
+}
+
+export type DialogType = 'alert' | 'confirm' | 'prompt' | 'beforeunload';
+
+/** A JavaScript dialog opened by the page. `message` is page-controlled text. */
+export interface PageDialog {
+  type: DialogType;
+  message: string;
+  /** Default value of a prompt(). */
+  defaultValue?: string;
+  /** Page URL when the dialog opened. */
+  url: string;
+}
+
+export type DialogDecision = 'accept' | 'dismiss' | 'hold';
+export type DialogHandler = (dialog: PageDialog) => DialogDecision;
+
+/** A popup (new tab / window) the page opened, before anyone drives it. */
+export interface PopupHandle {
+  url(): string;
+  /** Wrap it in a Session of the same engine and context (session id `id`). */
+  adopt(opts: { id: string }): Promise<Session>;
+  close(): Promise<void>;
 }
 
 /**

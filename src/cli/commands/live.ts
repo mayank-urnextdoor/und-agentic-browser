@@ -54,6 +54,7 @@ export async function cmdLive(argv: string[], io: CliIO): Promise<number> {
   });
   try {
     io.stderr.write(`live view: ${live.url}\n(the URL contains an access token; it only works on this machine)\n`);
+    live.hub.events.on('pending', () => io.stderr.write(`waiting for approval in the live view: ${live.url}\n`));
     const page = await browser.newPage();
     await page.goto(url);
     await page.snapshot({ mode: 'interactive' });

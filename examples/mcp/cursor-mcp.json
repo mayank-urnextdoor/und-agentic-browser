@@ -1,16 +1,8 @@
 {
   "mcpServers": {
     "und": {
-      "command": "npx",
-      "args": ["-y", "und-agentic-browser", "mcp"]
-    },
-    "und-local": {
       "command": "node",
       "args": ["/path/to/und-agentic-browser/dist/cli/bin.js", "mcp", "--snapshot-mode", "interactive"]
-    },
-    "und-http": {
-      "url": "http://127.0.0.1:8931/mcp",
-      "headers": { "Authorization": "Bearer ${env:UND_MCP_TOKEN}" }
     }
   }
 }
