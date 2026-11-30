@@ -1042,7 +1042,7 @@ export class UndPage {
     }
     const auditTarget = t.info ? { role: t.info.role, name: t.info.name, secret: t.info.secret } : undefined;
     const run = this.hooks.size && target !== undefined ? (s2: Session) => this.runHooks(kind, t, s2).then(() => fn(s2)) : fn;
-    const docBefore = docKey(s.url());
+    const docBefore = docKey(this.session?.url() ?? '');
     try {
       const out = await this.withEscalation(kind, run);
       // An action that navigated (link, form, script) leaves a new document: its refs are new.
