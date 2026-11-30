@@ -694,15 +694,11 @@ export class UndPage {
   private async targetInfo(target: ElementTarget | undefined): Promise<{ ref?: string; selector?: string; info?: ActionTarget }> {
     if (target === undefined) return {};
     if (typeof target !== 'string') return { selector: target.selector };
-    let failed = false;
-    const live = ((await this.session?.describe(target).catch(() => {
-      failed = true;
-      return null;
-    })) ?? undefined) as ActionTarget | undefined;
-    // The snapshot's cached RefInfo is only a fallback when describing failed, and only for the
-    // document it was taken on: refs restart at e1 on every document, so after a navigation
-    // "e5" is a different element (and `null` from describe means the ref is not there at all).
-    const cached = failed && this.refsDoc === docKey(this.session?.url() ?? '') ? (this.refs[target] as ActionTarget | undefined) : undefined;
+    const live = ((await this.session?.describe(target).catch(() => null)) ?? undefined) as ActionTarget | undefined;
+    // The snapshot's cached RefInfo is a fallback (engines cannot describe every ref live, e.g.
+    // some frame refs), and only for the document it was taken on: refs restart at e1 on every
+    // document, so after a navigation "e5" is a different element.
+    const cached = !live && this.refsDoc === docKey(this.session?.url() ?? '') ? (this.refs[target] as ActionTarget | undefined) : undefined;
     return { ref: target, info: live ?? cached };
   }
 
