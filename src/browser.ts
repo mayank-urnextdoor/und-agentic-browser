@@ -73,6 +73,11 @@ export interface BrowserOptions {
    * to this long (ms) before escalating or returning. Default 3000.
    */
   settleMs?: number;
+  /**
+   * Stop escalating once a navigation has spent this long (ms) and an earlier engine already
+   * loaded the page: its result is kept (the decision says so). Default 20000.
+   */
+  escalationBudgetMs?: number;
   /** Engines to leave out of routing for this browser (in addition to UND_DISABLE_ENGINES). */
   disableEngines?: string[];
 }
@@ -403,6 +408,9 @@ export class UndPage {
     let lastErr: unknown;
     let renderEscalation: string | undefined;
     let fallback: { result: GotoResult; engine: string } | undefined;
+    const navStart = Date.now();
+    const budget = this.browser.options.escalationBudgetMs ?? 20_000;
+    let overBudget = false;
 
     while (engineName) {
       const t0 = Date.now();
@@ -451,7 +459,11 @@ export class UndPage {
             a = router.assess(await session.signals(), result, engineName);
           }
         }
-        if (a.broken && next) {
+        if (a.broken && next && Date.now() - navStart >= budget) {
+          // Out of time: keep this engine's result rather than starting yet another engine.
+          overBudget = true;
+          attempt.reason = `${a.reasons.join('; ')} (not escalated: escalation budget of ${budget} ms used up)`;
+        } else if (a.broken && next) {
           attempt.outcome = 'escalated';
           attempt.reason = a.reasons.join('; ');
           attempt.ms = Date.now() - t0;
@@ -464,8 +476,9 @@ export class UndPage {
       }
       attempt.ms = Date.now() - t0;
       decision.engine = engineName;
-      if (renderEscalation && decision.escalations > 0) router.remember(url, engineName, renderEscalation);
+      if (renderEscalation && decision.escalations > 0 && !overBudget) router.remember(url, engineName, renderEscalation);
       if (decision.escalations > 0) decision.reason = `${decision.reason}; escalated to ${engineName}${renderEscalation ? ` (${renderEscalation})` : ''}`;
+      if (overBudget) decision.reason = `${decision.reason}; kept ${engineName} result: escalation budget (${budget} ms) used up`;
       await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: 'ok', engine: engineName, url: result.finalUrl, durationMs: Date.now() - t0 });
       this.policy.safety.taint.ingestPageUrl(result.finalUrl);
       return { ...result, engine: engineName, decision };

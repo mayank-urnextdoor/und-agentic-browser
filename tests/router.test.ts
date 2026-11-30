@@ -60,6 +60,10 @@ describe('assessRender', () => {
     expect(assessRender(sig({ emptyCustomElements: 2, emptyDynamicContainers: 1, bodyTextLength: 1500 }), ok, { js: false })).toMatchObject({ broken: false, pending: [] });
     expect(assessRender(sig({ emptyDynamicContainers: 1, bodyTextLength: 1499 }), ok, { js: false }).broken).toBe(true);
   });
+  it('short pages that rendered their controls are not near-empty (the-internet /dropdown shape)', () => {
+    expect(assessRender(sig({ bodyTextLength: 59, interactiveCount: 6, htmlBytes: 2500 }), ok, { js: true }).broken).toBe(false);
+    expect(assessRender(sig({ bodyTextLength: 59, interactiveCount: 1, htmlBytes: 2500 }), ok, { js: true }).broken).toBe(true);
+  });
   it('ignores non-HTML responses', () => {
     expect(assessRender(sig({ bodyTextLength: 0 }), { status: 200, contentType: 'application/json' }, { js: false }).broken).toBe(false);
   });
@@ -134,6 +138,22 @@ describe.skipIf(!hasChromium)('frameset pages', () => {
       const text = (await p.snapshot()).text;
       expect(text).toContain('NESTED-FRAME-LEFT');
       expect(text).not.toContain('Frames are not rendering');
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+describe('escalation budget', () => {
+  it('keeps the result already loaded once the budget is used up', async () => {
+    const b = await createBrowser({ memory: false, escalationBudgetMs: 0, policy: { allowPrivateNetwork: true } });
+    try {
+      const p = await b.newPage();
+      const nav = await p.goto(`${srv.url}/spa`);
+      expect(nav.engine).toBe('lite');
+      expect(nav.decision.attempts).toHaveLength(1);
+      expect(nav.decision.reason).toMatch(/escalation budget \(0 ms\) used up/);
+      expect(nav.decision.attempts[0]!.reason).toMatch(/not escalated/);
     } finally {
       await b.close();
     }

@@ -76,7 +76,9 @@ export function assessRender(
   if (s.jsRequiredMessage && s.bodyTextLength < 2000) reasons.push('page says JavaScript is required');
   if (s.spaRootEmpty && s.bodyTextLength < 500) reasons.push('SPA mount point (#root/#app/...) is empty');
   if (!caps.js && s.noscriptTextLength > 0 && s.bodyTextLength < 200) reasons.push('only <noscript> content is meaningful');
-  if (s.scriptCount > 0 && s.bodyTextLength < t.minBodyText) reasons.push(`near-empty body text (${s.bodyTextLength} chars) with ${s.scriptCount} script(s)`);
+  // Short text is not evidence on its own when the page clearly rendered its controls (a short
+  // form or a dropdown demo); engines also measure visible text slightly differently.
+  if (s.scriptCount > 0 && s.bodyTextLength < t.minBodyText && s.interactiveCount < 3) reasons.push(`near-empty body text (${s.bodyTextLength} chars) with ${s.scriptCount} script(s)`);
   if (g.status === 200 && s.htmlBytes < t.tinyHtmlBytes && s.scriptCount > 0 && s.bodyTextLength < t.minBodyText) reasons.push(`tiny HTML shell (${s.htmlBytes} bytes) that relies on scripts`);
   if (caps.js && s.jsErrors > 0 && s.bodyTextLength < t.minBodyText) reasons.push(`${s.jsErrors} JavaScript error(s) and an empty page`);
   // Empty widgets only count when the page has little else: a long server-rendered article with
