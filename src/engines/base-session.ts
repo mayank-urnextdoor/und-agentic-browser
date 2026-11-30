@@ -4,6 +4,7 @@
  * engine produces identical output for the same DOM. Engines implement `runAgent` plus
  * the navigation/interaction primitives.
  */
+import { effectiveTimeout } from '../config.js';
 import { randomUUID } from 'node:crypto';
 import { EngineCapabilityError } from '../errors.js';
 import type { Policy } from '../policy/policy.js';
@@ -44,7 +45,7 @@ export abstract class BaseSession implements Session {
   constructor(opts: SessionOptions) {
     this.id = opts.id ?? randomUUID().slice(0, 8);
     this.policy = opts.policy;
-    this.timeoutMs = opts.timeoutMs ?? 30_000;
+    this.timeoutMs = effectiveTimeout(opts.timeoutMs);
   }
 
   /** Run the shared page agent against the current document. */

@@ -70,7 +70,7 @@ fetch options:
   --max-tokens N                      Token budget for --dump snapshot
   --eval <js>                         Evaluate a JS expression in the page and print the result
   --wait-until load|domcontentloaded|networkidle  (default load)
-  --timeout <seconds>                 Navigation timeout (default 30)
+  --timeout <seconds>                 Navigation timeout (default 30; 0 = no limit)
   --screenshot <file>                 Save a PNG screenshot (escalates to a JS engine)
   --pdf <file>                        Save a PDF (chromium)
   --output <file>                     Write the dump to a file instead of stdout

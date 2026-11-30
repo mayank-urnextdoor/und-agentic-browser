@@ -29,7 +29,7 @@ Browser:
   --no-escalate                       Never switch engines automatically
   --headed | --headless               Show the browser window (needed for browser_handoff); default headless
   --cdp-endpoint <url>                CDP endpoint for the cdp engine
-  --timeout <seconds>                 Navigation/action timeout (default 30)
+  --timeout <seconds>                 Navigation/action timeout (default 30; 0 = no limit)
   --isolated                          Fresh cookies every run (default)
   --profile <dir>                     Persistent profile: cookies saved in <dir>/storage-state.json
   --output-dir <dir>                  Where screenshots/PDFs are saved (default: <tmp>/und-mcp-output)

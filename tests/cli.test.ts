@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { effectiveTimeout, NO_TIMEOUT_MS } from '../src/config.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runCli } from '../src/cli/run.js';
 import { RobotsTxt, VERSION } from '../src/index.js';
@@ -42,6 +43,15 @@ describe('und CLI', () => {
     const r = await run('fetch', `${srv.url}/static`, '--engine', 'lite', '--allow-private-network');
     expect(r.code).toBe(0);
     expect(r.out).toContain('# Hello fixture');
+  });
+
+  it('fetch --timeout 0 means no limit', async () => {
+    const r = await run('fetch', `${srv.url}/static`, '--engine', 'lite', '--allow-private-network', '--timeout', '0', '--dump', 'text');
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('Hello fixture');
+    expect(effectiveTimeout(0)).toBe(NO_TIMEOUT_MS);
+    expect(effectiveTimeout(undefined)).toBe(30_000);
+    expect(effectiveTimeout(5000)).toBe(5000);
   });
 
   it('fetch --dump links / text / html / snapshot / json', async () => {

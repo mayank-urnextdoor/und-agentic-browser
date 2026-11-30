@@ -34,6 +34,7 @@
  * `continue` mode, and the isolated world falls back to the main world if the engine does
  * not implement `Page.createIsolatedWorld`.
  */
+import { effectiveTimeout } from '../config.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -465,7 +466,7 @@ export class PlaywrightSession extends BaseSession {
     let resp;
     try {
       this.inGoto = true;
-      resp = await this.page.goto(url, { waitUntil: opts.waitUntil ?? 'load', timeout: opts.timeoutMs ?? this.timeoutMs });
+      resp = await this.page.goto(url, { waitUntil: opts.waitUntil ?? 'load', timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) });
     } catch (err) {
       const b = this.blocked[0];
       if (b) throw new PolicyViolationError(b.rule, b.url, b.reason);
@@ -734,7 +735,7 @@ export class PlaywrightSession extends BaseSession {
 
   private async settle(timeoutMs?: number): Promise<void> {
     // Give click-triggered navigations a moment to commit, without failing if none happens.
-    await this.page.waitForLoadState('domcontentloaded', { timeout: Math.min(timeoutMs ?? this.timeoutMs, 5000) }).catch(() => undefined);
+    await this.page.waitForLoadState('domcontentloaded', { timeout: Math.min(effectiveTimeout(timeoutMs, this.timeoutMs), 5000) }).catch(() => undefined);
   }
 
   async content(): Promise<string> {
@@ -764,20 +765,20 @@ export class PlaywrightSession extends BaseSession {
   async click(target: ElementTarget, opts: ActionOptions = {}): Promise<void> {
     await this.inAction('action', async () => {
       const before = this.page.url();
-      await this.withTarget(target, (l) => l.click({ timeout: opts.timeoutMs ?? this.timeoutMs }));
+      await this.withTarget(target, (l) => l.click({ timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) }));
       await this.settle(opts.timeoutMs);
       if (this.page.url() !== before) this.onNavigated();
     });
   }
 
   async fill(target: ElementTarget, value: string, opts: ActionOptions = {}): Promise<void> {
-    await this.inAction('action', () => this.withTarget(target, (l) => l.fill(value, { timeout: opts.timeoutMs ?? this.timeoutMs })));
+    await this.inAction('action', () => this.withTarget(target, (l) => l.fill(value, { timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) })));
   }
 
   async type(target: ElementTarget, text: string, opts: ActionOptions = {}): Promise<void> {
     await this.inAction('action', () =>
       this.withTarget(target, async (l) => {
-        await l.focus({ timeout: opts.timeoutMs ?? this.timeoutMs });
+        await l.focus({ timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) });
         await this.page.keyboard.type(text);
       }),
     );
@@ -785,7 +786,7 @@ export class PlaywrightSession extends BaseSession {
 
   async press(key: string, target?: ElementTarget, opts: ActionOptions = {}): Promise<void> {
     await this.inAction('action', async () => {
-      if (target !== undefined) await this.withTarget(target, (l) => l.focus({ timeout: opts.timeoutMs ?? this.timeoutMs }));
+      if (target !== undefined) await this.withTarget(target, (l) => l.focus({ timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) }));
       const before = this.page.url();
       await this.page.keyboard.press(key);
       await this.settle(opts.timeoutMs);
@@ -800,7 +801,7 @@ export class PlaywrightSession extends BaseSession {
         const known = labels ?? (await l.evaluate((s) => Array.from((s as HTMLSelectElement).options ?? [], (o) => o.label.trim())));
         // Accept either visible labels (what snapshots show) or option values.
         const wanted = list.map((v) => (known.includes(v.trim()) ? { label: v.trim() } : { value: v }));
-        return l.selectOption(wanted, { timeout: opts.timeoutMs ?? this.timeoutMs });
+        return l.selectOption(wanted, { timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) });
       }),
     );
   }

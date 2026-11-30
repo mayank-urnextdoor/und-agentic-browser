@@ -4,6 +4,7 @@
  * content, snapshot, markdown, links, text and cookies; interaction throws
  * EngineCapabilityError so the router can escalate.
  */
+import { effectiveTimeout } from '../config.js';
 import { parseHTML } from 'linkedom';
 import { Cookie as ToughCookie, CookieJar } from 'tough-cookie';
 import { redactHtml } from '../policy/redact.js';
@@ -121,7 +122,7 @@ export class LiteSession extends BaseSession {
     const res = await safeFetch(url, {
       policy: this.policy,
       userAgent: this.userAgent,
-      timeoutMs: opts.timeoutMs ?? this.timeoutMs,
+      timeoutMs: effectiveTimeout(opts.timeoutMs, this.timeoutMs),
       cookieJar: this.jar,
     });
     const ct = res.contentType.toLowerCase();
