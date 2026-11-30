@@ -55,7 +55,7 @@ export const OBSCURA_KNOWN_GAPS = [
   'hover runs JavaScript handlers but does not apply CSS :hover',
   'load can fire before late client-side hydration (covered by the router settle loop)',
   'long-tail CSS and layout, media playback and some Web APIs are incomplete',
-  'redirect hops are not re-intercepted; its own private-network block covers SSRF on hops',
+  'redirect hops are not re-intercepted nor reported over CDP (no redirectResponse events); its own private-network block covers SSRF on hops, blockedHosts / allowedOrigins are checked on the final URL only',
   'large DOMs (~5k elements) snapshot slower than in Chromium; very large page scripts can be terminated',
 ];
 
