@@ -1,0 +1,188 @@
+/**
+ * `lite` engine: HTTP fetch + HTML parser (linkedom). No JavaScript, no layout.
+ * Cheapest engine: milliseconds per page and no browser process. Supports navigation,
+ * content, snapshot, markdown, links, text and cookies; interaction throws
+ * EngineCapabilityError so the router can escalate.
+ */
+import { parseHTML } from 'linkedom';
+import { Cookie as ToughCookie, CookieJar } from 'tough-cookie';
+import { redactHtml } from '../policy/redact.js';
+import type { AgentCommand, AgentState } from '../snapshot/page-agent.js';
+import { createAgentState, pageAgent } from '../snapshot/page-agent.js';
+import { safeFetch } from '../net/http.js';
+import { DEFAULT_USER_AGENT } from '../version.js';
+import { BaseSession } from './base-session.js';
+import type {
+  Cookie,
+  Engine,
+  EngineCapabilities,
+  EngineFactory,
+  GotoOptions,
+  GotoResult,
+  Session,
+  SessionOptions,
+  StorageState,
+} from './types.js';
+
+export const LITE_CAPABILITIES: EngineCapabilities = { js: false, layout: false, screenshot: false, pdf: false, cdp: false };
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+export class LiteSession extends BaseSession {
+  readonly engine = 'lite';
+  readonly capabilities = LITE_CAPABILITIES;
+  private readonly jar = new CookieJar();
+  private readonly userAgent: string;
+  private currentUrl = '';
+  private html = '';
+  private doc: Document | undefined;
+  private agentState: AgentState = createAgentState();
+
+  constructor(opts: SessionOptions) {
+    super(opts);
+    this.userAgent = opts.userAgent ?? DEFAULT_USER_AGENT;
+  }
+
+  static async create(opts: SessionOptions): Promise<LiteSession> {
+    const s = new LiteSession(opts);
+    if (opts.storageState) await s.setCookies(opts.storageState.cookies);
+    return s;
+  }
+
+  url(): string {
+    return this.currentUrl;
+  }
+
+  async goto(url: string, opts: GotoOptions = {}): Promise<GotoResult> {
+    if (url === 'about:blank') {
+      this.load('about:blank', '<html><head></head><body></body></html>');
+      return { url, finalUrl: url, status: null, redirects: [] };
+    }
+    const res = await safeFetch(url, {
+      policy: this.policy,
+      userAgent: this.userAgent,
+      timeoutMs: opts.timeoutMs ?? this.timeoutMs,
+      cookieJar: this.jar,
+    });
+    const ct = res.contentType.toLowerCase();
+    const isHtml = ct === '' || ct.includes('html') || ct.includes('xml');
+    const html = isHtml ? res.body : `<html><head><title></title></head><body><pre>${escapeHtml(res.body)}</pre></body></html>`;
+    this.load(res.finalUrl, html);
+    return { url, finalUrl: res.finalUrl, status: res.status, contentType: res.contentType, redirects: res.redirects };
+  }
+
+  private load(url: string, html: string): void {
+    this.currentUrl = url;
+    this.html = html;
+    const { document } = parseHTML(html.includes('<html') || html.includes('<HTML') ? html : `<html><head></head><body>${html}</body></html>`);
+    this.doc = document as unknown as Document;
+    this.agentState = createAgentState();
+    this.onNavigated();
+  }
+
+  protected async runAgent<T>(cmd: AgentCommand): Promise<T> {
+    if (!this.doc) this.load('about:blank', '<html><head></head><body></body></html>');
+    return pageAgent(this.doc!, cmd, this.agentState) as T;
+  }
+
+  async content(): Promise<string> {
+    return redactHtml(this.html).text;
+  }
+
+  async evaluate<T>(): Promise<T> {
+    return this.unsupported('evaluate', 'js');
+  }
+  async click(): Promise<void> {
+    this.unsupported('click', 'js');
+  }
+  async fill(): Promise<void> {
+    this.unsupported('fill', 'js');
+  }
+  async type(): Promise<void> {
+    this.unsupported('type', 'js');
+  }
+  async press(): Promise<void> {
+    this.unsupported('press', 'js');
+  }
+  async select(): Promise<string[]> {
+    return this.unsupported('select', 'js');
+  }
+  async scroll(): Promise<void> {
+    this.unsupported('scroll', 'layout');
+  }
+  async screenshot(): Promise<Buffer> {
+    return this.unsupported('screenshot', 'screenshot');
+  }
+  async pdf(): Promise<Buffer> {
+    return this.unsupported('pdf', 'pdf');
+  }
+
+  async cookies(urls?: string[]): Promise<Cookie[]> {
+    const ser = await this.jar.serialize();
+    const all: Cookie[] = (ser?.cookies ?? []).map((c) => {
+      const expires = c.expires && c.expires !== 'Infinity' ? Math.floor(new Date(String(c.expires)).getTime() / 1000) : -1;
+      const ss = String(c.sameSite ?? 'lax').toLowerCase();
+      return {
+        name: String(c.key ?? ''),
+        value: String(c.value ?? ''),
+        domain: (c.hostOnly ? '' : '.') + String(c.domain ?? ''),
+        path: String(c.path ?? '/'),
+        expires,
+        httpOnly: !!c.httpOnly,
+        secure: !!c.secure,
+        sameSite: ss === 'strict' ? 'Strict' : ss === 'none' ? 'None' : 'Lax',
+      };
+    });
+    if (!urls || !urls.length) return all;
+    const hosts = urls.map((u) => new URL(u).hostname);
+    return all.filter((c) => hosts.some((h) => h === c.domain.replace(/^\./, '') || (c.domain.startsWith('.') && h.endsWith(c.domain))));
+  }
+
+  async setCookies(cookies: Cookie[]): Promise<void> {
+    for (const c of cookies) {
+      const domain = c.domain.replace(/^\./, '');
+      const tc = new ToughCookie({
+        key: c.name,
+        value: c.value,
+        domain,
+        path: c.path || '/',
+        httpOnly: c.httpOnly,
+        secure: c.secure,
+        sameSite: c.sameSite.toLowerCase(),
+        hostOnly: !c.domain.startsWith('.'),
+        expires: c.expires > 0 ? new Date(c.expires * 1000) : 'Infinity',
+      });
+      await this.jar.setCookie(tc, `${c.secure ? 'https' : 'http'}://${domain}${c.path || '/'}`, { ignoreError: true });
+    }
+  }
+
+  async storageState(): Promise<StorageState> {
+    return { cookies: await this.cookies(), origins: [] };
+  }
+
+  async close(): Promise<void> {
+    this.doc = undefined;
+  }
+}
+
+export class LiteEngine implements Engine {
+  readonly name = 'lite';
+  readonly cost = 0;
+  readonly capabilities = LITE_CAPABILITIES;
+  async launch(): Promise<void> {}
+  async newSession(opts: SessionOptions): Promise<Session> {
+    return LiteSession.create(opts);
+  }
+  async close(): Promise<void> {}
+}
+
+export const liteFactory: EngineFactory = {
+  name: 'lite',
+  cost: 0,
+  capabilities: LITE_CAPABILITIES,
+  description: 'HTTP fetch + HTML parser (linkedom). No JavaScript, no layout. Fastest.',
+  detect: async () => ({ available: true, detail: 'built in' }),
+  create: () => new LiteEngine(),
+};

@@ -1,0 +1,1104 @@
+/**
+ * The shared in-page agent.
+ *
+ * `pageAgent` is a single self-contained function: it must not reference anything outside
+ * its own body, because engines with a real browser ship it into the page as source text
+ * (`pageAgent.toString()`), while the `lite` engine calls it directly against a parsed DOM
+ * (linkedom). Running the exact same code in both places is what makes every engine
+ * produce the same snapshot format and the same refs for the same DOM.
+ *
+ * Rules for editing this file:
+ * - no imports used at runtime (type-only imports are fine), no module-level helpers;
+ * - only DOM APIs that linkedom also implements, or guard them (`layout` flag);
+ * - return plain JSON (except the `resolve` command, which returns an Element).
+ */
+import type { LinkInfo, PageSignals, RawNode, RawSnapshot, RefInfo } from './types.js';
+
+export interface AgentState {
+  counter: number;
+  byRef: Map<string, { deref(): Element | undefined }>;
+  byEl: WeakMap<Element, string>;
+}
+
+export type AgentCommand =
+  | { cmd: 'snapshot'; layout: boolean; includeHidden: boolean; maxTextLength: number; baseUrl: string; seed: number; prefix?: string }
+  | { cmd: 'markdown'; layout: boolean; baseUrl: string }
+  | { cmd: 'links'; layout: boolean; baseUrl: string }
+  | { cmd: 'text'; layout: boolean }
+  | { cmd: 'signals'; layout: boolean }
+  | { cmd: 'resolve'; ref: string }
+  | { cmd: 'describe'; ref: string }
+  | { cmd: 'adopt'; refs: RefInfo[] }
+  | { cmd: 'reset' }
+  | { cmd: 'refOf' };
+
+export interface AgentResults {
+  snapshot: RawSnapshot;
+  markdown: string;
+  links: LinkInfo[];
+  text: string;
+  signals: PageSignals;
+  resolve: Element | null;
+  describe: RefInfo | null;
+  adopt: { adopted: string[]; missing: string[] };
+  reset: true;
+  refOf: string | null;
+}
+
+export function createAgentState(): AgentState {
+  return { counter: 0, byRef: new Map(), byEl: new WeakMap() };
+}
+
+export function pageAgent(doc: Document, command: AgentCommand, explicitState?: AgentState, element?: Element): unknown {
+  // ---------------------------------------------------------------- state
+  type W = { __undAgentState?: AgentState };
+  const win = (doc.defaultView ?? undefined) as (Window & W) | undefined;
+  function newState(): AgentState {
+    return { counter: 0, byRef: new Map(), byEl: new WeakMap() };
+  }
+  let state: AgentState;
+  if (explicitState) state = explicitState;
+  else if (win) state = win.__undAgentState ?? (win.__undAgentState = newState());
+  else state = newState();
+
+  function weak(el: Element): { deref(): Element | undefined } {
+    if (typeof WeakRef === 'function') return new WeakRef(el);
+    return { deref: () => el };
+  }
+
+  const layout = 'layout' in command ? command.layout : false;
+
+  // ---------------------------------------------------------------- helpers
+  const SKIP_TAGS = new Set(['script', 'style', 'template', 'noscript', 'head', 'meta', 'link', 'title', 'base', 'svg', 'canvas', 'object', 'embed', 'param', 'source', 'track', 'datalist']);
+  const INLINE_TAGS = new Set(['a', 'span', 'b', 'i', 'em', 'strong', 'small', 'code', 'abbr', 'mark', 'sub', 'sup', 'time', 'u', 's', 'q', 'cite', 'label', 'font', 'kbd', 'var', 'data', 'bdi', 'bdo', 'del', 'ins', 'samp', 'wbr', 'img']);
+  const INTERACTIVE_ROLES = new Set(['button', 'link', 'checkbox', 'radio', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'switch', 'textbox', 'combobox', 'searchbox', 'slider', 'spinbutton', 'listbox', 'treeitem', 'gridcell', 'iframe']);
+  /** Frame qualifier for refs (`f1e3`); empty for the main document. */
+  const refPrefix = command.cmd === 'snapshot' ? (command.prefix ?? '') : '';
+  const LEAF_ROLES = new Set(['button', 'link', 'heading', 'img', 'textbox', 'searchbox', 'combobox', 'listbox', 'checkbox', 'radio', 'switch', 'slider', 'spinbutton', 'option', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'progressbar', 'meter', 'iframe', 'treeitem']);
+  const SECRET_AUTOCOMPLETE = /(^|\s)(current-password|new-password|one-time-code|cc-number|cc-csc|cc-exp|cc-exp-month|cc-exp-year)(\s|$)/i;
+  const SECRET_HINT = /pass(word|wd|code|phrase)?|\botp\b|one.?time|2fa|mfa|totp|verification.?code|security.?code|auth.?code|\bcvv|\bcvc|\bcsc\b|card.?(number|no)|cc-?num|\bpin\b|\bssn\b|secret|api.?key|token/i;
+
+  function tagOf(el: Element): string {
+    return el.tagName.toLowerCase();
+  }
+  function collapse(s: string | null | undefined): string {
+    return (s ?? '').replace(/\s+/g, ' ').trim();
+  }
+  function clip(s: string, n: number): string {
+    return s.length > n ? s.slice(0, Math.max(0, n - 1)) + '…' : s;
+  }
+  function attr(el: Element, name: string): string | null {
+    return el.getAttribute(name);
+  }
+  function absUrl(href: string, base: string): string {
+    try {
+      return new URL(href, base).href;
+    } catch {
+      return href;
+    }
+  }
+  function baseFor(fallback: string): string {
+    const b = doc.querySelector('base[href]');
+    const h = b ? attr(b, 'href') : null;
+    return h ? absUrl(h, fallback) : fallback;
+  }
+
+  function parseDecls(s: string, out: Record<string, string>): void {
+    for (const decl of s.split(';')) {
+      const i = decl.indexOf(':');
+      if (i < 0) continue;
+      out[decl.slice(0, i).trim().toLowerCase()] = decl.slice(i + 1).trim().toLowerCase().replace(/\s*!important$/, '');
+    }
+  }
+
+  /**
+   * No-layout engines: best-effort cascade from `<style>` blocks (simple rules, document
+   * order, no specificity, @-rules skipped) plus inline styles.
+   */
+  let sheetStyles: Map<Element, Record<string, string>> | undefined;
+  function styleRules(): Map<Element, Record<string, string>> {
+    if (sheetStyles) return sheetStyles;
+    sheetStyles = new Map();
+    const blocks = doc.querySelectorAll('style');
+    for (let b = 0; b < blocks.length; b++) {
+      const css = (blocks[b]!.textContent ?? '').replace(/\/\*[\s\S]*?\*\//g, '');
+      // Drop @media/@supports/... blocks entirely (conditional; we cannot evaluate them).
+      const flat = css.replace(/@[^{]+\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '');
+      const re = /([^{}]+)\{([^{}]*)\}/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(flat))) {
+        const decls: Record<string, string> = {};
+        parseDecls(m[2]!, decls);
+        if (!Object.keys(decls).length) continue;
+        for (const sel of m[1]!.split(',')) {
+          const s = sel.trim();
+          if (!s || /::?(before|after|hover|focus|active|visited|placeholder|selection)/i.test(s)) continue;
+          let els: NodeListOf<Element>;
+          try {
+            els = doc.querySelectorAll(s);
+          } catch {
+            continue;
+          }
+          for (let i = 0; i < els.length; i++) {
+            const e = els[i]!;
+            const cur = sheetStyles.get(e) ?? {};
+            Object.assign(cur, decls);
+            sheetStyles.set(e, cur);
+          }
+        }
+      }
+    }
+    return sheetStyles;
+  }
+
+  function staticStyle(el: Element): Record<string, string> {
+    const out: Record<string, string> = { ...(styleRules().get(el) ?? {}) };
+    const s = attr(el, 'style');
+    if (s) parseDecls(s, out);
+    return out;
+  }
+
+  function px(v: string | undefined): number {
+    if (v === undefined) return NaN;
+    const n = parseFloat(v);
+    return /^-?[\d.]+(px)?$/.test(v.trim()) || n === 0 ? n : NaN;
+  }
+
+  function hasDirectText(el: Element): boolean {
+    const kids = el.childNodes;
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i]!;
+      if (k.nodeType === 3 && collapse(k.nodeValue) !== '') return true;
+    }
+    return false;
+  }
+
+  function parseColor(c: string): [number, number, number, number] | null {
+    const m = /rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)/.exec(c);
+    if (m) {
+      let a = m[4] === undefined ? 1 : parseFloat(m[4]);
+      if (m[4] && m[4].endsWith('%')) a = a / 100;
+      return [parseFloat(m[1]!), parseFloat(m[2]!), parseFloat(m[3]!), a];
+    }
+    const h = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c.trim());
+    if (h) {
+      const x = h[1]!.length === 3 ? h[1]!.split('').map((d) => d + d).join('') : h[1]!;
+      return [parseInt(x.slice(0, 2), 16), parseInt(x.slice(2, 4), 16), parseInt(x.slice(4, 6), 16), 1];
+    }
+    if (c.trim() === 'white') return [255, 255, 255, 1];
+    if (c.trim() === 'black') return [0, 0, 0, 1];
+    if (c.trim() === 'transparent') return [0, 0, 0, 0];
+    return null;
+  }
+
+  function luminance(c: [number, number, number, number]): number {
+    const f = (v: number) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  }
+
+  function contrast(a: [number, number, number, number], b: [number, number, number, number]): number {
+    const la = luminance(a);
+    const lb = luminance(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  }
+
+  const bgCache = new Map<Element, [number, number, number, number]>();
+  function effectiveBg(el: Element): [number, number, number, number] {
+    const hit = bgCache.get(el);
+    if (hit) return hit;
+    let res: [number, number, number, number] = [255, 255, 255, 1];
+    for (let p: Element | null = el; p; p = p.parentElement) {
+      const c = parseColor(win!.getComputedStyle(p).backgroundColor);
+      if (c && c[3] >= 0.9) {
+        res = c;
+        break;
+      }
+      if (win!.getComputedStyle(p).backgroundImage !== 'none') {
+        // Text over an image: we cannot judge contrast; assume visible.
+        res = [-1, -1, -1, -1];
+        break;
+      }
+    }
+    bgCache.set(el, res);
+    return res;
+  }
+
+  /** True if the element itself (not counting ancestors) makes its subtree non-rendered. */
+  function isHiddenSelf(el: Element): boolean {
+    if (el.hasAttribute('hidden')) return true;
+    if (attr(el, 'aria-hidden') === 'true') return true;
+    const t = tagOf(el);
+    if (t === 'input' && (attr(el, 'type') ?? '').toLowerCase() === 'hidden') return true;
+    if (t === 'dialog' && !el.hasAttribute('open')) return true;
+    if (t === 'details') return false;
+    if (layout && win && typeof win.getComputedStyle === 'function') {
+      const cs = win.getComputedStyle(el);
+      if (cs.display === 'none') return true;
+      if (cs.visibility === 'hidden' || cs.visibility === 'collapse') return true;
+      if (parseFloat(cs.opacity) <= 0.05) return true;
+      if (cs.display === 'contents') return false;
+      const textual = hasDirectText(el);
+      if (textual && parseFloat(cs.fontSize) <= 2) return true;
+      const r = el.getBoundingClientRect();
+      const sx = win.scrollX;
+      const sy = win.scrollY;
+      // Positioned far outside the document (classic off-screen text).
+      if (r.width > 0 && (r.right + sx <= -100 || r.bottom + sy <= -100)) return true;
+      if (parseFloat(cs.textIndent) <= -500) return true;
+      // Clipped to nothing: sr-only patterns, height:0 + overflow:hidden.
+      const clipsOverflow = /hidden|clip/.test(cs.overflow + ' ' + cs.overflowX + ' ' + cs.overflowY);
+      if (clipsOverflow && (r.width <= 1 || r.height <= 1) && collapse(el.textContent) !== '') return true;
+      if (/rect\(\s*0(px)?[\s,]+0(px)?[\s,]+0(px)?[\s,]+0(px)?\s*\)/.test(cs.clip) || /inset\(\s*(50|100)%/.test(cs.clipPath)) return true;
+      // Text drawn in (nearly) the background colour.
+      if (textual) {
+        const fg = parseColor(cs.color);
+        if (fg && fg[3] <= 0.05) return true;
+        if (fg) {
+          const bg = effectiveBg(el);
+          if (bg[0] >= 0 && contrast(fg, bg) < 1.25) return true;
+        }
+      }
+      return false;
+    }
+    const st = staticStyle(el);
+    if (st['display'] === 'none') return true;
+    if (st['visibility'] === 'hidden' || st['visibility'] === 'collapse') return true;
+    if (st['opacity'] !== undefined && parseFloat(st['opacity']) <= 0.05) return true;
+    if (px(st['font-size']) <= 2) return true;
+    if ((st['position'] === 'absolute' || st['position'] === 'fixed') && (px(st['left']) <= -500 || px(st['top']) <= -500 || px(st['right']) <= -500)) return true;
+    if (px(st['text-indent']) <= -500) return true;
+    const clips = /hidden|clip/.test((st['overflow'] ?? '') + (st['overflow-x'] ?? '') + (st['overflow-y'] ?? ''));
+    if (clips && (px(st['height']) <= 1 || px(st['max-height']) <= 1 || px(st['width']) <= 1)) return true;
+    if (/rect\(\s*0(px)?[\s,]+0(px)?[\s,]+0(px)?[\s,]+0(px)?\s*\)/.test(st['clip'] ?? '') || /inset\(\s*(50|100)%/.test(st['clip-path'] ?? '')) return true;
+    if (st['color'] && (st['background'] || st['background-color'])) {
+      const fg = parseColor(st['color']);
+      const bg = parseColor((st['background-color'] ?? st['background'])!);
+      if (fg && bg && bg[3] >= 0.9 && contrast(fg, bg) < 1.25) return true;
+    }
+    return false;
+  }
+
+  function closedDetailsHides(el: Element): boolean {
+    // Content of a closed <details> (other than its <summary>) is not rendered.
+    const p = el.parentElement;
+    return !!p && tagOf(p) === 'details' && !p.hasAttribute('open') && tagOf(el) !== 'summary';
+  }
+
+  function inViewport(el: Element): boolean | undefined {
+    if (!layout || !win) return undefined;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return false;
+    return r.bottom > 0 && r.right > 0 && r.top < win.innerHeight && r.left < win.innerWidth;
+  }
+
+  function roleOf(el: Element): string | null {
+    const explicit = collapse(attr(el, 'role')).split(' ')[0];
+    if (explicit && explicit !== 'presentation' && explicit !== 'none' && explicit !== 'generic') return explicit;
+    if (explicit === 'presentation' || explicit === 'none') return null;
+    const t = tagOf(el);
+    switch (t) {
+      case 'a':
+      case 'area':
+        return el.hasAttribute('href') ? 'link' : null;
+      case 'button':
+        return 'button';
+      case 'summary':
+        return 'button';
+      case 'input': {
+        const type = (attr(el, 'type') ?? 'text').toLowerCase();
+        if (type === 'checkbox') return 'checkbox';
+        if (type === 'radio') return 'radio';
+        if (type === 'range') return 'slider';
+        if (type === 'number') return 'spinbutton';
+        if (type === 'search') return 'searchbox';
+        if (type === 'submit' || type === 'button' || type === 'reset' || type === 'image' || type === 'file') return 'button';
+        if (type === 'hidden') return null;
+        return 'textbox';
+      }
+      case 'select':
+        return el.hasAttribute('multiple') || parseInt(attr(el, 'size') ?? '1', 10) > 1 ? 'listbox' : 'combobox';
+      case 'textarea':
+        return 'textbox';
+      case 'h1':
+      case 'h2':
+      case 'h3':
+      case 'h4':
+      case 'h5':
+      case 'h6':
+        return 'heading';
+      case 'nav':
+        return 'navigation';
+      case 'main':
+        return 'main';
+      case 'aside':
+        return 'complementary';
+      case 'header':
+      case 'footer':
+        return el.closest('article, aside, main, nav, section') ? null : t === 'header' ? 'banner' : 'contentinfo';
+      case 'form':
+        return 'form';
+      case 'section':
+        return el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby') ? 'region' : null;
+      case 'article':
+        return 'article';
+      case 'dialog':
+        return 'dialog';
+      case 'ul':
+      case 'ol':
+      case 'menu':
+        return 'list';
+      case 'li':
+        return 'listitem';
+      case 'table':
+        return 'table';
+      case 'tr':
+        return 'row';
+      case 'img':
+        return attr(el, 'alt') === '' ? null : 'img';
+      case 'fieldset':
+        return 'group';
+      case 'progress':
+        return 'progressbar';
+      case 'meter':
+        return 'meter';
+      case 'iframe':
+        return 'iframe';
+      case 'option':
+        return null; // folded into the parent select
+      default:
+        return null;
+    }
+  }
+
+  function isInteractive(el: Element, role: string | null): boolean {
+    if (el.hasAttribute('disabled') && tagOf(el) !== 'a') return true; // still reported, flagged disabled
+    if (role && INTERACTIVE_ROLES.has(role)) return true;
+    if (el.hasAttribute('contenteditable') && attr(el, 'contenteditable') !== 'false') return true;
+    if (el.hasAttribute('onclick')) return true;
+    const ti = attr(el, 'tabindex');
+    if (ti !== null && parseInt(ti, 10) >= 0 && role !== null) return true;
+    return false;
+  }
+
+  /** Text of a subtree, using img alt for images and skipping non-rendered parts and form controls. */
+  function textOf(node: Node, skipControls: boolean): string {
+    let out = '';
+    const kids = node.childNodes;
+    for (let i = 0; i < kids.length; i++) {
+      const c = kids[i]!;
+      if (c.nodeType === 3) out += c.nodeValue ?? '';
+      else if (c.nodeType === 1) {
+        const e = c as Element;
+        const t = tagOf(e);
+        if (SKIP_TAGS.has(t)) continue;
+        if (isHiddenSelf(e)) continue;
+        if (skipControls && (t === 'select' || t === 'textarea' || t === 'input' || t === 'option')) continue;
+        if (t === 'img') out += ' ' + (attr(e, 'alt') ?? '') + ' ';
+        else if (t === 'br') out += ' ';
+        else out += ' ' + textOf(e, skipControls) + ' ';
+      }
+    }
+    return out;
+  }
+
+  function labelText(el: Element): string {
+    const id = attr(el, 'id');
+    if (id) {
+      const labels = doc.querySelectorAll('label[for]');
+      for (let i = 0; i < labels.length; i++) {
+        const l = labels[i]!;
+        if (attr(l, 'for') === id) {
+          const t = collapse(textOf(l, true));
+          if (t) return t;
+        }
+      }
+    }
+    const wrap = el.closest('label');
+    if (wrap) {
+      const t = collapse(textOf(wrap, true));
+      if (t) return t;
+    }
+    return '';
+  }
+
+  function accName(el: Element, role: string | null): string {
+    const lb = attr(el, 'aria-labelledby');
+    if (lb) {
+      const parts: string[] = [];
+      for (const id of lb.split(/\s+/)) {
+        const ref = id ? doc.getElementById(id) : null;
+        if (ref) parts.push(collapse(textOf(ref, false)));
+      }
+      const s = collapse(parts.join(' '));
+      if (s) return s;
+    }
+    const al = collapse(attr(el, 'aria-label'));
+    if (al) return al;
+    const t = tagOf(el);
+    if (t === 'input' || t === 'select' || t === 'textarea') {
+      const type = (attr(el, 'type') ?? '').toLowerCase();
+      if (t === 'input' && (type === 'submit' || type === 'reset' || type === 'button')) {
+        return collapse(attr(el, 'value')) || (type === 'submit' ? 'Submit' : type === 'reset' ? 'Reset' : '');
+      }
+      if (t === 'input' && type === 'image') return collapse(attr(el, 'alt')) || collapse(attr(el, 'value')) || 'Submit';
+      return labelText(el) || collapse(attr(el, 'placeholder')) || collapse(attr(el, 'aria-placeholder')) || collapse(attr(el, 'title'));
+    }
+    if (t === 'img' || t === 'area') return collapse(attr(el, 'alt')) || collapse(attr(el, 'title'));
+    if (t === 'fieldset') {
+      const lg = el.querySelector('legend');
+      return lg ? collapse(textOf(lg, false)) : '';
+    }
+    if (t === 'table') {
+      const cap = el.querySelector('caption');
+      return cap ? collapse(textOf(cap, false)) : '';
+    }
+    if (t === 'iframe') return collapse(attr(el, 'title'));
+    if (role && (LEAF_ROLES.has(role) || role === 'listitem' || role === 'row' || role === 'cell' || role === 'gridcell')) {
+      const s = collapse(textOf(el, false));
+      if (s) return s;
+      // icon-only controls: svg <title>
+      const st = el.querySelector('svg title');
+      if (st) return collapse(st.textContent);
+    }
+    return collapse(attr(el, 'title'));
+  }
+
+  function controlValue(el: Element): string {
+    const v = (el as HTMLInputElement).value;
+    if (typeof v === 'string') return v;
+    return attr(el, 'value') ?? '';
+  }
+
+  function isChecked(el: Element): boolean {
+    const c = (el as HTMLInputElement).checked;
+    if (typeof c === 'boolean') return c;
+    return el.hasAttribute('checked');
+  }
+
+  function isSecretField(el: Element, name: string): boolean {
+    const t = tagOf(el);
+    if (t !== 'input' && t !== 'textarea' && !el.hasAttribute('contenteditable')) return false;
+    const type = (attr(el, 'type') ?? '').toLowerCase();
+    if (type === 'password') return true;
+    if (SECRET_AUTOCOMPLETE.test(attr(el, 'autocomplete') ?? '')) return true;
+    const hints = [attr(el, 'name'), attr(el, 'id'), name, attr(el, 'placeholder')].filter(Boolean).join(' ');
+    return SECRET_HINT.test(hints);
+  }
+
+  function cssPath(el: Element): string | undefined {
+    const parts: string[] = [];
+    let cur: Element | null = el;
+    while (cur && cur.nodeType === 1) {
+      const t = tagOf(cur);
+      const id = attr(cur, 'id');
+      if (id && /^[A-Za-z][\w-]*$/.test(id) && doc.querySelectorAll('#' + id).length === 1) {
+        parts.unshift('#' + id);
+        return parts.join(' > ');
+      }
+      if (t === 'html') {
+        parts.unshift('html');
+        return parts.join(' > ');
+      }
+      const parent: Element | null = cur.parentElement;
+      if (!parent) {
+        // Detached or inside a shadow root: not addressable by a document-level path.
+        return undefined;
+      }
+      let idx = 1;
+      let sib = cur.previousElementSibling;
+      while (sib) {
+        if (tagOf(sib) === t) idx++;
+        sib = sib.previousElementSibling;
+      }
+      parts.unshift(`${t}:nth-of-type(${idx})`);
+      cur = parent;
+    }
+    return parts.length ? parts.join(' > ') : undefined;
+  }
+
+  function refFor(el: Element): string {
+    const existing = state.byEl.get(el);
+    if (existing) {
+      const live = state.byRef.get(existing);
+      if (live && live.deref() === el) return existing;
+    }
+    const ref = refPrefix + 'e' + ++state.counter;
+    state.byEl.set(el, ref);
+    state.byRef.set(ref, weak(el));
+    return ref;
+  }
+
+  function lookup(ref: string): Element | null {
+    const w = state.byRef.get(ref);
+    const el = w ? w.deref() : undefined;
+    if (!el || !el.isConnected) return null;
+    return el;
+  }
+
+  // ---------------------------------------------------------------- snapshot
+  function snapshot(cmd: Extract<AgentCommand, { cmd: 'snapshot' }>): RawSnapshot {
+    // Refs are unique for the whole session: a new document continues numbering where the
+    // previous one stopped, so a stale ref can never silently hit a different element.
+    if (state.counter < cmd.seed) state.counter = cmd.seed;
+    const hidden = { count: 0, samples: [] as string[] };
+    const base = baseFor(cmd.baseUrl);
+    const BREAK: RawNode = { role: '#break', tag: '#break' };
+
+    function noteHidden(el: Element) {
+      const s = collapse(el.textContent);
+      if (!s) return;
+      hidden.count++;
+      if (hidden.samples.length < 10) hidden.samples.push(clip(s, 300));
+    }
+
+    function describeElement(el: Element, role: string, interactive: boolean, flagHidden: boolean): RawNode {
+      const t = tagOf(el);
+      const name = clip(accName(el, role), 120);
+      const n: RawNode = { role, tag: t };
+      if (name) n.name = name;
+      if (flagHidden) n.hidden = true;
+      if (interactive) {
+        n.interactive = true;
+        n.ref = refFor(el);
+        const p = cssPath(el);
+        if (p) n.path = p;
+      }
+      const vp = inViewport(el);
+      if (vp !== undefined) n.inViewport = vp;
+      if (role === 'heading') {
+        const lvl = /^h([1-6])$/.exec(t);
+        n.level = lvl ? parseInt(lvl[1]!, 10) : parseInt(attr(el, 'aria-level') ?? '2', 10);
+      }
+      if (role === 'link') {
+        const h = attr(el, 'href');
+        if (h !== null) n.href = absUrl(h, base);
+      }
+      if (t === 'input' || t === 'textarea' || t === 'select' || el.hasAttribute('contenteditable')) {
+        const type = t === 'input' ? (attr(el, 'type') ?? 'text').toLowerCase() : t;
+        if (t === 'input') n.inputType = type;
+        if (el.hasAttribute('required') || attr(el, 'aria-required') === 'true') n.required = true;
+        if (el.hasAttribute('readonly')) n.readonly = true;
+        const secret = isSecretField(el, name);
+        if (type === 'checkbox' || type === 'radio') {
+          n.checked = isChecked(el);
+        } else if (t === 'select') {
+          const opts = el.querySelectorAll('option');
+          const labels: string[] = [];
+          const chosen: string[] = [];
+          for (let i = 0; i < opts.length; i++) {
+            const o = opts[i]! as HTMLOptionElement;
+            const label = collapse(o.textContent) || collapse(attr(o, 'label')) || collapse(attr(o, 'value'));
+            if (labels.length < 25) labels.push(clip(label, 60));
+            const sel = typeof o.selected === 'boolean' ? o.selected : o.hasAttribute('selected');
+            if (sel) chosen.push(label);
+          }
+          if (!chosen.length && opts.length && !el.hasAttribute('multiple')) {
+            const o = opts[0]!;
+            chosen.push(collapse(o.textContent));
+          }
+          if (opts.length > 25) labels.push(`… +${opts.length - 25} more`);
+          n.options = labels;
+          if (chosen.length) n.value = chosen.join(', ');
+        } else if (type === 'submit' || type === 'button' || type === 'reset' || type === 'image') {
+          // name already holds the label
+        } else if (type === 'file') {
+          // never expose local file paths
+        } else {
+          const v = el.hasAttribute('contenteditable') && t !== 'input' && t !== 'textarea' ? collapse(el.textContent) : controlValue(el);
+          if (secret) {
+            n.secret = true;
+            n.hasValue = v.length > 0;
+          } else if (v) {
+            n.value = clip(v, 200);
+          }
+        }
+      }
+      if (el.hasAttribute('disabled') || attr(el, 'aria-disabled') === 'true') n.disabled = true;
+      const exp = attr(el, 'aria-expanded');
+      if (exp === 'true') n.expanded = true;
+      else if (exp === 'false') n.expanded = false;
+      if (t === 'details') n.expanded = el.hasAttribute('open');
+      if (t === 'summary' && el.parentElement && tagOf(el.parentElement) === 'details') n.expanded = el.parentElement.hasAttribute('open');
+      const sel = attr(el, 'aria-selected');
+      if (sel === 'true') n.selected = true;
+      const ac = attr(el, 'aria-checked');
+      if (ac === 'true') n.checked = true;
+      else if (ac === 'false') n.checked = false;
+      else if (ac === 'mixed') n.checked = 'mixed';
+      return n;
+    }
+
+    function walkChildren(parent: Node, out: RawNode[], hiddenCtx: boolean, textAllowed: boolean) {
+      const kids: Node[] = [];
+      const cn = parent.childNodes;
+      for (let i = 0; i < cn.length; i++) kids.push(cn[i]!);
+      const sr = (parent as Element).shadowRoot;
+      if (sr) {
+        const sk = sr.childNodes;
+        for (let i = 0; i < sk.length; i++) kids.push(sk[i]!);
+      }
+      for (const k of kids) walk(k, out, hiddenCtx, textAllowed);
+    }
+
+    function walk(node: Node, out: RawNode[], hiddenCtx: boolean, textAllowed: boolean) {
+      if (node.nodeType === 3) {
+        if (!textAllowed) return;
+        const s = collapse(node.nodeValue);
+        if (!s) return;
+        const tn: RawNode = { role: 'text', tag: '#text', text: s };
+        if (hiddenCtx) tn.hidden = true;
+        const pe = node.parentElement;
+        if (pe) {
+          const vp = inViewport(pe);
+          if (vp !== undefined) tn.inViewport = vp;
+        }
+        out.push(tn);
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      const el = node as Element;
+      const t = tagOf(el);
+      if (SKIP_TAGS.has(t)) return;
+      if (t === 'br') {
+        out.push(BREAK);
+        return;
+      }
+      let isHidden = hiddenCtx;
+      if (!isHidden && (isHiddenSelf(el) || closedDetailsHides(el))) {
+        if (!cmd.includeHidden) {
+          noteHidden(el);
+          return;
+        }
+        isHidden = true;
+      }
+      if (hiddenCtx && !cmd.includeHidden) return;
+
+      const role = roleOf(el);
+      const interactive = isInteractive(el, role);
+      const effRole = role ?? (interactive ? 'generic' : null);
+      const block = !INLINE_TAGS.has(t);
+
+      if (!effRole) {
+        if (block) out.push(BREAK);
+        walkChildren(el, out, isHidden, textAllowed);
+        if (block) out.push(BREAK);
+        return;
+      }
+
+      const n = describeElement(el, effRole, interactive, isHidden);
+      const kids: RawNode[] = [];
+      if (LEAF_ROLES.has(effRole) || t === 'select' || t === 'textarea') {
+        // Name already summarises the text; only keep nested actionable elements.
+        if (t !== 'select' && t !== 'textarea') walkChildren(el, kids, isHidden, false);
+      } else if (t === 'tr') {
+        const cells = el.children;
+        for (let i = 0; i < cells.length; i++) {
+          if (i > 0) kids.push({ role: 'text', tag: '#text', text: '|' });
+          walk(cells[i]!, kids, isHidden, textAllowed);
+        }
+      } else {
+        walkChildren(el, kids, isHidden, textAllowed);
+      }
+      const merged = mergeText(kids);
+      if (merged.length) n.children = merged;
+      if (block) out.push(BREAK);
+      out.push(n);
+      if (block) out.push(BREAK);
+    }
+
+    function mergeText(list: RawNode[]): RawNode[] {
+      const res: RawNode[] = [];
+      let prevText: RawNode | null = null;
+      for (const n of list) {
+        if (n === BREAK) {
+          prevText = null;
+          continue;
+        }
+        if (n.role === 'text') {
+          if (prevText && !!prevText.hidden === !!n.hidden) {
+            prevText.text = prevText.text + ' ' + n.text;
+            if (n.inViewport) prevText.inViewport = true;
+            continue;
+          }
+          const copy: RawNode = { ...n };
+          res.push(copy);
+          prevText = copy;
+          continue;
+        }
+        prevText = null;
+        res.push(n);
+      }
+      for (const n of res) {
+        if (n.role === 'text' && n.text) {
+          n.text = clip(n.text.replace(/\s+([.,;:!?)])/g, '$1').replace(/\s*\|\s*/g, ' | '), cmd.maxTextLength);
+        }
+      }
+      return res.filter((n) => n.role !== 'text' || (n.text && n.text !== '|'));
+    }
+
+    const raw: RawNode[] = [];
+    const body = doc.body ?? doc.documentElement;
+    if (body) walkChildren(body, raw, false, true);
+    const nodes = mergeText(raw);
+    const snap: RawSnapshot = {
+      url: cmd.baseUrl,
+      title: collapse(doc.title),
+      layout,
+      nodes,
+      hiddenText: hidden,
+    };
+    if (layout && win) {
+      snap.viewport = {
+        width: win.innerWidth,
+        height: win.innerHeight,
+        scrollX: Math.round(win.scrollX),
+        scrollY: Math.round(win.scrollY),
+        scrollHeight: doc.documentElement ? doc.documentElement.scrollHeight : 0,
+      };
+    }
+    return snap;
+  }
+
+  // ---------------------------------------------------------------- text / markdown / links
+  function visibleText(root: Element): string {
+    const BLOCK_SEP = '\n';
+    let out = '';
+    function rec(n: Node) {
+      if (n.nodeType === 3) {
+        out += (n.nodeValue ?? '').replace(/\s+/g, ' ');
+        return;
+      }
+      if (n.nodeType !== 1) return;
+      const e = n as Element;
+      const t = tagOf(e);
+      if (SKIP_TAGS.has(t) || isHiddenSelf(e) || closedDetailsHides(e)) return;
+      if (t === 'br') {
+        out += '\n';
+        return;
+      }
+      if (t === 'img') {
+        const alt = collapse(attr(e, 'alt'));
+        if (alt) out += ' ' + alt + ' ';
+        return;
+      }
+      const block = !INLINE_TAGS.has(t);
+      if (block) out += BLOCK_SEP;
+      const kids = e.childNodes;
+      for (let i = 0; i < kids.length; i++) rec(kids[i]!);
+      if (t === 'td' || t === 'th') out += '\t';
+      if (block) out += BLOCK_SEP;
+    }
+    rec(root);
+    return out
+      .split('\n')
+      .map((l) => l.replace(/[ \t]+/g, ' ').trim())
+      .filter((l, i, arr) => l.length > 0 || (i > 0 && arr[i - 1]!.length > 0))
+      .join('\n')
+      .trim();
+  }
+
+  function mainContentRoot(): Element | null {
+    const candidates = ['main', '[role="main"]', 'article'];
+    for (const sel of candidates) {
+      const all = doc.querySelectorAll(sel);
+      for (let i = 0; i < all.length; i++) {
+        const e = all[i]!;
+        if (!isHiddenSelf(e) && collapse(e.textContent).length > 0) return e;
+      }
+    }
+    return doc.body ?? doc.documentElement;
+  }
+
+  function markdown(baseUrl: string): string {
+    const base = baseFor(baseUrl);
+    const root = mainContentRoot();
+    if (!root) return '';
+    const fallbackToBody = root === doc.body || root === doc.documentElement;
+    const CHROME = new Set(['nav', 'aside', 'footer', 'header', 'form']);
+
+    function inline(n: Node): string {
+      if (n.nodeType === 3) return (n.nodeValue ?? '').replace(/\s+/g, ' ');
+      if (n.nodeType !== 1) return '';
+      const e = n as Element;
+      const t = tagOf(e);
+      if (SKIP_TAGS.has(t) || isHiddenSelf(e)) return '';
+      const inner = () => {
+        let s = '';
+        const kids = e.childNodes;
+        for (let i = 0; i < kids.length; i++) s += inline(kids[i]!);
+        return s;
+      };
+      switch (t) {
+        case 'br':
+          return '  \n';
+        case 'a': {
+          const text = collapse(inner());
+          const href = attr(e, 'href');
+          if (!href || /^javascript:/i.test(href) || !text) return text;
+          return `[${text.replace(/([[\]])/g, '\\$1')}](${absUrl(href, base)})`;
+        }
+        case 'img': {
+          const alt = collapse(attr(e, 'alt'));
+          const src = attr(e, 'src');
+          return alt && src && !/^data:/i.test(src) ? `![${alt}](${absUrl(src, base)})` : alt;
+        }
+        case 'strong':
+        case 'b': {
+          const s = collapse(inner());
+          return s ? `**${s}**` : '';
+        }
+        case 'em':
+        case 'i': {
+          const s = collapse(inner());
+          return s ? `_${s}_` : '';
+        }
+        case 'code': {
+          const s = (e.textContent ?? '').replace(/\s+/g, ' ').trim();
+          return s ? '`' + s.replace(/`/g, '\\`') + '`' : '';
+        }
+        default:
+          return inner();
+      }
+    }
+
+    function block(e: Element, depth: number): string {
+      const t = tagOf(e);
+      if (SKIP_TAGS.has(t) || isHiddenSelf(e) || closedDetailsHides(e)) return '';
+      if (fallbackToBody && CHROME.has(t)) return '';
+      const hm = /^h([1-6])$/.exec(t);
+      if (hm) {
+        const s = collapse(inline(e));
+        return s ? `${'#'.repeat(parseInt(hm[1]!, 10))} ${s}\n\n` : '';
+      }
+      switch (t) {
+        case 'p': {
+          const s = inline(e).replace(/[ \t]+/g, ' ').trim();
+          return s ? s + '\n\n' : '';
+        }
+        case 'pre': {
+          const code = (e.textContent ?? '').replace(/\n+$/, '');
+          return '```\n' + code + '\n```\n\n';
+        }
+        case 'blockquote': {
+          const inner = children(e, depth).trim();
+          return inner ? inner.split('\n').map((l) => '> ' + l).join('\n') + '\n\n' : '';
+        }
+        case 'ul':
+        case 'ol': {
+          let i = 0;
+          let s = '';
+          const items = e.children;
+          for (let k = 0; k < items.length; k++) {
+            const li = items[k]!;
+            if (tagOf(li) !== 'li' || isHiddenSelf(li)) continue;
+            i++;
+            const marker = t === 'ol' ? `${i}.` : '-';
+            let own = '';
+            let nested = '';
+            const kids = li.childNodes;
+            for (let j = 0; j < kids.length; j++) {
+              const c = kids[j]!;
+              if (c.nodeType === 1 && (tagOf(c as Element) === 'ul' || tagOf(c as Element) === 'ol')) nested += block(c as Element, depth + 1);
+              else if (c.nodeType === 1 && !INLINE_TAGS.has(tagOf(c as Element))) own += ' ' + collapse(children(c as Element, depth + 1));
+              else own += inline(c);
+            }
+            s += `${'  '.repeat(depth)}${marker} ${collapse(own)}\n${nested}`;
+          }
+          return depth === 0 ? s + '\n' : s;
+        }
+        case 'table': {
+          const rows: string[][] = [];
+          const trs = e.querySelectorAll('tr');
+          for (let r = 0; r < trs.length && r < 200; r++) {
+            const cells: string[] = [];
+            const tds = trs[r]!.children;
+            for (let c = 0; c < tds.length; c++) cells.push(collapse(inline(tds[c]!)).replace(/\|/g, '\\|'));
+            if (cells.length) rows.push(cells);
+          }
+          if (!rows.length) return '';
+          const width = Math.max(...rows.map((r) => r.length));
+          const line = (r: string[]) => '| ' + Array.from({ length: width }, (_, i) => r[i] ?? '').join(' | ') + ' |';
+          return [line(rows[0]!), '| ' + Array.from({ length: width }, () => '---').join(' | ') + ' |', ...rows.slice(1).map(line)].join('\n') + '\n\n';
+        }
+        case 'hr':
+          return '---\n\n';
+        case 'img': {
+          const s = inline(e);
+          return s ? s + '\n\n' : '';
+        }
+        default:
+          return children(e, depth);
+      }
+    }
+
+    function children(e: Element, depth: number): string {
+      let s = '';
+      let run = '';
+      const flush = () => {
+        const r = run.replace(/[ \t]+/g, ' ').trim();
+        if (r) s += r + '\n\n';
+        run = '';
+      };
+      const kids = e.childNodes;
+      for (let i = 0; i < kids.length; i++) {
+        const c = kids[i]!;
+        if (c.nodeType === 3 || (c.nodeType === 1 && INLINE_TAGS.has(tagOf(c as Element)))) run += inline(c);
+        else if (c.nodeType === 1) {
+          flush();
+          s += block(c as Element, depth);
+        }
+      }
+      flush();
+      return s;
+    }
+
+    const out = children(root, 0);
+    return out.replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  function links(baseUrl: string): LinkInfo[] {
+    const base = baseFor(baseUrl);
+    const res: LinkInfo[] = [];
+    const seen = new Set<string>();
+    const all = doc.querySelectorAll('a[href], area[href]');
+    for (let i = 0; i < all.length; i++) {
+      const a = all[i]!;
+      let hiddenAnc = false;
+      for (let p: Element | null = a; p; p = p.parentElement) {
+        if (isHiddenSelf(p)) {
+          hiddenAnc = true;
+          break;
+        }
+      }
+      if (hiddenAnc) continue;
+      const raw = attr(a, 'href') ?? '';
+      if (/^\s*javascript:/i.test(raw)) continue;
+      const href = absUrl(raw, base);
+      const text = clip(accName(a, 'link'), 200);
+      const key = href + '\u0000' + text;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const l: LinkInfo = { text, href };
+      const rel = attr(a, 'rel');
+      if (rel) l.rel = rel;
+      res.push(l);
+    }
+    return res;
+  }
+
+  function signals(): PageSignals {
+    const body = doc.body;
+    const bodyText = body ? visibleText(body) : '';
+    const noscripts = doc.querySelectorAll('noscript');
+    let nsLen = 0;
+    let nsText = '';
+    for (let i = 0; i < noscripts.length; i++) {
+      const s = collapse(noscripts[i]!.textContent);
+      nsLen += s.length;
+      nsText += ' ' + s;
+    }
+    let spaRootEmpty = false;
+    const roots = doc.querySelectorAll('#root, #app, #__next, #__nuxt, #___gatsby, #svelte, [data-reactroot], app-root, [ng-app], [data-server-rendered]');
+    for (let i = 0; i < roots.length; i++) {
+      const r = roots[i]!;
+      if (r.children.length === 0 && collapse(r.textContent) === '') {
+        spaRootEmpty = true;
+        break;
+      }
+    }
+    const js = /(enable|turn on|activate)\s+javascript|javascript\s+(is\s+)?(required|disabled|must be enabled|is not enabled)|requires\s+javascript|without\s+javascript|browser\s+does\s+not\s+support\s+javascript/i;
+    const ints = doc.querySelectorAll('a[href], button, input:not([type="hidden"]), select, textarea, [role="button"], [contenteditable]');
+    const interactive = ints.length;
+    return {
+      title: collapse(doc.title),
+      htmlBytes: doc.documentElement ? (doc.documentElement.outerHTML ?? '').length : 0,
+      bodyTextLength: bodyText.length,
+      scriptCount: doc.querySelectorAll('script').length,
+      noscriptTextLength: nsLen,
+      spaRootEmpty,
+      jsRequiredMessage: js.test(bodyText) || js.test(nsText),
+      interactiveCount: interactive,
+    };
+  }
+
+  // ---------------------------------------------------------------- dispatch
+  switch (command.cmd) {
+    case 'snapshot':
+      return snapshot(command);
+    case 'markdown':
+      return markdown(command.baseUrl);
+    case 'links':
+      return links(command.baseUrl);
+    case 'text':
+      return doc.body ? visibleText(doc.body) : '';
+    case 'signals':
+      return signals();
+    case 'resolve':
+      return lookup(command.ref);
+    case 'describe': {
+      const el = lookup(command.ref);
+      if (!el) return null;
+      const role = roleOf(el) ?? 'generic';
+      const name = clip(accName(el, role), 120);
+      const info: RefInfo = { ref: command.ref, role, tag: tagOf(el) };
+      if (name) info.name = name;
+      const p = cssPath(el);
+      if (p) info.path = p;
+      if (tagOf(el) === 'input') info.inputType = (attr(el, 'type') ?? 'text').toLowerCase();
+      if (role === 'link' && attr(el, 'href') !== null) info.href = absUrl(attr(el, 'href')!, doc.baseURI || '');
+      if (isSecretField(el, name)) info.secret = true;
+      return info;
+    }
+    case 'adopt': {
+      const adopted: string[] = [];
+      const missing: string[] = [];
+      for (const r of command.refs) {
+        let el: Element | null;
+        try {
+          el = r.path ? doc.querySelector(r.path) : null;
+        } catch {
+          el = null;
+        }
+        if (!el || tagOf(el) !== r.tag) {
+          missing.push(r.ref);
+          continue;
+        }
+        state.byEl.set(el, r.ref);
+        state.byRef.set(r.ref, weak(el));
+        const num = parseInt(r.ref.slice(r.ref.lastIndexOf('e') + 1), 10);
+        if (num > state.counter) state.counter = num;
+        adopted.push(r.ref);
+      }
+      return { adopted, missing };
+    }
+    case 'refOf': {
+      if (!element) return null;
+      const r = state.byEl.get(element);
+      return r && lookup(r) === element ? r : null;
+    }
+    case 'reset':
+      state.counter = 0;
+      state.byRef = new Map();
+      state.byEl = new WeakMap();
+      return true;
+  }
+}
+
+/** Source of the agent, suitable for `page.evaluate` in a real browser. */
+export const PAGE_AGENT_SOURCE = pageAgent.toString();
+
+/** Build an expression that runs the agent in a browser page and returns its result. */
+export function agentExpression(command: AgentCommand): string {
+  return `(${PAGE_AGENT_SOURCE})(document, ${JSON.stringify(command)})`;
+}
+
+/**
+ * Build a real function `(el) => agent(document, command, undefined, el)` for Playwright's
+ * `evaluate(fn, elementHandle)` (used to map child frames to their iframe refs).
+ */
+export function agentElementFunction(command: AgentCommand): (el: Element) => unknown {
+  return new Function('el', `return (${PAGE_AGENT_SOURCE})(document, ${JSON.stringify(command)}, undefined, el);`) as (el: Element) => unknown;
+}

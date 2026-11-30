@@ -1,0 +1,10 @@
+export { Policy, hostMatches, originMatches } from './policy.js';
+export type { PolicyOptions, PolicyDecision } from './policy.js';
+export { allowAllGate, sensitiveActionGate, composeGates, WRITE_ACTIONS } from './gate.js';
+export type { ActionKind, Gate, GateAction, GateVerdict, ConfirmHandler, SensitiveGateOptions } from './gate.js';
+export { JsonlAuditLog, MemoryAuditLog, nullAuditSink, redactAuditEntry, redactUrl } from './audit.js';
+export type { AuditEntry, AuditSink, AuditOutcome } from './audit.js';
+export { redact, redactText, redactHtml, REDACTED } from './redact.js';
+export { isPublicIp, ipRange, systemResolver } from './ssrf.js';
+export type { Resolver } from './ssrf.js';
+export { looksLikeInjection, inspectFragment, escapeEnvelope, UNTRUSTED_OPEN, UNTRUSTED_CLOSE, UNTRUSTED_NOTICE } from './untrusted.js';
