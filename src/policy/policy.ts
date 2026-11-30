@@ -167,6 +167,23 @@ export class Policy {
     return matchesAnyOrigin(s.read, url) || matchesAnyOrigin(s.write, url);
   }
 
+  /**
+   * Read-scope check for a raw `host:port` (a proxy CONNECT tunnel: HTTPS, WSS, or WS through
+   * a proxy, where the scheme is not visible). Matches if the read scope admits the
+   * authority under either http or https.
+   */
+  inReadScopeAuthority(host: string, port: string): boolean {
+    if (!this.options.scope) return true;
+    const h = isIpLiteral(host) && host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+    return ['http', 'https'].some((scheme) => {
+      try {
+        return this.inReadScope(new URL(`${scheme}://${h}:${port}/`).href);
+      } catch {
+        return false;
+      }
+    });
+  }
+
   inWriteScope(url: string): boolean {
     const s = this.options.scope;
     if (!s) return true;
