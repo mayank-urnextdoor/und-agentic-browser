@@ -6,7 +6,10 @@
 #
 # No secrets are baked in: the serve token comes from the environment at run time.
 
-ARG NODE_IMAGE=node:22-slim
+# Pinned by digest (multi-arch index of node:22-slim as of 2026-12-01) so a re-tagged or
+# compromised upstream image cannot change what we build on; Dependabot proposes updates.
+# Override with --build-arg NODE_IMAGE=... if you need another base.
+ARG NODE_IMAGE=node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 
 # ---- build: compile TypeScript, then keep production dependencies only ----
 FROM ${NODE_IMAGE} AS build
