@@ -12,12 +12,15 @@ import { readEnvConfig } from '../config.js';
 import { detectEngines } from '../engines/registry.js';
 import type { WaitUntil } from '../engines/types.js';
 import { UndError } from '../errors.js';
-import { HostRateLimiter } from '../net/rate-limit.js';
+import { HostScheduler, parseRetryAfter } from '../net/rate-limit.js';
+import { setDefaultSigner, signerFromEnv, signerFromIdentity } from '../identity/registry.js';
+import { loadIdentity } from '../identity/keys.js';
+import { userAgentToken } from '../identity/user-agent.js';
 import { RobotsCache } from '../net/robots.js';
 import { Policy } from '../policy/policy.js';
 import type { RouterDecision } from '../router.js';
 import type { SnapshotMode } from '../snapshot/types.js';
-import { DEFAULT_USER_AGENT, VERSION } from '../version.js';
+import { VERSION } from '../version.js';
 
 export interface CliIO {
   stdout: { write(s: string): unknown };
@@ -36,6 +39,8 @@ Usage:
   und scrape <urls...> [options]      Load many pages politely (robots.txt, per-host rate limit)
   und engines [--json]                List engines and whether they are available here
   und doctor                          Check the installation
+  und serve [options]                 CDP endpoint for Puppeteer/Playwright (see und serve --help)
+  und identity init|show|directory    Web Bot Auth signing identity (see und identity --help)
   und --version | --help
 
 fetch options:
@@ -53,18 +58,23 @@ fetch options:
   --no-escalate                       Never switch engines automatically
   --cdp-endpoint <url>                CDP endpoint for the cdp engine (or UND_CDP_ENDPOINT)
   --explain                           Print the router decision to stderr
+  --sign                              Sign requests with Web Bot Auth (needs und identity init)
 
 scrape options:
   --concurrency N                     Parallel pages (default 4)
   --dump text|html|markdown|links|snapshot   Per-page payload (default markdown)
   --eval <js>                         Evaluate per page instead of --dump
   --format json|ndjson                Output format (default ndjson)
-  --rate-limit-ms N                   Min interval between requests to one host (default 1000)
+  --rate-limit-ms N                   Min interval between requests to one host (default 1000;
+                                      raised to robots.txt Crawl-delay)
+  --per-host-concurrency N            Max in-flight requests per host (default 1)
+  --max-retries N                     Retries after 429/503, honouring Retry-After (default 2)
   --ignore-robots                     Do NOT check robots.txt (only for sites you own or may crawl)
   plus --engine, --timeout, --wait-until, --allow-private-network, --output, --no-escalate
 
 Environment: UND_ENGINE, UND_CACHE_DIR, UND_ALLOW_PRIVATE_NETWORK, UND_CDP_ENDPOINT,
-             UND_CHROMIUM_EXECUTABLE, UND_AUDIT_LOG, UND_HEADLESS
+             UND_CHROMIUM_EXECUTABLE, UND_AUDIT_LOG, UND_HEADLESS, UND_AGENT_CONTACT,
+             UND_IDENTITY_DIR, UND_WEB_BOT_AUTH, UND_WEB_BOT_AUTH_HOSTS
 `;
 
 const COMMON: ParseArgsConfig['options'] = {
@@ -87,6 +97,9 @@ const COMMON: ParseArgsConfig['options'] = {
   format: { type: 'string' },
   'rate-limit-ms': { type: 'string' },
   'ignore-robots': { type: 'boolean' },
+  'per-host-concurrency': { type: 'string' },
+  'max-retries': { type: 'string' },
+  sign: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean', short: 'v' },
 };
@@ -119,6 +132,7 @@ type Values = Record<string, string | boolean | undefined>;
 
 async function makeBrowser(v: Values): Promise<UndBrowser> {
   const env = readEnvConfig();
+  setDefaultSigner(v.sign ? signerFromIdentity() : signerFromEnv());
   return createBrowser({
     engine: (v.engine as string | undefined) ?? env.engine ?? 'auto',
     escalate: !v['no-escalate'],
@@ -191,6 +205,9 @@ interface ScrapeRecord {
   data?: unknown;
   error?: string;
   skipped?: 'robots';
+  retries?: number;
+  /** robots.txt AI preference signals (Content-Usage / Content-Signal); informational, not enforced. */
+  aiPreferences?: { contentUsage: Record<string, string>; contentSignal: Record<string, string> };
 }
 
 async function cmdScrape(urls: string[], v: Values, io: CliIO): Promise<number> {
@@ -199,12 +216,16 @@ async function cmdScrape(urls: string[], v: Values, io: CliIO): Promise<number> 
   const format = oneOf<'json' | 'ndjson'>('format', v.format as string | undefined, ['json', 'ndjson'], 'ndjson');
   const waitUntil = oneOf<WaitUntil>('wait-until', v['wait-until'] as string | undefined, WAITS, 'load');
   const concurrency = Math.max(1, Math.floor(num('concurrency', v.concurrency as string | undefined, 4)));
-  const limiter = new HostRateLimiter(num('rate-limit-ms', v['rate-limit-ms'] as string | undefined, 1000));
+  const scheduler = new HostScheduler({
+    intervalMs: num('rate-limit-ms', v['rate-limit-ms'] as string | undefined, 1000),
+    perHostConcurrency: num('per-host-concurrency', v['per-host-concurrency'] as string | undefined, 1),
+  });
+  const maxRetries = Math.floor(num('max-retries', v['max-retries'] as string | undefined, 2));
   const respectRobots = !v['ignore-robots'];
   if (!respectRobots) io.stderr.write('warning: --ignore-robots set; robots.txt will not be checked\n');
   const browser = await makeBrowser(v);
   const policy = new Policy({ allowPrivateNetwork: v['allow-private-network'] === true || readEnvConfig().allowPrivateNetwork });
-  const robots = new RobotsCache(policy, { userAgent: DEFAULT_USER_AGENT });
+  const robots = new RobotsCache(policy, { userAgent: userAgentToken() });
   const results: ScrapeRecord[] = new Array(urls.length);
   const out = v.output ? fs.createWriteStream(v.output as string) : undefined;
   const emit = (s: string) => (out ? out.write(s) : io.stdout.write(s));
@@ -221,24 +242,39 @@ async function cmdScrape(urls: string[], v: Values, io: CliIO): Promise<number> 
         const host = new URL(url).host;
         if (respectRobots) {
           const r = await robots.get(url);
-          if (r.crawlDelaySec) limiter.setHostInterval(host, r.crawlDelaySec * 1000);
+          if (r.crawlDelaySec) scheduler.limiter.setHostInterval(host, r.crawlDelaySec * 1000);
+          const prefs = r.aiPreferences(url);
+          if (Object.keys(prefs.contentUsage).length || Object.keys(prefs.contentSignal).length) rec.aiPreferences = prefs;
           if (!r.isAllowed(url)) {
             rec.skipped = 'robots';
             rec.error = 'disallowed by robots.txt';
           }
         }
-        if (!rec.skipped) {
-          await limiter.acquire(host);
+        for (let attempt = 0; !rec.skipped; attempt++) {
+          const release = await scheduler.acquire(host);
           const page = await browser.newPage();
           try {
             const nav = await page.goto(url, { waitUntil });
             rec.status = nav.status;
             rec.finalUrl = nav.finalUrl;
             rec.engine = nav.engine;
+            if (nav.status === 429 || nav.status === 503) {
+              // Back off this host for Retry-After (or exponentially), then retry.
+              const wait = parseRetryAfter(nav.retryAfter) ?? scheduler.limiter.hostInterval(host) * 2 ** (attempt + 1);
+              if (attempt < maxRetries && wait <= 120_000) {
+                scheduler.limiter.backoff(host, wait);
+                rec.retries = attempt + 1;
+                continue;
+              }
+              rec.error = `HTTP ${nav.status}${nav.retryAfter ? ` (Retry-After: ${nav.retryAfter})` : ''}; gave up after ${attempt} retr${attempt === 1 ? 'y' : 'ies'}`;
+              break;
+            }
             rec.data = v.eval !== undefined ? await page.evaluate(v.eval as string) : await dumpPage(page, dump === 'json' ? 'markdown' : dump, v);
             rec.ok = true;
+            break;
           } finally {
             await page.close();
+            release();
           }
         }
       } catch (err) {
@@ -284,7 +320,13 @@ async function cmdDoctor(io: CliIO): Promise<number> {
   w(`${major >= 22 ? '✓' : '✗'} node ${process.versions.node} (need >= 22)`);
   w(`  platform ${process.platform}-${process.arch}`);
   w(`  cache dir ${env.cacheDir}`);
-  w(`  user agent (lite) ${DEFAULT_USER_AGENT}`);
+  w(`  user agent (lite) ${userAgentToken()}`);
+  try {
+    const id = loadIdentity();
+    w(`✓ web bot auth identity ${id.meta.keyid} (${id.meta.signatureAgent ?? 'no Signature-Agent URL set'}) at ${id.dir}`);
+  } catch {
+    w('  web bot auth identity: none (optional; `und identity init --signature-agent https://your.host`)');
+  }
   w(`  private network ${env.allowPrivateNetwork ? 'ALLOWED (UND_ALLOW_PRIVATE_NETWORK)' : 'blocked (SSRF protection on)'}`);
   if (env.auditLog) w(`  audit log ${env.auditLog}`);
   const engines = await detectEngines({ cdpEndpoint: env.cdpEndpoint, chromiumExecutable: env.chromiumExecutable });
@@ -303,12 +345,19 @@ async function cmdDoctor(io: CliIO): Promise<number> {
       return 1;
     }
   } else {
-    w('  hint: install Chromium with `npx playwright-core install chromium` for JS pages, screenshots and PDF');
+    w('  Chromium is optional (JS pages, screenshots, PDF, und serve). Install the build this version expects:');
+    w('    Windows (PowerShell):  npx playwright-core install chromium');
+    w('    macOS:                 npx playwright-core install chromium');
+    w('    Linux (Debian/Ubuntu): npx playwright-core install --with-deps chromium   # also installs system libraries (sudo)');
+    w('  (`npx playwright install chromium` works too when the playwright package is installed.)');
+    w('  Or point UND_CHROMIUM_EXECUTABLE at an existing Chrome/Chromium binary.');
   }
   return major >= 22 ? 0 : 1;
 }
 
 export async function runCli(argv: string[], io: CliIO = { stdout: process.stdout, stderr: process.stderr }): Promise<number> {
+  if (argv[0] === 'serve') return (await import('./commands/serve.js')).runServe(argv.slice(1), io);
+  if (argv[0] === 'identity') return (await import('./commands/identity.js')).runIdentity(argv.slice(1), io);
   let parsed;
   try {
     parsed = parseArgs({ args: argv, options: COMMON, allowPositionals: true, strict: true });

@@ -18,7 +18,8 @@ import { redactHtml } from '../policy/redact.js';
 import type { AgentCommand } from '../snapshot/page-agent.js';
 import { agentElementFunction, agentExpression } from '../snapshot/page-agent.js';
 import type { RawNode, RawSnapshot } from '../snapshot/types.js';
-import { BROWSER_UA_SUFFIX } from '../version.js';
+import { signatureHeaders } from '../identity/registry.js';
+import { honestUserAgent as withUndToken } from '../identity/user-agent.js';
 import { BaseSession } from './base-session.js';
 import type {
   ActionOptions,
@@ -73,7 +74,7 @@ export class PlaywrightSession extends BaseSession {
 
   static async create(engine: string, caps: EngineCapabilities, browser: Browser, ua: string, opts: SessionOptions): Promise<PlaywrightSession> {
     const context = await browser.newContext({
-      userAgent: opts.userAgent ?? ua,
+      userAgent: opts.userAgent ? withUndToken(opts.userAgent) : ua,
       viewport: opts.viewport ?? { width: 1280, height: 800 },
       locale: opts.locale,
       storageState: opts.storageState,
@@ -98,12 +99,15 @@ export class PlaywrightSession extends BaseSession {
           await route.abort('blockedbyclient');
           return;
         }
+        // Web Bot Auth signature headers (empty unless an identity is attached to the policy).
+        const sig = signatureHeaders(policy, req.method(), url);
+        const headers = Object.keys(sig).length ? { ...req.headers(), ...sig } : undefined;
         if (!req.isNavigationRequest()) {
-          await route.continue();
+          await route.continue(headers ? { headers } : undefined);
           return;
         }
         // Navigations: fetch without following redirects so every hop is policy-checked.
-        const resp = await route.fetch({ maxRedirects: 0 });
+        const resp = await route.fetch({ maxRedirects: 0, ...(headers ? { headers } : {}) });
         const loc = resp.headers()['location'];
         if (resp.status() >= 300 && resp.status() < 400 && loc) {
           const next = new URL(loc, url).href;
@@ -158,8 +162,9 @@ export class PlaywrightSession extends BaseSession {
     const redirects: string[] = [...this.hops];
     for (let r = resp?.request().redirectedFrom(); r; r = r.redirectedFrom()) if (!redirects.includes(r.url())) redirects.unshift(r.url());
     const result: GotoResult = { url, finalUrl: this.page.url(), status: resp ? resp.status() : null, redirects };
-    const ct = resp ? (await resp.allHeaders())['content-type'] : undefined;
-    if (ct) result.contentType = ct;
+    const respHeaders = resp ? await resp.allHeaders() : {};
+    if (respHeaders['content-type']) result.contentType = respHeaders['content-type'];
+    if (respHeaders['retry-after']) result.retryAfter = respHeaders['retry-after'];
     return result;
   }
 
@@ -331,7 +336,7 @@ async function honestUserAgent(browser: Browser): Promise<string> {
   try {
     const p = await ctx.newPage();
     const native = (await p.evaluate('navigator.userAgent')) as string;
-    return `${native} ${BROWSER_UA_SUFFIX}`;
+    return withUndToken(undefined, native);
   } finally {
     await ctx.close();
   }

@@ -40,6 +40,8 @@ export interface GotoResult {
   contentType?: string;
   /** Redirect chain (excluding the final URL). */
   redirects: string[];
+  /** Raw Retry-After response header, when the server sent one (429/503 politeness). */
+  retryAfter?: string;
 }
 
 /** Playwright-compatible cookie shape (used by every engine). */

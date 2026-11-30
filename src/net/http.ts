@@ -13,7 +13,8 @@ import type { CookieJar } from 'tough-cookie';
 import { NavigationError, PolicyViolationError } from '../errors.js';
 import type { Policy } from '../policy/policy.js';
 import { isPublicIp } from '../policy/ssrf.js';
-import { DEFAULT_USER_AGENT } from '../version.js';
+import { signatureHeaders } from '../identity/registry.js';
+import { honestUserAgent } from '../identity/user-agent.js';
 
 export interface SafeFetchOptions {
   policy: Policy;
@@ -107,10 +108,11 @@ export async function safeFetch(url: string, opts: SafeFetchOptions): Promise<Sa
   for (let hop = 0; ; hop++) {
     await policy.assertUrl(current, kind);
     const headers: Record<string, string> = {
-      'user-agent': opts.userAgent ?? DEFAULT_USER_AGENT,
+      'user-agent': honestUserAgent(opts.userAgent),
       accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5',
       'accept-language': 'en;q=0.9,*;q=0.5',
       ...opts.headers,
+      ...signatureHeaders(policy, 'GET', current), // Web Bot Auth, when an identity is attached
     };
     if (opts.cookieJar) {
       const c = await opts.cookieJar.getCookieString(current);
