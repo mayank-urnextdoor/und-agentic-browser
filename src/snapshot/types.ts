@@ -145,7 +145,10 @@ export interface PageSignals {
    * design and are not counted.
    */
   emptyDynamicContainers: number;
+  /** `<iframe>` and `<frame>` elements. */
   iframeCount: number;
-  /** Elements hosting an open shadow root (engines with the `shadow-roots` gap escalate on these). */
+  /** Elements hosting an open shadow root. */
   openShadowRoots?: number;
+  /** `<frameset>` elements (engines with the `frameset` gap escalate on these). */
+  framesets?: number;
 }

@@ -26,6 +26,8 @@ export type ActionKind =
   | 'request'
   | 'download'
   | 'upload'
+  /** Pointer hover over an element (no state change by itself). */
+  | 'hover'
   | 'clipboard';
 
 /** Actions that can change state on a site (subject to write-origin rules). */

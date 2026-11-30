@@ -123,6 +123,23 @@ describe('empty script-populated containers (lite signals)', () => {
   });
 });
 
+describe.skipIf(!hasChromium)('frameset pages', () => {
+  it('escalate off lite (which reads one frame level) and render nested frames on chromium', { timeout: 120_000 }, async () => {
+    const b = await createBrowser({ memory: false, policy: { allowPrivateNetwork: true } });
+    try {
+      const p = await b.newPage();
+      const nav = await p.goto(`${srv.url}/frameset`);
+      expect(nav.decision.attempts[0]).toMatchObject({ engine: 'lite', outcome: 'escalated', reason: expect.stringMatching(/frameset/) });
+      expect(nav.engine).toBe('chromium');
+      const text = (await p.snapshot()).text;
+      expect(text).toContain('NESTED-FRAME-LEFT');
+      expect(text).not.toContain('Frames are not rendering');
+    } finally {
+      await b.close();
+    }
+  });
+});
+
 describe('Router', () => {
   const engines = [
     { name: 'chromium', cost: 20, capabilities: CHROMIUM_CAPABILITIES },

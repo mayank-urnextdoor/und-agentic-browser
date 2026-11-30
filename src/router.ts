@@ -101,7 +101,15 @@ export type { EngineGap };
 export function gapReasons(engine: string, gaps: readonly EngineGap[] | undefined, s: PageSignals): string[] {
   const out: string[] = [];
   if (gaps?.includes('iframes') && s.iframeCount > 0) out.push(`${engine} cannot read iframe content (${s.iframeCount} iframe(s))`);
+  if (gaps?.includes('frameset') && (s.framesets ?? 0) > 0) out.push(`${engine} cannot read <frameset> pages`);
   return out;
+}
+
+const CAPABILITY_NAMES: ReadonlySet<string> = new Set<Capability>(['js', 'layout', 'screenshot', 'pdf', 'cdp']);
+
+/** True for a capability name (`js`, `pdf`...), false for an engine gap (`actions`, `file-upload`...). */
+export function isCapability(x: Capability | EngineGap): x is Capability {
+  return CAPABILITY_NAMES.has(x);
 }
 
 // ------------------------------------------------------------------ per-route memory
@@ -298,15 +306,24 @@ export class Router {
     return { engine: first.name, reason: `cheapest available engine`, forced: false, fromMemory: false };
   }
 
-  /** Next engine after `current` (optionally one that has `capability`). */
-  next(current: string, capability?: Capability): string | undefined {
+  /**
+   * Next engine after `current`, optionally one that has `need`: a capability (`pdf`), or no
+   * declared gap of that name (`actions`, `file-upload`...).
+   */
+  next(current: string, need?: Capability | EngineGap): string | undefined {
     if (this.forced || !this.escalate) return undefined;
     const idx = this.engines.findIndex((e) => e.name === current);
     for (let i = idx + 1; i < this.engines.length; i++) {
       const e = this.engines[i]!;
-      if (!capability || e.capabilities[capability]) return e.name;
+      if (!need) return e.name;
+      if (isCapability(need) ? e.capabilities[need] : !e.gaps?.includes(need)) return e.name;
     }
     return undefined;
+  }
+
+  /** Declared gaps of an engine (empty for unknown engines). */
+  gapsOf(engine: string): readonly EngineGap[] {
+    return this.engines.find((e) => e.name === engine)?.gaps ?? [];
   }
 
   assess(s: PageSignals & { jsErrors: number }, g: GotoResult, engine: string): RenderAssessment {

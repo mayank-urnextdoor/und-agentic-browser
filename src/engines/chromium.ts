@@ -38,9 +38,9 @@ import { effectiveTimeout } from '../config.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Browser, BrowserContext, CDPSession, Download, Frame, Locator, Page, Route } from 'playwright-core';
+import type { Browser, BrowserContext, CDPSession, Download, Frame, JSHandle, Locator, Page, Route } from 'playwright-core';
 import { chromium } from 'playwright-core';
-import { EngineUnavailableError, NavigationError, PolicyViolationError, StaleRefError } from '../errors.js';
+import { EngineCapabilityError, EngineUnavailableError, NavigationError, PolicyViolationError, StaleRefError, UndError } from '../errors.js';
 import { signatureHeaders } from '../identity/registry.js';
 import { honestUserAgent as withUndToken } from '../identity/user-agent.js';
 import { PinningProxy } from '../net/pinning-proxy.js';
@@ -59,6 +59,7 @@ import type {
   EngineCapabilities,
   EngineConfig,
   EngineFactory,
+  EngineGap,
   EngineLaunchOptions,
   GotoOptions,
   GotoResult,
@@ -68,6 +69,7 @@ import type {
   Session,
   SessionOptions,
   StorageState,
+  UploadFile,
 } from './types.js';
 
 export const CHROMIUM_CAPABILITIES: EngineCapabilities = { js: true, layout: true, screenshot: true, pdf: true, cdp: true };
@@ -135,7 +137,23 @@ export interface PlaywrightQuirks {
   navigation?: 'fetch' | 'continue';
   /** Close the whole browser connection when the session closes (one connection per session). */
   onClose?: () => Promise<void>;
+  /** Declared engine gaps the session enforces itself (`file-upload` refuses uploads up front). */
+  gaps?: readonly EngineGap[];
+  /** Turn a raw engine failure during `operation` into a clear error (undefined = keep it). */
+  explain?: (err: Error, operation: string) => Error | undefined;
 }
+
+/** Finds the file input for an upload target: the input, its label's control, or the only one inside. */
+const FILE_INPUT_SRC = `(el) => {
+  const isFile = (x) => !!x && x.tagName === 'INPUT' && (x.getAttribute('type') || '').toLowerCase() === 'file';
+  let input = isFile(el) ? el : null;
+  if (!input && el.tagName === 'LABEL' && isFile(el.control)) input = el.control;
+  if (!input && el.querySelectorAll) { const c = el.querySelectorAll('input[type=file i]'); if (c.length === 1) input = c[0]; }
+  if (!input && el.closest) { const lbl = el.closest('label'); if (lbl && isFile(lbl.control)) input = lbl.control; }
+  if (!input) return 'not-file-input';
+  if (input.disabled) return 'disabled';
+  return input;
+}`;
 
 export interface PlaywrightSessionExtras extends PlaywrightQuirks {
   /**
@@ -428,13 +446,16 @@ export class PlaywrightSession extends BaseSession {
    * as agent-caused (confirmation instead of silent blocking), and blocked documents /
    * state-changing requests are reported back as a PolicyViolationError.
    */
-  private async inAction<T>(kind: 'action' | 'evaluate', fn: () => Promise<T>): Promise<T> {
+  private async inAction<T>(kind: 'action' | 'evaluate', fn: () => Promise<T>, operation?: string): Promise<T> {
     const prev = this.activeAction;
     this.activeAction = kind;
     const mark = this.blocked.length;
     let out: T;
     try {
       out = await fn();
+    } catch (err) {
+      const clear = operation && err instanceof Error ? this.quirks.explain?.(err, operation) : undefined;
+      throw clear ?? err;
     } finally {
       this.activeAction = prev;
       this.windowUntil = Date.now() + 2000;
@@ -759,7 +780,7 @@ export class PlaywrightSession extends BaseSession {
     return this.inAction('evaluate', async () => {
       const out = await this.withTarget(target, (l) => l.evaluate(functionFromSource(fn), arg));
       return redactDeep(out) as T;
-    });
+    }, 'evaluate');
   }
 
   async click(target: ElementTarget, opts: ActionOptions = {}): Promise<void> {
@@ -768,11 +789,11 @@ export class PlaywrightSession extends BaseSession {
       await this.withTarget(target, (l) => l.click({ timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) }));
       await this.settle(opts.timeoutMs);
       if (this.page.url() !== before) this.onNavigated();
-    });
+    }, 'click');
   }
 
   async fill(target: ElementTarget, value: string, opts: ActionOptions = {}): Promise<void> {
-    await this.inAction('action', () => this.withTarget(target, (l) => l.fill(value, { timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) })));
+    await this.inAction('action', () => this.withTarget(target, (l) => l.fill(value, { timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) })), 'fill');
   }
 
   async type(target: ElementTarget, text: string, opts: ActionOptions = {}): Promise<void> {
@@ -781,6 +802,7 @@ export class PlaywrightSession extends BaseSession {
         await l.focus({ timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) });
         await this.page.keyboard.type(text);
       }),
+      'type',
     );
   }
 
@@ -791,7 +813,7 @@ export class PlaywrightSession extends BaseSession {
       await this.page.keyboard.press(key);
       await this.settle(opts.timeoutMs);
       if (this.page.url() !== before) this.onNavigated();
-    });
+    }, 'press');
   }
 
   async select(target: ElementTarget, values: string | string[], opts: ActionOptions = {}): Promise<string[]> {
@@ -803,6 +825,43 @@ export class PlaywrightSession extends BaseSession {
         const wanted = list.map((v) => (known.includes(v.trim()) ? { label: v.trim() } : { value: v }));
         return l.selectOption(wanted, { timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) });
       }),
+      'select',
+    );
+  }
+
+  async hover(target: ElementTarget, opts: ActionOptions = {}): Promise<void> {
+    // Real pointer movement through Playwright (scrolls into view, waits for the element to be
+    // stable and hit-testable), so JS hover handlers run and CSS :hover applies; iframes included.
+    await this.inAction('action', () => this.withTarget(target, (l) => l.hover({ timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) })), 'hover');
+  }
+
+  async upload(target: ElementTarget, files: UploadFile[], opts: ActionOptions = {}): Promise<number> {
+    if (this.quirks.gaps?.includes('file-upload')) {
+      throw new EngineCapabilityError(this.engine, 'upload', 'file-upload', `${this.engine} cannot attach files to inputs; use --engine chromium (or auto mode)`);
+    }
+    return this.inAction(
+      'action',
+      () =>
+        this.withTarget(target, async (l) => {
+          const handle: JSHandle = await l.evaluateHandle(functionFromSource(FILE_INPUT_SRC) as (el: Element) => unknown);
+          try {
+            const input = handle.asElement();
+            if (!input) {
+              const why = (await handle.jsonValue()) as string;
+              throw new UndError('UPLOAD_TARGET', why === 'disabled' ? 'the file input is disabled' : 'the target is not a file input (or a label / container with exactly one)');
+            }
+            const multiple = await input.evaluate((e) => (e as HTMLInputElement).multiple);
+            if (!multiple && files.length > 1) throw new UndError('UPLOAD_TARGET', 'this file input accepts a single file');
+            await input.setInputFiles(
+              files.map((f) => ({ name: f.name, mimeType: f.mimeType, buffer: f.buffer })),
+              { timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) },
+            );
+            return (await input.evaluate((e) => (e as HTMLInputElement).files?.length ?? 0)) as number;
+          } finally {
+            await handle.dispose().catch(() => undefined);
+          }
+        }),
+      'upload',
     );
   }
 

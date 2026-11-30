@@ -95,6 +95,13 @@ export interface ActionOptions {
   timeoutMs?: number;
 }
 
+/** A file to attach to a file input (`Session.upload`). */
+export interface UploadFile {
+  name: string;
+  mimeType: string;
+  buffer: Buffer;
+}
+
 export interface EngineLaunchOptions {
   headless?: boolean;
   /** Chromium executable override. */
@@ -168,6 +175,17 @@ export interface Session {
   press(key: string, target?: ElementTarget, opts?: ActionOptions): Promise<void>;
   select(target: ElementTarget, values: string | string[], opts?: ActionOptions): Promise<string[]>;
   scroll(opts?: ScrollOptions): Promise<void>;
+  /**
+   * Move the pointer over the element with real input events (CSS :hover applies on engines
+   * that implement it). Optional; throws EngineCapabilityError where unsupported.
+   */
+  hover?(target: ElementTarget, opts?: ActionOptions): Promise<void>;
+  /**
+   * Attach files to the file input for `target` (the input, its label, or a container holding
+   * one). Returns the number of files attached. Optional; throws EngineCapabilityError where
+   * unsupported.
+   */
+  upload?(target: ElementTarget, files: UploadFile[], opts?: ActionOptions): Promise<number>;
   screenshot(opts?: ScreenshotOptions): Promise<Buffer>;
   pdf(opts?: PdfOptions): Promise<Buffer>;
 
@@ -185,11 +203,18 @@ export interface Session {
 }
 
 /**
- * Known, detectable compatibility gaps of an engine. The router treats a page that hits a
- * declared gap as broken on that engine (so it escalates when a better engine exists).
- * - `iframes`: frame content is not stitched into snapshots.
+ * Known compatibility gaps of an engine. Page gaps are detected from page signals at
+ * navigation (the page counts as broken on that engine, so auto mode escalates). Operation
+ * gaps make auto mode move the page to an engine without the gap before the operation runs.
+ * - `iframes` (page): frame / iframe content is not stitched into snapshots.
+ * - `frameset` (page): `<frameset>` documents are not fully read (lite reads one frame level).
+ * - `actions` (operation): a read tier in auto mode. Snapshots, Markdown, links, screenshots,
+ *   PDF and scrolling stay on it; click, fill, type, press, select, hover, upload, page
+ *   functions and hand-offs move to an engine that can act, carrying the refs over.
+ * - `file-upload` (operation): cannot attach files to inputs.
+ * - `css-hover` (operation): pointer hover does not apply CSS `:hover` rules.
  */
-export type EngineGap = 'iframes';
+export type EngineGap = 'iframes' | 'frameset' | 'actions' | 'file-upload' | 'css-hover';
 
 /** Static description + factory, registered with the engine registry. */
 export interface EngineFactory {

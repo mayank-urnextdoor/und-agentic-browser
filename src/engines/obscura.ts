@@ -28,21 +28,35 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readEnvConfig } from '../config.js';
+import { EngineCapabilityError } from '../errors.js';
 import { BROWSER_UA_SUFFIX } from '../version.js';
 import type { ManagedEngineSpec } from './managed.js';
 import { ManagedCdpEngine } from './managed.js';
 import { binaryVersion, commonInstallDirs, locateBinary, randomToken, waitForReadyFile } from './process.js';
-import type { EngineCapabilities, EngineConfig, EngineFactory } from './types.js';
+import type { EngineCapabilities, EngineConfig, EngineFactory, EngineGap } from './types.js';
 
 export const OBSCURA_CAPABILITIES: EngineCapabilities = { js: true, layout: true, screenshot: true, pdf: true, cdp: true };
 
-/** Known limitations (Obscura 0.2.7 on the bench corpus + upstream notes). */
+/**
+ * Declared gaps (see EngineGap). Measured on Obscura 0.2.7: clicks that submit forms time out,
+ * clicks inside open shadow roots time out, `DataTransfer` is missing (no uploads; file access
+ * stays off by policy), pointer hover runs JS handlers but not CSS `:hover`, and iframe content
+ * is not stitched. In auto mode Obscura is therefore a read tier: every action moves the page
+ * to an engine that can act.
+ */
+export const OBSCURA_GAPS: readonly EngineGap[] = ['iframes', 'actions', 'file-upload', 'css-hover'];
+
+/** Known limitations (Obscura 0.2.7 on the bench corpus, real sites and upstream notes). */
 export const OBSCURA_KNOWN_GAPS = [
+  'read tier in auto mode: actions (click, type, fill, select, hover, upload, page functions, hand-off) move to chromium; form-submit clicks time out on Obscura',
   'iframe content is not exposed to snapshots (router escalates pages with iframes)',
+  'open shadow roots are read, but clicks inside them time out',
+  'no file upload (no DataTransfer; --allow-file-access is never passed)',
+  'hover runs JavaScript handlers but does not apply CSS :hover',
   'load can fire before late client-side hydration (covered by the router settle loop)',
   'long-tail CSS and layout, media playback and some Web APIs are incomplete',
   'redirect hops are not re-intercepted; its own private-network block covers SSRF on hops',
-  'large DOMs (~5k elements) snapshot slower than in Chromium',
+  'large DOMs (~5k elements) snapshot slower than in Chromium; very large page scripts can be terminated',
 ];
 
 /** Environment variables we never pass through to Obscura (anti-detection / overrides we own). */
@@ -94,6 +108,19 @@ export function obscuraLaunchPlan(bin: string, mode: 'public' | 'private', userA
   };
 }
 
+/**
+ * Turn raw Obscura failures into errors that say what happened and what to do. Returns
+ * undefined for errors it does not recognise (they pass through unchanged).
+ */
+export function explainObscuraError(err: Error, operation: string): EngineCapabilityError | undefined {
+  const m = err.message;
+  const hint = 'Use --engine chromium (or auto mode, which acts on chromium)';
+  if (/DataTransfer is not defined|setFileInputFiles is disabled/i.test(m)) return new EngineCapabilityError('obscura', operation, 'file-upload', `Obscura cannot attach files. ${hint}`);
+  if (/execution terminated|terminated execution|Execution was terminated/i.test(m)) return new EngineCapabilityError('obscura', operation, 'actions', `Obscura stopped the page script (page too large or too slow for it). ${hint}`);
+  if (/Timeout \d+ms exceeded/i.test(m) && operation !== 'goto') return new EngineCapabilityError('obscura', operation, 'actions', `Obscura did not complete the ${operation} in time (form submits and elements inside shadow roots are known to hang). ${hint}`);
+  return undefined;
+}
+
 export const obscuraSpec: ManagedEngineSpec = {
   name: 'obscura',
   cost: 5,
@@ -101,7 +128,7 @@ export const obscuraSpec: ManagedEngineSpec = {
   locate: (config) => obscuraBinary(config),
   plan: (bin, mode, ua) => obscuraLaunchPlan(bin, mode, ua),
   userAgent: obscuraUserAgent,
-  quirks: { navigation: 'continue' },
+  quirks: { navigation: 'continue', gaps: OBSCURA_GAPS, explain: explainObscuraError },
 };
 
 export const obscuraFactory: EngineFactory = {
@@ -109,7 +136,7 @@ export const obscuraFactory: EngineFactory = {
   cost: 5,
   capabilities: OBSCURA_CAPABILITIES,
   description: 'Managed Obscura process (lightweight headless browser, CDP). Fast JS engine; some CSS/Web API gaps. UND_OBSCURA_BIN.',
-  gaps: ['iframes'],
+  gaps: OBSCURA_GAPS,
   knownGaps: OBSCURA_KNOWN_GAPS,
   async detect(config) {
     const loc = obscuraBinary(config);

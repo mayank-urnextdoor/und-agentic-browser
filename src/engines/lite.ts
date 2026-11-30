@@ -298,6 +298,9 @@ export const liteFactory: EngineFactory = {
   cost: 0,
   capabilities: LITE_CAPABILITIES,
   description: 'HTTP fetch + HTML parser (linkedom). No JavaScript, no layout. Fastest.',
+  // iframes are fetched and stitched one level deep; <frameset> documents (frames of frames) escalate.
+  gaps: ['frameset'],
+  knownGaps: ['no JavaScript, layout, screenshots or PDF', 'iframes are read one level deep; <frameset> pages escalate'],
   detect: async () => ({ available: true, detail: 'built in' }),
   create: () => new LiteEngine(),
 };

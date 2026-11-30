@@ -268,22 +268,18 @@ export class BrowserController {
   }
 
   /**
-   * Make sure the tab is on an engine that runs JavaScript (needed for interaction).
-   * Returns the reason if it switched engines.
+   * Make sure the tab is on an engine that can act: JavaScript, and not a read-tier engine
+   * (Obscura / Lightpanda) in auto mode. Moves the page (re-loading the URL, carrying cookies
+   * and refs) when needed; errors clearly when no such engine exists.
    */
   async ensureJs(tab: Tab, why: string): Promise<void> {
-    if (tab.page.can('js')) return;
-    const browser = await this.getBrowser();
     const current = tab.page.engine;
     if (!current) throw new ToolError('No page is open. Call browser_navigate with a URL first.');
-    const target = browser.router.next(current, 'js');
-    if (!target) {
-      const forced = browser.router.forced ? ` The engine is forced to "${browser.router.forced}" (--engine); restart without it or use browser_engine to switch.` : '';
-      throw new ToolError(
-        `${why} needs a JavaScript engine, but the page is on "${current}" and no JS engine is available.${forced} Install Chromium with: npx playwright-core install chromium`,
-      );
-    }
-    await tab.page.useEngine(target, `${why} requires capability "js" which ${current} lacks`);
+    const browser = await this.getBrowser();
+    await tab.page.prepareToAct(why);
+    if (tab.page.can('js')) return;
+    const forced = browser.router.forced ? ` The engine is forced to "${browser.router.forced}" (--engine); restart without it or use browser_engine to switch.` : '';
+    throw new ToolError(`${why} needs a JavaScript engine, but the page is on "${current}" and no JS engine is available.${forced} Install Chromium with: npx playwright-core install chromium`);
   }
 
   // ---------------------------------------------------------------- profile

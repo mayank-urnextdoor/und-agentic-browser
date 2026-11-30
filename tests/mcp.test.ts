@@ -488,6 +488,33 @@ describe.skipIf(!hasChromium)('MCP server: interaction (chromium)', () => {
     }
   });
 
+  it('hover is real pointer input (CSS :hover menus open) and hover and upload work inside iframes', { timeout: 180_000 }, async () => {
+    const root = tmpDir('und-mcp-upload-');
+    const file = path.join(root, 'note.txt');
+    fs.writeFileSync(file, 'hello');
+    const s = await connect({ caps: ['upload'], uploadRoots: [root] }, approve);
+    try {
+      const nav = await s.call('browser_navigate', { url: `${srv.url}/hover-menu` });
+      expect(nav.text).not.toContain('HOVER-MENU-ITEM');
+      const hv = await s.call('browser_hover', { ref: refOf(nav.text, 'button', 'Products menu') });
+      expect(hv.isError).toBe(false);
+      expect(hv.text).toContain('HOVER-MENU-ITEM');
+      const snap = await s.call('browser_snapshot', {});
+      const frameBtn = refOf(snap.text, 'button', 'Frame menu');
+      expect(frameBtn).toMatch(/^f\d+e\d+$/);
+      const fh = await s.call('browser_hover', { ref: frameBtn });
+      expect(fh.isError).toBe(false);
+      expect(fh.text).toContain('FRAME-HOVER-ITEM');
+      const input = refOf(snap.text, 'button', 'Frame file');
+      const up = await s.call('browser_file_upload', { ref: input, paths: [file] });
+      expect(up.isError).toBe(false);
+      expect(up.text).toContain('Attached 1 file(s)');
+      expect((await s.call('browser_snapshot', {})).text).toContain('FRAME-FILES-1-note.txt');
+    } finally {
+      await s.close();
+    }
+  });
+
   it('file upload: roots enforced, confirmation required, files attached', { timeout: 180_000 }, async () => {
     const root = tmpDir('und-mcp-upload-');
     const file = path.join(root, 'report.csv');

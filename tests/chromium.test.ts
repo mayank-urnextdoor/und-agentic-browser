@@ -71,6 +71,17 @@ describe.skipIf(!hasChromium)('chromium engine', () => {
     expect(Date.now() - t0).toBeLessThan(5000);
   });
 
+  it('honours the session timeout for actions exactly once', async () => {
+    const s = await engine.newSession({ policy, timeoutMs: 2000 });
+    await s.goto(`${srv.url}/covered`);
+    const snap = await s.snapshot({ mode: 'interactive' });
+    const ref = Object.values(snap.refs).find((r) => r.name === 'Covered button')!.ref;
+    const t0 = Date.now();
+    await expect(s.click(ref)).rejects.toThrow(/Timeout 2000ms/);
+    expect(Date.now() - t0).toBeLessThan(3500);
+    await s.close();
+  });
+
   it('produces the same snapshot format as lite for a static page', async () => {
     const s = await open();
     await s.goto(`${srv.url}/static`);

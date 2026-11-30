@@ -103,7 +103,7 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
   const layout = 'layout' in command ? command.layout : false;
 
   // ---------------------------------------------------------------- helpers
-  const SKIP_TAGS = new Set(['script', 'style', 'template', 'noscript', 'head', 'meta', 'link', 'title', 'base', 'svg', 'canvas', 'object', 'embed', 'param', 'source', 'track', 'datalist']);
+  const SKIP_TAGS = new Set(['script', 'style', 'template', 'noscript', 'noframes', 'head', 'meta', 'link', 'title', 'base', 'svg', 'canvas', 'object', 'embed', 'param', 'source', 'track', 'datalist']);
   const INLINE_TAGS = new Set(['a', 'span', 'b', 'i', 'em', 'strong', 'small', 'code', 'abbr', 'mark', 'sub', 'sup', 'time', 'u', 's', 'q', 'cite', 'label', 'font', 'kbd', 'var', 'data', 'bdi', 'bdo', 'del', 'ins', 'samp', 'wbr', 'img']);
   const INTERACTIVE_ROLES = new Set(['button', 'link', 'checkbox', 'radio', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'switch', 'textbox', 'combobox', 'searchbox', 'slider', 'spinbutton', 'listbox', 'treeitem', 'gridcell', 'iframe']);
   /** Frame qualifier for refs (`f1e3`); empty for the main document. */
@@ -399,6 +399,7 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       case 'meter':
         return 'meter';
       case 'iframe':
+      case 'frame':
         return 'iframe';
       case 'option':
         return null; // folded into the parent select
@@ -489,7 +490,7 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       const cap = el.querySelector('caption');
       return cap ? collapse(textOf(cap, false)) : '';
     }
-    if (t === 'iframe') return collapse(attr(el, 'title'));
+    if (t === 'iframe' || t === 'frame') return collapse(attr(el, 'title') ?? attr(el, 'name'));
     if (role && (LEAF_ROLES.has(role) || role === 'gridcell')) {
       const s = collapse(textOf(el, false));
       if (s) return s;
@@ -1112,7 +1113,8 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       interactiveCount: interactive,
       emptyCustomElements: emptyCustom,
       emptyDynamicContainers: emptyDynamic,
-      iframeCount: doc.querySelectorAll('iframe').length,
+      iframeCount: doc.querySelectorAll('iframe, frame').length,
+      framesets: doc.querySelectorAll('frameset').length,
       openShadowRoots: shadowRoots,
     };
   }

@@ -12,7 +12,9 @@ import { CDP_CAPABILITIES } from '../src/engines/cdp.js';
 import { CHROMIUM_CAPABILITIES } from '../src/engines/chromium.js';
 import { LITE_CAPABILITIES } from '../src/engines/lite.js';
 import { ManagedCdpEngine } from '../src/engines/managed.js';
-import { OBSCURA_CAPABILITIES, obscuraBinary, obscuraSpec } from '../src/engines/obscura.js';
+import { explainObscuraError, OBSCURA_CAPABILITIES, OBSCURA_GAPS, obscuraBinary, obscuraSpec } from '../src/engines/obscura.js';
+import { EngineCapabilityError } from '../src/errors.js';
+import { hasChromium } from './helpers.js';
 import { Policy } from '../src/policy/policy.js';
 import { Router, RouterMemory, gapReasons } from '../src/router.js';
 import type { RouterEngine } from '../src/router.js';
@@ -26,7 +28,7 @@ import { runCli } from '../src/cli/run.js';
 const ENGINES: RouterEngine[] = [
   { name: 'chromium', cost: 20, capabilities: CHROMIUM_CAPABILITIES },
   { name: 'lite', cost: 0, capabilities: LITE_CAPABILITIES },
-  { name: 'obscura', cost: 5, capabilities: OBSCURA_CAPABILITIES, gaps: ['iframes'] },
+  { name: 'obscura', cost: 5, capabilities: OBSCURA_CAPABILITIES, gaps: OBSCURA_GAPS },
   { name: 'cdp', cost: 10, capabilities: CDP_CAPABILITIES },
 ];
 
@@ -93,6 +95,26 @@ describe('router decisions', () => {
     expect(r.next('lite')).toBe('obscura');
     expect(r.next('obscura')).toBe('cdp');
     expect(r.next('lite', 'pdf')).toBe('obscura');
+  });
+
+  it('read-tier engines: acting and uploads skip engines that declare the gap; frameset pages escalate off lite', () => {
+    const r = new Router(ENGINES.map((e) => (e.name === 'lite' ? { ...e, gaps: ['frameset' as const] } : e)));
+    expect(r.next('lite', 'actions')).toBe('cdp');
+    expect(r.next('obscura', 'file-upload')).toBe('cdp');
+    expect(r.next('lite', 'js')).toBe('obscura');
+    expect(r.gapsOf('obscura')).toContain('actions');
+    expect(gapReasons('lite', ['frameset'], sig({ framesets: 1 }))).toEqual(['lite cannot read <frameset> pages']);
+    expect(new Router(ENGINES, { engine: 'obscura' }).next('obscura', 'actions')).toBeUndefined();
+  });
+
+  it('turns raw Obscura failures into clear errors that point to chromium', () => {
+    const up = explainObscuraError(new Error('page.setInputFiles: ReferenceError: DataTransfer is not defined'), 'upload');
+    expect(up).toBeInstanceOf(EngineCapabilityError);
+    expect(up).toMatchObject({ capability: 'file-upload' });
+    expect(up!.message).toContain('--engine chromium');
+    expect(explainObscuraError(new Error('Runtime.evaluate: execution terminated'), 'evaluate')!.message).toMatch(/stopped the page script.*--engine chromium/);
+    expect(explainObscuraError(new Error('locator.click: Timeout 15000ms exceeded.'), 'click')!.message).toMatch(/did not complete the click/);
+    expect(explainObscuraError(new Error('something else'), 'click')).toBeUndefined();
   });
 
   it('a retry that succeeds on a cheaper engine drops the remembered heavy engine', () => {
@@ -166,11 +188,12 @@ describe.skipIf(!OBSCURA)('real Obscura engine', { timeout: 120_000 }, () => {
       expect(spa.engine).toBe('obscura');
       expect(spa.decision.attempts.map((a) => a.engine)).toEqual(['lite', 'obscura']);
       expect((await p.snapshot()).text).toContain('Rendered by JS');
-      // Interaction works on obscura (click handled by page JS).
+      // Obscura is a read tier: the click moves the page to chromium (refs carried over).
       const snap = await p.snapshot({ mode: 'interactive' });
       const btn = Object.values(snap.refs).find((r) => r.name === 'Click me')!;
       await p.click(btn.ref);
       expect(await p.text()).toContain('Clicked!');
+      if (hasChromium) expect(p.engine).toBe('chromium');
       // Web components render on obscura.
       expect((await p.goto(`${srv.url}/widget`)).engine).toBe('obscura');
       expect((await p.snapshot()).text).toContain('WIDGET-RENDERED-42');
@@ -182,6 +205,57 @@ describe.skipIf(!OBSCURA)('real Obscura engine', { timeout: 120_000 }, () => {
     } finally {
       await b.close();
     }
+  });
+
+  it('auto mode never acts on Obscura: actions move to chromium with refs preserved; forced Obscura explains its gaps', async () => {
+    const auto = await createBrowser({ memory: false, policy: { allowPrivateNetwork: true } });
+    try {
+      const p = await auto.newPage();
+      expect((await p.goto(`${srv.url}/spa`)).engine).toBe('obscura');
+      const snap = await p.snapshot({ mode: 'interactive' });
+      const name = Object.values(snap.refs).find((r) => r.name === 'Your name')!.ref;
+      const btn = Object.values(snap.refs).find((r) => r.name === 'Click me')!.ref;
+      // Reading stays on Obscura.
+      expect((await p.markdown()).length).toBeGreaterThan(0);
+      expect(p.engine).toBe('obscura');
+      if (hasChromium) {
+        await p.fill(name, 'Asha'); // first action: the page moves, the Obscura refs keep working
+        expect(p.engine).toBe('chromium');
+        await p.click(btn);
+        expect(await p.text()).toContain('Clicked!');
+        const moved = p.lastDecision!.attempts.at(-1)!;
+        expect(moved).toMatchObject({ engine: 'chromium', outcome: 'ok' });
+        expect(moved.reason).toMatch(/read-only engine in auto mode/);
+      }
+    } finally {
+      await auto.close();
+    }
+    const forced = await createBrowser({ engine: 'obscura', memory: false, policy: { allowPrivateNetwork: true, confirm: async () => true } });
+    try {
+      const p = await forced.newPage();
+      await p.goto(`${srv.url}/hover-frame`);
+      const snap = await p.snapshot({ mode: 'interactive' });
+      const input = Object.values(snap.refs).find((r) => r.name === 'Frame file')!.ref;
+      const err = await p.upload(input, [{ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }]).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(EngineCapabilityError);
+      expect((err as Error).message).toMatch(/cannot attach files.*--engine chromium/);
+      expect(p.engine).toBe('obscura');
+    } finally {
+      await forced.close();
+    }
+  });
+
+  it('a headed browser in auto mode leaves the windowless read tier out', async () => {
+    const b = await createBrowser({ headless: false, memory: false });
+    try {
+      expect(b.engineInfo().find((e) => e.name === 'obscura')).toMatchObject({ available: false, detail: expect.stringMatching(/headless only/) });
+      expect(b.router.engines.map((e) => e.name)).not.toContain('obscura');
+    } finally {
+      await b.close();
+    }
+    const forced = await createBrowser({ headless: false, engine: 'obscura', memory: false });
+    expect(forced.router.engines.map((e) => e.name)).toContain('obscura'); // explicit choice is kept
+    await forced.close();
   });
 
   it('requires the bearer token and sends an honest User-Agent', async () => {

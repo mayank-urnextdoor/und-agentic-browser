@@ -16,7 +16,7 @@ import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/proto
 import type { CallToolResult, ServerNotification, ServerRequest, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { ConfirmationRequiredError, PolicyViolationError } from '../errors.js';
+import { ConfirmationRequiredError, PolicyViolationError, UndError } from '../errors.js';
 import type { SnapshotMode } from '../snapshot/types.js';
 import { VERSION } from '../version.js';
 import type { CallContext, Elicit } from './confirm.js';
@@ -24,8 +24,9 @@ import { CATEGORY_LABEL, callFingerprint, sha } from './confirm.js';
 import type { Tab } from './controller.js';
 import { BrowserController, ToolError } from './controller.js';
 import { describeError, engineChange, Result } from './format.js';
-import type { ProbeResult, UploadFile } from './inpage.js';
-import { checkedExpression, hoverExpression, probeExpression, uploadExpression, userFunctionExpression } from './inpage.js';
+import type { UploadFile } from '../engines/types.js';
+import type { ProbeResult } from './inpage.js';
+import { checkedExpression, probeExpression, userFunctionExpression } from './inpage.js';
 import type { McpServerOptions, ResolvedOptions } from './options.js';
 import { resolveOptions } from './options.js';
 
@@ -558,18 +559,16 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
     'browser_hover',
     {
       title: 'Hover',
-      description: 'Move the pointer over an element (fires mouseover/mouseenter so hover menus and tooltips open; CSS :hover styles are not applied). Main-document refs only.',
+      description: 'Move the pointer over an element with real mouse input, so hover menus and tooltips open and CSS :hover styles apply. Works inside iframes. Returns a diff snapshot.',
       inputSchema: { ref, element },
       annotations: ACT,
     },
     async ({ ref: target }, call) => {
       const tab = c.activeTab();
       call.begin(tab);
-      if (!/^e\d+$/.test(target)) throw new ToolError('browser_hover supports main-document refs only (not refs inside iframes such as "f1e3").');
       await c.ensureJs(tab, 'hover');
       const before = tab.page.url();
-      const ok = await c.internal(tab, () => tab.page.evaluateOn<boolean>(hoverExpression(target)));
-      if (!ok) throw new ToolError(`Ref "${target}" is not on the current page. Take a new snapshot with browser_snapshot and use a ref from it.`);
+      await tab.page.hover(target);
       call.r.line(`Hovered ${target}.`);
       await after(call, tab, before);
     },
@@ -873,7 +872,6 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
       },
       async ({ ref: target, paths }, call) => {
         if (!options.uploadRoots.length) throw new ToolError('File upload is disabled: the server has no upload roots. The operator can allow a directory with --upload-root <dir>.');
-        if (!/^e\d+$/.test(target)) throw new ToolError('browser_file_upload supports main-document refs only (not refs inside iframes).');
         const roots = options.uploadRoots.map((r) => {
           try {
             return fs.realpathSync(r);
@@ -901,7 +899,7 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
           total += st.size;
           if (total > options.maxUploadBytes) throw new ToolError(`Files exceed the upload limit of ${options.maxUploadBytes} bytes.`);
           const data = fs.readFileSync(real);
-          files.push({ name: path.basename(real), type: MIME[path.extname(real).toLowerCase()] ?? 'application/octet-stream', b64: data.toString('base64') });
+          files.push({ name: path.basename(real), mimeType: MIME[path.extname(real).toLowerCase()] ?? 'application/octet-stream', buffer: data });
           described.push(`  - ${real} (${st.size} bytes, sha256 ${createHash('sha256').update(data).digest('hex').slice(0, 12)})`);
         }
         const tab = c.activeTab();
@@ -912,12 +910,14 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
           require: { category: 'file-upload', reason: `upload ${files.length} local file(s) into ${target}${target_?.name ? ` ("${target_.name.slice(0, 60)}")` : ''}`, detail: `Files:\n${described.join('\n')}` },
         });
         const before = tab.page.url();
-        const res = await tab.page.evaluateOn<{ ok?: boolean; count?: number; error?: string }>(uploadExpression(target, files));
-        if (res.error === 'stale') throw new ToolError(`Ref "${target}" is not on the current page. Take a new snapshot with browser_snapshot and use a ref from it.`);
-        if (res.error === 'not-file-input') throw new ToolError(`Ref "${target}" is not a file input (or a label / drop zone containing one).`);
-        if (res.error === 'single') throw new ToolError('This file input accepts a single file.');
-        if (res.error) throw new ToolError(`Upload failed: ${res.error}`);
-        call.r.line(`Attached ${res.count ?? files.length} file(s) to ${target}. Submit the form to send them.`);
+        let count: number;
+        try {
+          count = await tab.page.upload(target, files);
+        } catch (err) {
+          if (err instanceof UndError && err.code === 'UPLOAD_TARGET') throw new ToolError(`Cannot upload into ${target}: ${err.message}.`);
+          throw err;
+        }
+        call.r.line(`Attached ${count} file(s) to ${target}. Submit the form to send them.`);
         await after(call, tab, before);
       },
     );

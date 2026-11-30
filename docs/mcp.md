@@ -112,7 +112,7 @@ Refs come from the latest snapshot: `e12` in the main document, `f1e3` inside an
 | `browser_fill_form` | `fields[{ref, value, type?, name?}]`, `confirm_token?` | `type`: `textbox`, `checkbox`, `radio`, `select`, `combobox` |
 | `browser_select_option` | `ref`, `values[]`, `element?`, `confirm_token?` | Native `<select>`; label or value |
 | `browser_press_key` | `key`, `ref?`, `confirm_token?` | `Enter`, `Escape`, `ArrowDown`, `Control+A` and so on |
-| `browser_hover` | `ref`, `element?` | Synthetic pointer and mouse events |
+| `browser_hover` | `ref`, `element?` | Real pointer input (Playwright hover): JS handlers run and CSS `:hover` applies; works inside iframes |
 | `browser_scroll` | `direction?`, `amount?`, `ref?` | |
 | `browser_wait_for` | `text?`, `text_gone?`, `time?`, `timeout?` | |
 | `browser_tabs` | `action` (`list\|new\|select\|close`), `id?`, `url?` | |
@@ -184,7 +184,7 @@ und mcp --http --port 8931
 - Back and forward replay the URL from the server's per-tab history (a fresh load), not the browser's bfcache. POST results are not resubmitted.
 - Tabs are separate browser contexts. A new tab starts with a copy of the current tab's cookies; after that, cookie jars are not shared. Popups opened by pages are not driven.
 - The persistent profile stores cookies only. localStorage is not carried.
-- `browser_hover` fires synthetic events. JavaScript hover handlers run; CSS `:hover` does not apply. Hover and upload work on main-document refs only.
+- Hover and upload use Playwright on the acting engine (real pointer input, `setInputFiles`), main document and iframes alike. In auto mode they, like every action, never run on the Obscura / Lightpanda read tier: the tab moves to chromium first and the engine change is reported.
 - The confirmation probe runs in the page's main world. A hostile page can lie about its own form (for example hide a cross-origin action). Name-based checks (pay, delete, send) and secret-field checks come from the snapshot and still apply. Like the rest of the gate, this is a heuristic and not a guarantee; see [SECURITY.md](../SECURITY.md).
 - In token mode the model sees the token. The server cannot prove the user approved; it guarantees that only an action the server itself described can run, and only once. Use a client with elicitation support for a hard human-in-the-loop.
 - `browser_evaluate` can do anything the page can, including submitting forms, without the semantic checks. Keep it off unless needed.
