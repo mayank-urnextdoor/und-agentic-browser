@@ -18,7 +18,7 @@ import type { CallToolResult, ServerNotification, ServerRequest, ToolAnnotations
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import type { PageDialogEvent } from '../browser.js';
-import { ConfirmationRequiredError, PolicyViolationError, UndError } from '../errors.js';
+import { ConfirmationRequiredError, PolicyViolationError, StaleRefError, UndError } from '../errors.js';
 import type { PageDialog, UploadFile } from '../engines/types.js';
 import type { SnapshotMode } from '../snapshot/types.js';
 import { VERSION } from '../version.js';
@@ -350,6 +350,27 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
     return c.internal(tab, () => tab.page.evaluateOn<ProbeResult | null>(probeExpression(target, kind, key))).catch(() => null);
   };
 
+  /**
+   * Run a ref action. When the engine changed for this action (lite -> chromium) and the ref did
+   * not survive the switch (the new DOM differs, e.g. implied <tbody>), the model still means the
+   * element it saw: if exactly one element now has the same role, name and link target, act on
+   * that one and say so. Never guesses between several.
+   */
+  const onRef = async <T>(call: Call, tab: Tab, target: string, engineBefore: string | undefined, act: (ref: string) => Promise<T>): Promise<T> => {
+    try {
+      return await act(target);
+    } catch (err) {
+      const seen = tab.refs[target];
+      if (!(err instanceof StaleRefError) || !seen || tab.page.engine === engineBefore) throw err;
+      const snap = await take(tab, { mode: 'interactive' });
+      const same = Object.values(snap.refs).filter((r) => r.role === seen.role && r.name === seen.name && (r.href ?? '') === (seen.href ?? ''));
+      if (same.length !== 1) throw err;
+      const ref = same[0]!.ref;
+      call.r.line(`Ref ${target} did not carry over to "${tab.page.engine}"; acted on the element with the same role and name, now ref ${ref}.`);
+      return act(ref);
+    }
+  };
+
   /** Tools that still run while the current tab is paused on a dialog. */
   const DIALOG_FREE = new Set(['browser_handle_dialog', 'browser_tabs', 'browser_close', 'browser_engine', 'browser_screenshot']);
 
@@ -587,11 +608,15 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
     async ({ ref: target }, call) => {
       const tab = c.activeTab();
       call.begin(tab);
+      const engine = tab.page.engine;
       await c.ensureJs(tab, 'click');
-      call.begin(tab, { probe: await probe(tab, target, 'click') });
       const before = mark(tab);
-      await tab.page.click(target);
-      call.r.line(`Clicked ${target}.`);
+      const done = await onRef(call, tab, target, engine, async (r) => {
+        call.begin(tab, { probe: await probe(tab, r, 'click') });
+        await tab.page.click(r);
+        return r;
+      });
+      call.r.line(`Clicked ${done}.`);
       await after(call, tab, before);
     },
   );
@@ -637,10 +662,11 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
     async ({ ref: target, value }, call) => {
       const tab = c.activeTab();
       call.begin(tab);
+      const engine = tab.page.engine;
       await c.ensureJs(tab, 'fill');
       call.begin(tab, { valueDigest: sha(value) });
       const before = mark(tab);
-      await tab.page.fill(target, value);
+      await onRef(call, tab, target, engine, (r) => tab.page.fill(r, value));
       call.r.line(`Filled ${target} (${value.length} chars).`);
       await after(call, tab, before);
     },
@@ -724,9 +750,10 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
     async ({ ref: target, values }, call) => {
       const tab = c.activeTab();
       call.begin(tab);
+      const engine = tab.page.engine;
       await c.ensureJs(tab, 'select_option');
       const before = mark(tab);
-      const sel = await tab.page.select(target, values);
+      const sel = await onRef(call, tab, target, engine, (r) => tab.page.select(r, values));
       call.r.line(`Selected ${sel?.length ?? 0} option(s) in ${target}.`);
       await after(call, tab, before);
     },
@@ -763,9 +790,10 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
     async ({ ref: target }, call) => {
       const tab = c.activeTab();
       call.begin(tab);
+      const engine = tab.page.engine;
       await c.ensureJs(tab, 'hover');
       const before = mark(tab);
-      await tab.page.hover(target);
+      await onRef(call, tab, target, engine, (r) => tab.page.hover(r));
       call.r.line(`Hovered ${target}.`);
       await after(call, tab, before);
     },

@@ -66,6 +66,11 @@ addEventListener('hashchange', r); r();</script>`,
 let n = 0; const add = (k) => { for (let i = 0; i < k; i++) { const p = document.createElement('p'); p.style.height = '150px'; p.textContent = 'Feed item ' + (++n); document.getElementById('feed').appendChild(p); } };
 add(8); new IntersectionObserver((e) => { if (e[0].isIntersecting) setTimeout(() => add(4), 500); }).observe(document.getElementById('s'));</script>`,
   ),
+  // HN-shaped: rows directly in <table> (browsers add <tbody>, the lite parser does not).
+  '/table': page(
+    'Table list',
+    `<main><h1>Stories</h1><table>${Array.from({ length: 12 }, (_, i) => `<tr><td>${i + 1}.</td><td><a href="/static-a?i=${i}">Story number ${i + 1} with a long enough title</a></td></tr>`).join('')}<tr><td></td><td><a href="/static-b">More</a></td></tr></table><p>A list of stories in a table, as some old sites do.</p></main>`,
+  ),
   '/plain': page('Plain', '<main><h1>Plain page</h1><p>Plain text page with enough words to count as readable content for the router.</p><a href="/static-a">A link</a></main>'),
 };
 
@@ -280,6 +285,19 @@ describe('MCP QA regressions: live view as the human channel (no browser)', () =
 });
 
 describe.skipIf(!hasChromium)('MCP QA regressions (chromium)', () => {
+  it('a ref that does not survive the lite -> chromium switch still clicks the same element (HN-shaped table)', { timeout: 180_000 }, async () => {
+    const s = await connect({ engine: 'auto' });
+    try {
+      const nav = await s.call('browser_navigate', { url: `${base}/table` });
+      expect(nav.text).toContain('Engine: "lite"');
+      const r = await s.call('browser_click', { ref: refOf(nav.text, 'link', 'More') });
+      expect(r.isError, r.text).toBe(false);
+      expect(r.text).toContain('STATIC-B');
+    } finally {
+      await s.close();
+    }
+  });
+
   it('JavaScript dialogs: alerts are reported, confirm/prompt pause the page until browser_handle_dialog', { timeout: 180_000 }, async () => {
     const s = await connect({ engine: 'chromium' });
     try {
