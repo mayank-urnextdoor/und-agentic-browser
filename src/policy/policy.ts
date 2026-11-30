@@ -640,6 +640,8 @@ export class Policy {
     const e: AuditEntry = { ts: entry.ts ?? new Date().toISOString(), ...entry } as AuditEntry;
     const clean = Object.fromEntries(Object.entries(e).filter(([, v]) => v !== undefined)) as unknown as AuditEntry;
     if (clean.reason) clean.reason = this.safety.secrets.scrub(clean.reason);
+    if (clean.url) clean.url = this.safety.secrets.scrub(clean.url);
+    if (clean.destination) clean.destination = this.safety.secrets.scrub(clean.destination);
     if (clean.error) clean.error = this.safety.secrets.scrub(clean.error);
     await this.auditSink.write(clean);
   }

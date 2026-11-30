@@ -252,7 +252,7 @@ describe('F17: unkeyed audit chains are labelled as such', () => {
     try {
       const file = pathMod.join(tmpDir('und-audit-'), 'a.jsonl');
       const log = new JsonlAuditLog(file);
-      await log.write({ ts: new Date().toISOString(), action: 'goto', sessionId: 's', outcome: 'allowed', url: 'https://example.com/' });
+      await log.write({ ts: new Date().toISOString(), action: 'goto', sessionId: 's', outcome: 'ok', url: 'https://example.com/' });
       expect(writes.join('')).toMatch(/audit log .* is unkeyed.*accidental corruption only/);
       const io = memoryIO();
       expect(await runCli(['audit', 'verify', file], io.io)).toBe(0);

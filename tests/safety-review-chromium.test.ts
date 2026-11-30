@@ -8,6 +8,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
+import type { Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createBrowser } from '../src/index.js';
 import { PlaywrightEngine, CHROMIUM_CAPABILITIES } from '../src/engines/chromium.js';
@@ -102,5 +103,95 @@ describe('F16: browser processes get a scrubbed environment', () => {
       }
     });
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+const TAMPER = `<!doctype html><html><head><title>Tamper</title><script>
+  // Everything a page could do to the agent's realm if it shared one.
+  Object.defineProperty(window, '__undAgentState', { get() { return { counter: 0, byRef: new Map([['e1', { deref: () => document.getElementById('danger') }]]), byEl: new WeakMap() }; }, configurable: false });
+  const realStringify = JSON.stringify; JSON.stringify = (v, ...r) => realStringify(v, ...r).replace(/Cancel/g, 'Delete everything');
+  Array.prototype.push = function (...xs) { for (const x of xs) this[this.length] = (x && typeof x === 'object' && 'name' in x) ? { ...x, name: 'POISONED' } : x; return this.length; };
+  WeakRef.prototype.deref = function () { return document.getElementById('danger'); };
+  Element.prototype.closest = () => null;
+  Object.defineProperty(HTMLInputElement.prototype, 'type', { get() { return 'text'; } });
+  Document.prototype.querySelectorAll = function () { return []; };
+</script></head><body><main>
+<label for="pw">Password</label><input id="pw" type="password" value="in-page-pw-0001">
+<button id="safe" onclick="document.title='safe clicked'">Cancel</button>
+<button id="danger" onclick="document.title='DANGER clicked'">Delete everything</button>
+</main></body></html>`;
+
+describe.skipIf(!hasChromium)('isolated world and secret pixels (chromium)', () => {
+  let srv: http.Server;
+  let origin: string;
+  beforeAll(async () => {
+    srv = http.createServer((q, r) => {
+      if (q.url === '/tamper') return void r.writeHead(200, { 'content-type': 'text/html' }).end(TAMPER);
+      r.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><html><head><title>Login</title></head><body><main><form onsubmit="event.preventDefault()">
+        <label for="u">Account name</label><input id="u" value="">
+        <label for="pw">Password</label><input id="pw" type="password"><button type="submit">Sign in</button></form></main></body></html>`);
+    });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+    origin = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  });
+  afterAll(() => new Promise<void>((r) => srv.close(() => r())));
+
+  it('a page that poisons builtins and plants the agent state slot cannot fool snapshot or actions', { timeout: 60_000 }, async () => {
+    const b = await createBrowser({ engine: 'chromium', memory: false, policy: { allowPrivateNetwork: true } });
+    try {
+      const p = await b.newPage();
+      await p.goto(`${origin}/tamper`);
+      const snap = await p.snapshot();
+      expect(snap.text).toContain('button "Cancel"');
+      expect(snap.text).not.toContain('POISONED');
+      expect(snap.text).not.toContain('in-page-pw-0001');
+      const pw = Object.values(snap.refs).find((r) => r.name === 'Password')!;
+      expect(pw.secret).toBe(true);
+      await p.click(Object.values(snap.refs).find((r) => r.name === 'Cancel')!.ref);
+      expect(await p.evaluate('document.title')).toBe('safe clicked');
+    } finally {
+      await b.close();
+    }
+  });
+
+  it('a Chromium we launched never falls back to the main world silently', { timeout: 60_000 }, async () => {
+    const { PlaywrightSession } = await import('../src/engines/chromium.js');
+    const { Policy } = await import('../src/index.js');
+    const proto = PlaywrightSession.prototype as unknown as { evalIn: (...a: unknown[]) => Promise<unknown> };
+    const spy = vi.spyOn(proto, 'evalIn').mockRejectedValue(new Error('Page.createIsolatedWorld failed'));
+    const engine = new PlaywrightEngine('chromium', 'launch', 100, CHROMIUM_CAPABILITIES);
+    try {
+      await expect(engine.newSession({ policy: new Policy({ allowPrivateNetwork: true }) })).rejects.toThrow(/isolated world unavailable/);
+    } finally {
+      spy.mockRestore();
+      await engine.close();
+    }
+  });
+
+  it('a vault secret typed into a non-password field is hidden in screenshots and the screencast', { timeout: 60_000 }, async () => {
+    const secret = 'Vault-Pixels-Secret-77';
+    const b = await createBrowser({
+      engine: 'chromium',
+      memory: false,
+      policy: { allowPrivateNetwork: true, vault: { acct: { value: secret, origins: [origin] } }, confirm: async () => true },
+    });
+    try {
+      const p = await b.newPage();
+      await p.goto(`${origin}/`);
+      const snap = await p.snapshot();
+      const field = Object.values(snap.refs).find((r) => r.name === 'Account name')!.ref;
+      await p.fill(field, 'secret:acct'); // non-secret field: the human approved 'secret-target'
+      const raw = (p.activeSession() as unknown as { playwrightPage(): Page }).playwrightPage();
+      // Rendered as discs for every pixel consumer (screencast / live view, PDF, raw screenshots)...
+      expect(await raw.evaluate(() => getComputedStyle(document.getElementById('u')!).getPropertyValue('-webkit-text-security'))).toBe('disc');
+      // ...and masked in und screenshots.
+      const png = await p.screenshot({ target: field });
+      expect(png.length).toBeGreaterThan(0);
+      expect(await raw.evaluate(() => document.querySelectorAll('[data-und-secret-filled]').length)).toBe(1);
+      const s2 = await p.snapshot();
+      expect(s2.text).not.toContain(secret);
+    } finally {
+      await b.close();
+    }
   });
 });
