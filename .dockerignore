@@ -1,0 +1,16 @@
+# Only what the build needs goes into the context.
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!src/**
+!docker/**
+!LICENSE
+!README.md
+# Never ship local state or secrets, even if someone widens the allowlist above.
+**/.env
+**/.env.*
+**/*.jwk
+**/private-key*
+**/node_modules
