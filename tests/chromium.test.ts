@@ -314,4 +314,34 @@ describe.skipIf(!hasChromium)('cdp engine slot (against a local Chromium with re
     expect((await p.snapshot()).text).toContain('Rendered by JS');
     await b.close();
   });
+  it('checks the address each response came from on a remote browser (DNS rebinding after the check)', { timeout: 120_000 }, async () => {
+    // Strict policy whose resolver says rebind.test is public; the response then reports the
+    // address the remote browser really connected to.
+    const policy = new Policy({ trustedHosts: [`127.0.0.1:${srv.port}`], resolve: async (h: string) => (h === 'rebind.test' ? ['93.184.216.34'] : ['127.0.0.1']) });
+    const e = cdpFactory.create({ cdpEndpoint: endpoint });
+    const s = (await e.newSession({ policy })) as unknown as {
+      goto(u: string): Promise<unknown>;
+      close(): Promise<void>;
+      checkServedAddress(r: unknown): Promise<{ rule: string; reason: string } | undefined>;
+      blockedRequests(): { url: string; rule: string; reason: string }[];
+    };
+    try {
+      // A normal page on the remote browser still loads.
+      await s.goto(`${srv.url}/static`);
+      const fake = (ip: string, nav = false) => ({
+        url: () => 'http://rebind.test:8080/data',
+        serverAddr: async () => ({ ipAddress: ip, port: 8080 }),
+        request: () => ({ isNavigationRequest: () => nav }),
+        frame: () => null,
+      });
+      expect(await s.checkServedAddress(fake('93.184.216.34'))).toBeUndefined();
+      const bad = await s.checkServedAddress(fake('127.0.0.1'));
+      expect(bad).toMatchObject({ rule: 'ssrf', reason: expect.stringMatching(/rebind\.test:8080 was served from 127\.0\.0\.1.*DNS rebinding/) });
+      expect(s.blockedRequests()).toEqual(expect.arrayContaining([expect.objectContaining({ rule: 'ssrf', url: 'http://rebind.test:8080/data' })]));
+      expect(await s.checkServedAddress(fake('10.0.0.5', true))).toMatchObject({ rule: 'ssrf' });
+    } finally {
+      await s.close();
+      await e.close();
+    }
+  });
 });

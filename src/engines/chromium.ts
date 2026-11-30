@@ -38,7 +38,7 @@ import { effectiveTimeout } from '../config.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Browser, BrowserContext, CDPSession, Download, Frame, JSHandle, Locator, Page, Route } from 'playwright-core';
+import type { Browser, BrowserContext, CDPSession, Download, Frame, JSHandle, Locator, Page, Response, Route } from 'playwright-core';
 import { chromium } from 'playwright-core';
 import { EngineCapabilityError, EngineUnavailableError, NavigationError, PolicyViolationError, StaleRefError, UndError } from '../errors.js';
 import { signatureHeaders } from '../identity/registry.js';
@@ -137,6 +137,12 @@ export interface PlaywrightQuirks {
   navigation?: 'fetch' | 'continue';
   /** Close the whole browser connection when the session closes (one connection per session). */
   onClose?: () => Promise<void>;
+  /**
+   * Check the IP address each response actually came from (CDP remoteIPAddress) against the
+   * policy. For browsers whose DNS we cannot pin (a remote `cdp` endpoint): detects DNS
+   * rebinding after the fact, blanks a page served from a refused address and reports it.
+   */
+  verifyServedAddress?: boolean;
   /** Declared engine gaps the session enforces itself (`file-upload` refuses uploads up front). */
   gaps?: readonly EngineGap[];
   /** Turn a raw engine failure during `operation` into a clear error (undefined = keep it). */
@@ -386,6 +392,7 @@ export class PlaywrightSession extends BaseSession {
     }
     const session = new PlaywrightSession(engine, caps, shared.context, page, opts, shared.proxy, quirks, shared);
     session.clipboardGuarded = shared.guarded;
+    if (quirks.verifyServedAddress) page.on('response', (r) => void session.checkServedAddress(r));
     shared.sessions.add(session);
     try {
       session.cdp = await shared.context.newCDPSession(page);
@@ -402,6 +409,23 @@ export class PlaywrightSession extends BaseSession {
   /** True when the snapshot agent runs in an isolated world (not reachable by page scripts). */
   get isolated(): boolean {
     return this.cdp !== undefined;
+  }
+
+  /**
+   * @internal DNS-rebinding check after the fact (verifyServedAddress): the browser resolved
+   * the host itself, so compare the address it connected to with the policy. A refused
+   * document in the main frame is replaced with about:blank so the agent never reads it.
+   */
+  async checkServedAddress(r: Response): Promise<{ rule: string; reason: string } | undefined> {
+    const addr = await r.serverAddr().catch(() => null);
+    if (!addr?.ipAddress) return undefined;
+    const d = await this.policy.checkConnectTarget(addr.ipAddress, String(addr.port));
+    if (d.allowed) return undefined;
+    const reason = `${new URL(r.url()).host} was served from ${addr.ipAddress}: ${d.reason} (DNS rebinding?)`;
+    const doc = r.request().isNavigationRequest();
+    this.noteBlocked(r.url(), d.rule, reason, doc);
+    if (doc && r.frame() === this.page.mainFrame() && !this.inGoto) await this.page.goto('about:blank').catch(() => undefined);
+    return { rule: d.rule, reason };
   }
 
   /** @internal */
@@ -600,6 +624,13 @@ export class PlaywrightSession extends BaseSession {
       throw new NavigationError(url, `navigation to ${url} failed: ${(err as Error).message.split('\n')[0]}`, { cause: err });
     } finally {
       this.inGoto = false;
+    }
+    if (resp && this.quirks.verifyServedAddress) {
+      const bad = await this.checkServedAddress(resp);
+      if (bad) {
+        await this.page.goto('about:blank').catch(() => undefined);
+        throw new PolicyViolationError(bad.rule, url, bad.reason);
+      }
     }
     if (this.quirks.navigation === 'continue') {
       // Redirect hops were not intercepted: re-check where we landed.
@@ -1197,7 +1228,7 @@ export class PlaywrightEngine implements Engine {
     await this.launch();
     // A remote browser (connect mode) may not be able to reach a proxy on this machine, so
     // DNS pinning is only applied to browsers we launch ourselves.
-    return PlaywrightSession.create(this.name, this.capabilities, this.browser!, this.ua, opts, { pinDns: this.mode === 'launch', groups: this.groups });
+    return PlaywrightSession.create(this.name, this.capabilities, this.browser!, this.ua, opts, { pinDns: this.mode === 'launch', verifyServedAddress: this.mode === 'connect', groups: this.groups });
   }
 
   /**

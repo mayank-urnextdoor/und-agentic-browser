@@ -25,7 +25,7 @@ Enforced in code, covered by tests (`tests/safety-*.test.ts`):
 
 - **Injection detection is heuristic.** Hidden-text removal, `[suspicious]` labels, purchase/message button names, payment-provider lists and the taint threshold reduce exposure; they do not decide safety. Keep a human (or `autoDeny`) behind `confirm`.
 - **Without a declared scope or sensitivity**, a plain GET navigation to another origin without data is allowed (it looks like browsing). Declare `scope`, `sensitive` or `sensitiveOrigins` for agents with real accounts.
-- **`cdp` engine** (remote browser over CDP) has no DNS pinning; request interception still applies.
+- **`cdp` engine** (remote browser over CDP) has no DNS pinning; request interception still applies, and the address each response came from is checked afterwards (a rebound page is blanked and reported), but the request itself has already been sent. See docs/security-model.md.
 - **Main-world fallback.** If a CDP session cannot be created, the snapshot agent runs in the page's main world (random non-configurable ref slot, but page prototypes are reachable).
 - **Element identity** belongs to the page; a narrow race between marking and clicking exists (see the security model).
 - **Vault file permissions** are checked on POSIX only (not Windows ACLs). Audit truncation of the newest entries is detectable only against a head hash you recorded outside the log (`und audit head`, `und audit verify --expect-head`).
