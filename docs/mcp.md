@@ -130,7 +130,11 @@ After an action the result contains a diff snapshot: `+` added, `-` removed, `~`
 
 ## Untrusted content
 
-Page-derived text in a tool result (snapshots, Markdown, links, tab titles, evaluate output, confirmation summaries) sits inside the `<untrusted_page_content>` envelope, which page text cannot close. A fixed reminder line follows it. Tool descriptions and server instructions are static and never include page text. Secrets (password, OTP and card fields, card numbers and codes in text) are redacted before results leave the server.
+Page-derived text in a tool result sits inside an envelope: snapshots, Markdown, links, tab titles, evaluate output, confirmation summaries, and any error message that can quote the page. The envelope tags carry a random id that is new for every result: `<untrusted_page_content id="3f9c0a1b2d4e">` … `</untrusted_page_content id="3f9c0a1b2d4e">`. A notice line before the block names the id, and only a closing tag with the same id ends it; page text cannot know the id. Any occurrence of the tag name in page text is also replaced with `[removed: envelope tag name]`, after compatibility normalisation (full-width and similar forms become plain letters) and with zero-width, bidi and combining characters removed, ignoring case and any separator between the words. A fixed reminder line follows the block. The `# Page:` header above the block shows only the page's origin; the full URL (attacker-chosen path, query and fragment) is inside the envelope.
+
+Errors written by the server itself are plain lines; any other error goes inside an envelope after a fixed `Error (…)` line. Confirmation prompts show a fixed "Why asked" text per category; element labels from the page appear only quoted on the Target line, marked "(from page)". Tool descriptions and server instructions are static and never include page text. Secrets (vault secret values, password, OTP and card fields, card numbers and codes in text) are redacted before results leave the server.
+
+Limits: the envelope is a labelling convention, not a guarantee. A model can still be persuaded by text inside it; the safety layer (taint, Rule of Two, gates, confirmations) is what limits the damage. Look-alike letters from other scripts (a Cyrillic "р" in the tag name) are not rewritten; the random id is what makes a forged closing tag fail there. The origin in the header is still chosen by the site (its hostname).
 
 ## Human confirmation
 
@@ -188,4 +192,6 @@ und mcp --http --port 8931
 - The confirmation probe runs in the page's main world. A hostile page can lie about its own form (for example hide a cross-origin action). Name-based checks (pay, delete, send) and secret-field checks come from the snapshot and still apply. Like the rest of the gate, this is a heuristic and not a guarantee; see [SECURITY.md](../SECURITY.md).
 - In token mode the model sees the token. The server cannot prove the user approved; it guarantees that only an action the server itself described can run, and only once. Use a client with elicitation support for a hard human-in-the-loop.
 - `browser_evaluate` can do anything the page can, including submitting forms, without the semantic checks. Keep it off unless needed.
+- `browser_file_upload` accepts only regular files inside the upload roots; the path is checked lexically before any file-system access and again after symlinks are resolved, and every failure returns the same message, so the tool cannot be used to probe which files exist.
+- With `--sensitive` (Rule of Two), opening a new tab at, or typing into, any origin that is not in `--sensitive <origins>` asks for confirmation once untrusted content has been read. List the sites the agent works on.
 - The library's Chromium engine can take several seconds to shut down on Windows, so `browser_close` and server exit may be slow.
