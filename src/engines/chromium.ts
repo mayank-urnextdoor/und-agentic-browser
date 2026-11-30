@@ -5,21 +5,49 @@
  * - `cdp` (see cdp.ts): connects to any CDP endpoint with `chromium.connectOverCDP`
  *   and reuses the same session implementation.
  *
- * Policy enforcement: every request in the context is intercepted. Main-frame document
- * requests are fetched hop by hop (`maxRedirects: 0`) so each redirect target is checked
- * before it is requested; sub-resources are checked before they are allowed to continue.
+ * Policy enforcement happens at three layers, so neither the model nor page JavaScript can
+ * route around it:
+ *
+ * 1. **Sockets** (launched Chromium): the context uses a local DNS-pinning proxy
+ *    (`net/pinning-proxy.ts`). Every connection, including sub-resource redirect hops,
+ *    WebSockets and Playwright's own `route.fetch`, is resolved once, checked, and connected
+ *    to the checked address. DNS rebinding cannot swap the address after the check.
+ * 2. **Requests**: every request is intercepted. URLs are checked (scheme, blocklist, SSRF,
+ *    task read scope), then `Policy.authorizeRequest` applies the write scope, cross-origin
+ *    form POSTs, the Rule of Two and taint. Document requests are fetched hop by hop so each
+ *    redirect target is checked before it is requested.
+ * 3. **Actions**: the snapshot agent runs in a CDP isolated world (its own JS globals, so
+ *    page monkeypatching of prototypes / getComputedStyle / the ref table has no effect).
+ *    Actions mark the exact element from that world and act on it through Playwright
+ *    locators, which resolve in Playwright's utility world.
+ *
+ * Also: page clipboard writes are blocked by default (AI-ClickFix traps), downloads are off
+ * unless `policy.downloads.dir` is set (then each one needs confirmation), and secret fields
+ * are masked in screenshots and hidden in PDFs.
+ *
+ * Identity: requests carry Web Bot Auth signature headers when a signer is attached to the
+ * policy (`identity/registry.ts`), and the User-Agent always ends with our honest token.
+ *
+ * Managed CDP engines (obscura, lightpanda; see managed.ts) reuse this session through
+ * `PlaywrightQuirks`: they are not Chromium, so the pinning proxy is not used for them (their
+ * own private-network block plus our pre/post URL checks cover SSRF), documents may use the
+ * `continue` mode, and the isolated world falls back to the main world if the engine does
+ * not implement `Page.createIsolatedWorld`.
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
-import type { Browser, BrowserContext, ElementHandle, Frame, Page, Route } from 'playwright-core';
+import path from 'node:path';
+import type { Browser, BrowserContext, CDPSession, Download, Frame, Locator, Page, Route } from 'playwright-core';
 import { chromium } from 'playwright-core';
 import { EngineUnavailableError, NavigationError, PolicyViolationError, StaleRefError } from '../errors.js';
-import type { Policy } from '../policy/policy.js';
-import { redactHtml } from '../policy/redact.js';
-import type { AgentCommand } from '../snapshot/page-agent.js';
-import { agentElementFunction, agentExpression } from '../snapshot/page-agent.js';
-import type { RawNode, RawSnapshot } from '../snapshot/types.js';
 import { signatureHeaders } from '../identity/registry.js';
 import { honestUserAgent as withUndToken } from '../identity/user-agent.js';
+import { PinningProxy } from '../net/pinning-proxy.js';
+import type { Policy } from '../policy/policy.js';
+import { redactDeep, redactHtml } from '../policy/redact.js';
+import type { AgentCommand } from '../snapshot/page-agent.js';
+import { agentElementFunction, agentExpression, PAGE_AGENT_SOURCE } from '../snapshot/page-agent.js';
+import type { RawNode, RawSnapshot, RefInfo } from '../snapshot/types.js';
 import { BaseSession } from './base-session.js';
 import type {
   ActionOptions,
@@ -42,13 +70,60 @@ import type {
 
 export const CHROMIUM_CAPABILITIES: EngineCapabilities = { js: true, layout: true, screenshot: true, pdf: true, cdp: true };
 
+/** Isolated world name for the snapshot agent. */
+const WORLD_NAME = 'und-agent';
+
+/** Fields that are always masked in screenshots / hidden in PDFs (plus anything the agent flags as secret). */
+const SECRET_CSS = 'input[type="password" i], input[autocomplete*="one-time-code" i], input[autocomplete*="cc-" i], input[autocomplete*="password" i]';
+
+/** Rules whose blocked requests are reported back to the action that caused them. */
+const SURFACED_RULES = new Set(['read-scope', 'write-scope', 'cross-origin-post', 'rule-of-two', 'taint', 'confirmation-rejected', 'scheme-denied', 'ssrf', 'blocked-host', 'origin-not-allowed']);
+
+/**
+ * Runs in every frame before page scripts: page-initiated clipboard writes are refused
+ * (a page that shows one command and copies another is a known agent attack).
+ */
+const CLIPBOARD_GUARD = `(() => {
+  const deny = () => Promise.reject(new DOMException('clipboard write blocked by und-agentic-browser policy', 'NotAllowedError'));
+  try {
+    const c = navigator.clipboard;
+    if (c) {
+      for (const k of ['writeText', 'write']) Object.defineProperty(c, k, { value: deny, writable: false, configurable: false });
+    }
+  } catch {}
+  try {
+    const orig = Document.prototype.execCommand;
+    Object.defineProperty(Document.prototype, 'execCommand', {
+      value: function (cmd, ...rest) { if (/^(copy|cut)$/i.test(String(cmd))) return false; return orig.call(this, cmd, ...rest); },
+      writable: false, configurable: false,
+    });
+  } catch {}
+  try {
+    document.addEventListener('copy', (e) => { e.stopImmediatePropagation(); e.preventDefault(); }, true);
+    document.addEventListener('cut', (e) => { e.stopImmediatePropagation(); e.preventDefault(); }, true);
+  } catch {}
+})();`;
+
+interface Blocked {
+  url: string;
+  rule: string;
+  reason: string;
+  /** Document request or state-changing method: reported back to the action that caused it. */
+  surface: boolean;
+}
+
+interface World {
+  session: CDPSession;
+  contextId: number;
+}
+
 /**
  * Engine-specific deviations from Chromium behaviour (CDP engines such as Obscura).
  * All optional; the defaults are Chromium's behaviour.
  */
 export interface PlaywrightQuirks {
   /**
-   * How intercepted main-frame navigations are policy-checked.
+   * How intercepted documents are policy-checked.
    * - 'fetch' (default): fetched hop by hop with `route.fetch({ maxRedirects: 0 })`.
    * - 'continue': the URL is checked and the request continued; the final URL is checked
    *   again after load. For engines where `route.fetch` cannot work (Obscura blocks other
@@ -60,10 +135,16 @@ export interface PlaywrightQuirks {
   onClose?: () => Promise<void>;
 }
 
-interface Blocked {
-  url: string;
-  rule: string;
-  reason: string;
+export interface PlaywrightSessionExtras extends PlaywrightQuirks {
+  /**
+   * Route all traffic through the DNS-pinning proxy. Default true; pass false for browsers
+   * we did not launch (remote CDP endpoints, managed non-Chromium engines).
+   */
+  pinDns?: boolean;
+}
+
+function nonce(): string {
+  return crypto.randomBytes(9).toString('hex');
 }
 
 export class PlaywrightSession extends BaseSession {
@@ -71,73 +152,195 @@ export class PlaywrightSession extends BaseSession {
   readonly capabilities: EngineCapabilities;
   private readonly context: BrowserContext;
   private readonly page: Page;
+  private readonly proxy: PinningProxy | undefined;
+  private cdp: CDPSession | undefined;
   private pageErrors = 0;
   private blocked: Blocked[] = [];
   private hops: string[] = [];
+  /** Isolated worlds by CDP frame id. */
+  private worlds = new Map<string, World>();
+  /** CDP sessions for out-of-process iframes, by frame id. */
+  private readonly oopif = new Map<string, CDPSession>();
+  private mainFrameId: string | undefined;
+  private readonly prefixFrame = new Map<string, string>();
+  private readonly framePrefixById = new Map<string, string>();
+  /** Legacy (main-world) frame bookkeeping, used only if CDP is unavailable. */
   private frameIds = new WeakMap<Frame, string>();
   private framesByPrefix = new Map<string, Frame>();
   private frameCounter = 0;
+  /** Random window slot for the ref table when the agent must run in the main world. */
+  private readonly agentKey = `__und_${nonce()}`;
+  private activeAction: 'action' | 'evaluate' | undefined;
+  private windowUntil = 0;
   private readonly quirks: PlaywrightQuirks;
+  /** Whether the page clipboard guard is active (false only if a managed engine refused init scripts). */
+  clipboardGuarded = false;
 
-  private constructor(engine: string, caps: EngineCapabilities, context: BrowserContext, page: Page, opts: SessionOptions, quirks: PlaywrightQuirks = {}) {
+  private constructor(engine: string, caps: EngineCapabilities, context: BrowserContext, page: Page, opts: SessionOptions, proxy: PinningProxy | undefined, quirks: PlaywrightQuirks) {
     super(opts);
     this.quirks = quirks;
     this.engine = engine;
     this.capabilities = caps;
     this.context = context;
     this.page = page;
+    this.proxy = proxy;
     page.on('pageerror', () => {
       this.pageErrors++;
     });
     page.setDefaultTimeout(this.timeoutMs);
   }
 
-  static async create(engine: string, caps: EngineCapabilities, browser: Browser, ua: string, opts: SessionOptions, quirks?: PlaywrightQuirks): Promise<PlaywrightSession> {
-    const context = await browser.newContext({
-      userAgent: opts.userAgent ? withUndToken(opts.userAgent) : ua,
-      viewport: opts.viewport ?? { width: 1280, height: 800 },
-      locale: opts.locale,
-      storageState: opts.storageState,
-      serviceWorkers: 'block',
-      acceptDownloads: false,
-    });
+  static async create(engine: string, caps: EngineCapabilities, browser: Browser, ua: string, opts: SessionOptions, extras: PlaywrightSessionExtras = {}): Promise<PlaywrightSession> {
+    const policy = opts.policy;
+    let proxy: PinningProxy | undefined;
+    let proxyUrl: string | undefined;
+    const holder: { s?: PlaywrightSession } = {};
+    if (extras.pinDns ?? true) {
+      proxy = new PinningProxy(policy, { onBlock: (b) => holder.s?.noteBlocked(`${b.host}:${b.port}`, b.rule, b.reason, true) });
+      proxyUrl = await proxy.start();
+    }
+    const downloadsDir = policy.options.downloads?.dir;
+    let context: BrowserContext;
+    try {
+      context = await browser.newContext({
+        userAgent: opts.userAgent ? withUndToken(opts.userAgent) : ua,
+        viewport: opts.viewport ?? { width: 1280, height: 800 },
+        locale: opts.locale,
+        storageState: opts.storageState,
+        serviceWorkers: 'block',
+        acceptDownloads: !!downloadsDir,
+        proxy: proxyUrl ? { server: proxyUrl, bypass: '<-loopback>' } : undefined,
+      });
+    } catch (err) {
+      await proxy?.close();
+      throw err;
+    }
+    const { pinDns, ...quirks } = extras;
+    let guarded = policy.options.clipboard === 'allow';
+    if (!guarded) {
+      try {
+        await context.addInitScript(CLIPBOARD_GUARD);
+        guarded = true;
+      } catch (err) {
+        // Only managed non-Chromium engines may lack init scripts; never ignore it for Chromium.
+        if (pinDns !== false) {
+          await context.close().catch(() => undefined);
+          await proxy?.close();
+          throw err;
+        }
+      }
+    }
     const page = await context.newPage();
-    const s = new PlaywrightSession(engine, caps, context, page, opts, quirks);
-    await s.installPolicy(opts.policy);
-    return s;
+    const session = new PlaywrightSession(engine, caps, context, page, opts, proxy, quirks);
+    session.clipboardGuarded = guarded;
+    holder.s = session;
+    try {
+      session.cdp = await context.newCDPSession(page);
+      // Probe the isolated world once: engines without Page.createIsolatedWorld fall back.
+      await session.evalIn(await session.getMainFrameId(), '1', true);
+    } catch {
+      session.cdp = undefined; // main-world fallback (documented limitation)
+      session.worlds.clear();
+      session.mainFrameId = undefined;
+    }
+    if (downloadsDir) {
+      const s = session;
+      const attach = (p: Page) => p.on('download', (d) => void s.onDownload(d, downloadsDir));
+      attach(page);
+      context.on('page', attach);
+    }
+    await session.installPolicy(policy);
+    return session;
+  }
+
+  /** True when the snapshot agent runs in an isolated world (not reachable by page scripts). */
+  get isolated(): boolean {
+    return this.cdp !== undefined;
+  }
+
+  private noteBlocked(url: string, rule: string, reason: string, surface: boolean): void {
+    this.blocked.push({ url, rule, reason, surface });
+    if (this.blocked.length > 200) this.blocked.shift();
+  }
+
+  private currentWindow(): 'none' | 'action' | 'evaluate' {
+    if (this.activeAction) return this.activeAction;
+    return Date.now() < this.windowUntil ? 'action' : 'none';
   }
 
   private async installPolicy(policy: Policy): Promise<void> {
     const handler = async (route: Route) => {
       const req = route.request();
       const url = req.url();
-      const isMainNav = req.isNavigationRequest() && req.frame() === this.page.mainFrame();
+      const method = req.method().toUpperCase();
+      let frame: Frame | undefined;
       try {
-        const d = await policy.checkUrl(url, isMainNav ? 'navigation' : 'request');
+        frame = req.frame();
+      } catch {
+        frame = undefined;
+      }
+      const isDoc = req.isNavigationRequest();
+      const topLevel = isDoc && !!frame && frame.parentFrame() === null;
+      const pageUrl = frame ? frame.page().url() : this.page.url();
+      const surface = isDoc || (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS');
+      try {
+        const d = await policy.checkUrl(url, topLevel ? 'navigation' : 'request');
         if (!d.allowed) {
-          this.blocked.push({ url, rule: d.rule, reason: d.reason });
-          await route.abort('blockedbyclient');
+          this.noteBlocked(url, d.rule, d.reason, surface);
+          await this.refuse(route, topLevel);
+          return;
+        }
+        const n = await policy.authorizeRequest({
+          sessionId: this.id,
+          url,
+          method,
+          resourceType: req.resourceType(),
+          document: isDoc,
+          topLevel,
+          pageUrl,
+          window: this.currentWindow(),
+          engine: this.engine,
+          postDataLength: req.postDataBuffer()?.length,
+        });
+        if (!n.allowed) {
+          this.noteBlocked(url, n.rule, n.reason, surface);
+          await this.refuse(route, topLevel);
           return;
         }
         // Web Bot Auth signature headers (empty unless an identity is attached to the policy).
-        const sig = signatureHeaders(policy, req.method(), url);
+        const sig = signatureHeaders(policy, method, url);
         const headers = Object.keys(sig).length ? { ...req.headers(), ...sig } : undefined;
-        if (!req.isNavigationRequest() || this.quirks.navigation === 'continue') {
+        const strictSub = policy.scope?.subresources === 'read';
+        if ((!isDoc && !strictSub) || this.quirks.navigation === 'continue') {
           await route.continue(headers ? { headers } : undefined);
           return;
         }
-        // Navigations: fetch without following redirects so every hop is policy-checked.
+        // Documents (and all requests in strict scope mode): fetch without following
+        // redirects so every hop is policy-checked before it is requested.
         const resp = await route.fetch({ maxRedirects: 0, ...(headers ? { headers } : {}) });
         const loc = resp.headers()['location'];
         if (resp.status() >= 300 && resp.status() < 400 && loc) {
           const next = new URL(loc, url).href;
-          const d2 = await policy.checkUrl(next, isMainNav ? 'navigation' : 'request');
-          if (!d2.allowed) {
-            this.blocked.push({ url: next, rule: d2.rule, reason: d2.reason });
-            await route.abort('blockedbyclient');
+          const d2 = await policy.checkUrl(next, topLevel ? 'navigation' : 'request');
+          const n2 = d2.allowed
+            ? await policy.authorizeRequest({
+                sessionId: this.id,
+                url: next,
+                method: resp.status() === 307 || resp.status() === 308 ? method : 'GET',
+                resourceType: req.resourceType(),
+                document: isDoc,
+                topLevel,
+                pageUrl,
+                window: this.currentWindow(),
+                engine: this.engine,
+              })
+            : d2;
+          if (!n2.allowed) {
+            this.noteBlocked(next, n2.rule, n2.reason, surface);
+            await this.refuse(route, topLevel);
             return;
           }
-          if (isMainNav) this.hops.push(url);
+          if (topLevel && frame === this.page.mainFrame()) this.hops.push(url);
         }
         await route.fulfill({ response: resp });
       } catch (err) {
@@ -154,6 +357,66 @@ export class PlaywrightSession extends BaseSession {
     await this.context.route('**/*', handler);
   }
 
+  /**
+   * Refuse a request. A blocked top-level navigation that the page started itself (script,
+   * link, form) is answered with 204 No Content, so the browser stays on the current page
+   * instead of committing an error page (the agent keeps its page and refs).
+   */
+  private async refuse(route: Route, topLevel: boolean): Promise<void> {
+    if (topLevel && !this.inGoto) {
+      try {
+        await route.fulfill({ status: 204, body: '' });
+        return;
+      } catch (err) {
+        if (/closed|already handled/i.test(String((err as Error).message))) return;
+        // Engine without Fetch.fulfillRequest support: abort instead.
+      }
+    }
+    await route.abort('blockedbyclient');
+  }
+
+  private async onDownload(d: Download, dir: string): Promise<void> {
+    let ok: boolean;
+    try {
+      ok = await this.policy.authorizeDownload(this.id, this.page.url(), d.url(), d.suggestedFilename());
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      this.noteBlocked(d.url(), 'download', 'download not confirmed', true);
+      await d.cancel().catch(() => undefined);
+      return;
+    }
+    const safe = path.basename(d.suggestedFilename()).replace(/[^\w.\- ()]/g, '_').replace(/^\.+/, '') || 'download';
+    fs.mkdirSync(dir, { recursive: true });
+    await d.saveAs(path.join(dir, safe)).catch(() => undefined);
+    await this.policy.audit({ action: 'download', sessionId: this.id, outcome: 'ok', url: this.page.url(), destination: d.url(), reason: `saved as ${safe}` });
+  }
+
+  /**
+   * Run an agent action inside an "action window": network requests it causes are treated
+   * as agent-caused (confirmation instead of silent blocking), and blocked documents /
+   * state-changing requests are reported back as a PolicyViolationError.
+   */
+  private async inAction<T>(kind: 'action' | 'evaluate', fn: () => Promise<T>): Promise<T> {
+    const prev = this.activeAction;
+    this.activeAction = kind;
+    const mark = this.blocked.length;
+    let out: T;
+    try {
+      out = await fn();
+    } finally {
+      this.activeAction = prev;
+      this.windowUntil = Date.now() + 2000;
+    }
+    const caused = this.blocked.slice(mark).filter((b) => b.surface && SURFACED_RULES.has(b.rule));
+    if (caused.length) {
+      const b = caused[0]!;
+      throw new PolicyViolationError(b.rule, b.url, `the action ran, but ${caused.length} request(s) it caused were blocked: ${b.reason}`);
+    }
+    return out;
+  }
+
   protected override jsErrorCount(): number {
     return this.pageErrors;
   }
@@ -163,6 +426,7 @@ export class PlaywrightSession extends BaseSession {
     return u === 'about:blank' && !this.navigated ? '' : u;
   }
   private navigated = false;
+  private inGoto = false;
 
   async goto(url: string, opts: GotoOptions = {}): Promise<GotoResult> {
     await this.policy.assertUrl(url, 'navigation');
@@ -171,11 +435,14 @@ export class PlaywrightSession extends BaseSession {
     this.pageErrors = 0;
     let resp;
     try {
+      this.inGoto = true;
       resp = await this.page.goto(url, { waitUntil: opts.waitUntil ?? 'load', timeout: opts.timeoutMs ?? this.timeoutMs });
     } catch (err) {
       const b = this.blocked[0];
       if (b) throw new PolicyViolationError(b.rule, b.url, b.reason);
       throw new NavigationError(url, `navigation to ${url} failed: ${(err as Error).message.split('\n')[0]}`, { cause: err });
+    } finally {
+      this.inGoto = false;
     }
     if (this.quirks.navigation === 'continue') {
       // Redirect hops were not intercepted: re-check where we landed.
@@ -197,11 +464,148 @@ export class PlaywrightSession extends BaseSession {
     return result;
   }
 
-  protected async runAgent<T>(cmd: AgentCommand): Promise<T> {
-    return (await this.page.evaluate(agentExpression(cmd))) as T;
+  // ------------------------------------------------------------ isolated worlds
+
+  private async getMainFrameId(): Promise<string> {
+    if (!this.mainFrameId) {
+      const tree = (await this.cdp!.send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } };
+      this.mainFrameId = tree.frameTree.frame.id;
+    }
+    return this.mainFrameId;
   }
 
-  private framePrefix(frame: Frame): string {
+  /** Find the CDP session of an out-of-process iframe (site isolation). */
+  private async oopifSession(frameId: string): Promise<CDPSession | undefined> {
+    const hit = this.oopif.get(frameId);
+    if (hit) return hit;
+    for (const f of this.page.frames()) {
+      if (f === this.page.mainFrame()) continue;
+      let s: CDPSession;
+      try {
+        s = await this.context.newCDPSession(f);
+      } catch {
+        continue; // same-process frame: no separate session
+      }
+      try {
+        const tree = (await s.send('Page.getFrameTree')) as { frameTree: { frame: { id: string } } };
+        this.oopif.set(tree.frameTree.frame.id, s);
+        if (tree.frameTree.frame.id === frameId) return s;
+      } catch {
+        /* ignore */
+      }
+    }
+    return undefined;
+  }
+
+  private async world(frameId: string): Promise<World> {
+    const cached = this.worlds.get(frameId);
+    if (cached) return cached;
+    let session = this.oopif.get(frameId) ?? this.cdp!;
+    let res: { executionContextId: number };
+    try {
+      res = (await session.send('Page.createIsolatedWorld', { frameId, worldName: WORLD_NAME, grantUniveralAccess: false })) as { executionContextId: number };
+    } catch (err) {
+      const s2 = await this.oopifSession(frameId);
+      if (!s2) throw err;
+      session = s2;
+      res = (await s2.send('Page.createIsolatedWorld', { frameId, worldName: WORLD_NAME, grantUniveralAccess: false })) as { executionContextId: number };
+    }
+    const w = { session, contextId: res.executionContextId };
+    this.worlds.set(frameId, w);
+    return w;
+  }
+
+  /** Evaluate in the isolated world of `frameId`; recreates the world once if its context died (navigation). */
+  private async evalIn(frameId: string, expression: string, byValue: boolean): Promise<{ value?: unknown; objectId?: string; session: CDPSession }> {
+    for (let attempt = 0; ; attempt++) {
+      const w = await this.world(frameId);
+      try {
+        const r = (await w.session.send('Runtime.evaluate', { expression, contextId: w.contextId, returnByValue: byValue, awaitPromise: false })) as {
+          result: { value?: unknown; objectId?: string; subtype?: string };
+          exceptionDetails?: { text: string; exception?: { description?: string } };
+        };
+        if (r.exceptionDetails) throw Object.assign(new Error(`page agent failed: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`), { agentError: true });
+        return { value: r.result.value, objectId: r.result.subtype === 'null' ? undefined : r.result.objectId, session: w.session };
+      } catch (err) {
+        if (attempt === 0 && !(err as { agentError?: boolean }).agentError && /Cannot find context|context was destroyed|detached|No frame/i.test((err as Error).message)) {
+          this.worlds.delete(frameId);
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
+
+  private async agentIn<T>(frameId: string, cmd: AgentCommand): Promise<T> {
+    return (await this.evalIn(frameId, agentExpression(cmd), true)).value as T;
+  }
+
+  private prefixFor(frameId: string): string {
+    let p = this.framePrefixById.get(frameId);
+    if (!p) {
+      p = `f${++this.frameCounter}`;
+      this.framePrefixById.set(frameId, p);
+    }
+    this.prefixFrame.set(p, frameId);
+    return p;
+  }
+
+  protected async runAgent<T>(cmd: AgentCommand): Promise<T> {
+    if (this.cdp) return this.agentIn<T>(await this.getMainFrameId(), cmd);
+    return (await this.page.evaluate(agentExpression({ ...cmd, key: this.agentKey }))) as T;
+  }
+
+  /** Snapshot the main frame, then stitch child frames (same- and cross-origin) into their iframe nodes. */
+  protected override async collectRaw(cmd: Extract<AgentCommand, { cmd: 'snapshot' }>): Promise<RawSnapshot> {
+    if (!this.cdp) {
+      const main = (await this.page.mainFrame().evaluate(agentExpression({ ...cmd, key: this.agentKey }))) as RawSnapshot;
+      await this.attachFramesLegacy(this.page.mainFrame(), main, main.nodes, cmd, 0);
+      return main;
+    }
+    const mainId = await this.getMainFrameId();
+    const main = await this.agentIn<RawSnapshot>(mainId, cmd);
+    await this.attachFrames(mainId, main, main.nodes, cmd, 0);
+    return main;
+  }
+
+  private iframeHosts(nodes: RawNode[]): Map<string, RawNode> {
+    const byRef = new Map<string, RawNode>();
+    const index = (list: RawNode[]) => {
+      for (const n of list) {
+        if (n.ref && n.role === 'iframe') byRef.set(n.ref, n);
+        if (n.children) index(n.children);
+      }
+    };
+    index(nodes);
+    return byRef;
+  }
+
+  private async attachFrames(frameId: string, into: RawSnapshot, nodes: RawNode[], cmd: Extract<AgentCommand, { cmd: 'snapshot' }>, depth: number): Promise<void> {
+    if (depth > 3) return;
+    for (const [ref, host] of this.iframeHosts(nodes)) {
+      try {
+        const r = await this.evalIn(frameId, agentExpression({ cmd: 'resolve', ref }), false);
+        if (!r.objectId) continue;
+        const desc = (await r.session.send('DOM.describeNode', { objectId: r.objectId })) as { node: { frameId?: string } };
+        await r.session.send('Runtime.releaseObject', { objectId: r.objectId }).catch(() => undefined);
+        const childId = desc.node.frameId;
+        if (!childId) continue;
+        const prefix = this.prefixFor(childId);
+        const sub = (
+          await this.evalIn(childId, `(${PAGE_AGENT_SOURCE})(document, Object.assign(${JSON.stringify({ ...cmd, prefix, seed: this.seedFor(prefix) })}, { baseUrl: document.URL }))`, true)
+        ).value as RawSnapshot;
+        host.children = [...(host.children ?? []), ...sub.nodes];
+        if (!host.name && sub.title) host.name = sub.title;
+        into.hiddenText.count += sub.hiddenText.count;
+        into.hiddenText.samples.push(...sub.hiddenText.samples.slice(0, 5));
+        await this.attachFrames(childId, into, sub.nodes, cmd, depth + 1);
+      } catch {
+        // Detached, not yet loaded or inaccessible frame: leave the iframe node as is.
+      }
+    }
+  }
+
+  private framePrefixLegacy(frame: Frame): string {
     let p = this.frameIds.get(frame);
     if (!p) {
       p = `f${++this.frameCounter}`;
@@ -211,60 +615,92 @@ export class PlaywrightSession extends BaseSession {
     return p;
   }
 
-  /** Snapshot the main frame, then stitch child frames (same- and cross-origin) into their iframe nodes. */
-  protected override async collectRaw(cmd: Extract<AgentCommand, { cmd: 'snapshot' }>): Promise<RawSnapshot> {
-    const main = (await this.page.mainFrame().evaluate(agentExpression(cmd))) as RawSnapshot;
-    await this.attachFrames(this.page.mainFrame(), main, main.nodes, cmd, 0);
-    return main;
-  }
-
-  private async attachFrames(frame: Frame, into: RawSnapshot, nodes: RawNode[], cmd: Extract<AgentCommand, { cmd: 'snapshot' }>, depth: number): Promise<void> {
+  private async attachFramesLegacy(frame: Frame, into: RawSnapshot, nodes: RawNode[], cmd: Extract<AgentCommand, { cmd: 'snapshot' }>, depth: number): Promise<void> {
     if (depth > 3) return;
-    const byRef = new Map<string, RawNode>();
-    const index = (list: RawNode[]) => {
-      for (const n of list) {
-        if (n.ref && n.role === 'iframe') byRef.set(n.ref, n);
-        if (n.children) index(n.children);
-      }
-    };
-    index(nodes);
+    const byRef = this.iframeHosts(nodes);
     if (!byRef.size) return;
     for (const child of frame.childFrames()) {
       try {
         const el = await child.frameElement();
-        const ref = (await frame.evaluate(agentElementFunction({ cmd: 'refOf' }) as (e: unknown) => unknown, el)) as string | null;
+        const ref = (await frame.evaluate(agentElementFunction({ cmd: 'refOf', key: this.agentKey }) as (e: unknown) => unknown, el)) as string | null;
         await el.dispose();
         const host = ref ? byRef.get(ref) : undefined;
-        if (!host) continue; // hidden or not in the snapshot
-        const prefix = this.framePrefix(child);
-        const sub = (await child.evaluate(agentExpression({ ...cmd, prefix, seed: this.seedFor(prefix), baseUrl: child.url() }))) as RawSnapshot;
+        if (!host) continue;
+        const prefix = this.framePrefixLegacy(child);
+        const sub = (await child.evaluate(agentExpression({ ...cmd, prefix, seed: this.seedFor(prefix), baseUrl: child.url(), key: this.agentKey }))) as RawSnapshot;
         host.children = [...(host.children ?? []), ...sub.nodes];
         if (!host.name && sub.title) host.name = sub.title;
         into.hiddenText.count += sub.hiddenText.count;
         into.hiddenText.samples.push(...sub.hiddenText.samples.slice(0, 5));
-        await this.attachFrames(child, into, sub.nodes, cmd, depth + 1);
+        await this.attachFramesLegacy(child, into, sub.nodes, cmd, depth + 1);
       } catch {
         // Detached or inaccessible frame: leave the iframe node as is.
       }
     }
   }
 
-  private async resolve(target: ElementTarget): Promise<ElementHandle<Element>> {
-    if (typeof target !== 'string') {
-      const h = await this.page.$(target.selector);
-      if (!h) throw new StaleRefError(target.selector, 'selector matched nothing');
-      return h;
+  /** Run an agent command in the frame a ref belongs to. */
+  private async agentForRef<T>(ref: string, cmd: AgentCommand): Promise<T> {
+    const m = /^(f\d+)?e\d+$/.exec(ref);
+    if (!m) throw new StaleRefError(ref);
+    const prefix = m[1] ?? '';
+    if (this.cdp) {
+      const frameId = prefix ? this.prefixFrame.get(prefix) : await this.getMainFrameId();
+      if (!frameId) throw new StaleRefError(ref);
+      return this.agentIn<T>(frameId, cmd);
     }
-    const m = /^(f\d+)?e\d+$/.exec(target);
-    const frame = m?.[1] ? this.framesByPrefix.get(m[1]) : this.page.mainFrame();
-    if (!m || !frame || frame.isDetached()) throw new StaleRefError(target);
-    const handle = await frame.evaluateHandle(agentExpression({ cmd: 'resolve', ref: target }));
-    const el = handle.asElement();
-    if (!el) {
-      await handle.dispose();
-      throw new StaleRefError(target);
+    const frame = prefix ? this.framesByPrefix.get(prefix) : this.page.mainFrame();
+    if (!frame || frame.isDetached()) throw new StaleRefError(ref);
+    return (await frame.evaluate(agentExpression({ ...cmd, key: this.agentKey }))) as T;
+  }
+
+  override async describe(target: ElementTarget): Promise<RefInfo | null> {
+    if (typeof target !== 'string') return null;
+    try {
+      return await this.agentForRef<RefInfo | null>(target, { cmd: 'describe', ref: target });
+    } catch (err) {
+      if (err instanceof StaleRefError) return null;
+      throw err;
     }
-    return el as ElementHandle<Element>;
+  }
+
+  /**
+   * Resolve a target to a Playwright locator for exactly that element: the agent (isolated
+   * world) marks it with a one-time nonce attribute; the locator matches only that nonce
+   * (strict mode: a page that clones the attribute makes the action fail, not misfire).
+   */
+  private async locate(target: ElementTarget): Promise<{ locator: Locator; options?: string[]; done: () => Promise<void> }> {
+    if (typeof target !== 'string') return { locator: this.page.locator(target.selector).first(), done: async () => undefined };
+    const n = nonce();
+    const r = await this.agentForRef<{ ok: boolean; options?: string[] }>(target, { cmd: 'stamp', ref: target, nonce: n });
+    if (!r?.ok) throw new StaleRefError(target);
+    const sel = `[data-und-act="${n}"]`;
+    let frame: Frame | undefined = /^f\d+/.test(target) ? undefined : this.page.mainFrame();
+    if (!frame) {
+      for (const f of this.page.frames()) {
+        if ((await f.locator(sel).count().catch(() => 0)) > 0) {
+          frame = f;
+          break;
+        }
+      }
+    }
+    const done = async () => {
+      await this.agentForRef(target, { cmd: 'unmark', nonce: n }).catch(() => undefined);
+    };
+    if (!frame) {
+      await done();
+      throw new StaleRefError(target, 'element is not reachable');
+    }
+    return { locator: frame.locator(sel), options: r.options, done };
+  }
+
+  private async withTarget<T>(target: ElementTarget, fn: (l: Locator, options?: string[]) => Promise<T>): Promise<T> {
+    const t = await this.locate(target);
+    try {
+      return await fn(t.locator, t.options);
+    } finally {
+      await t.done();
+    }
   }
 
   private async settle(timeoutMs?: number): Promise<void> {
@@ -277,50 +713,59 @@ export class PlaywrightSession extends BaseSession {
   }
 
   async evaluate<T = unknown>(fn: string | ((arg: unknown) => T), arg?: unknown): Promise<T> {
-    if (typeof fn === 'string') return (await this.page.evaluate(fn)) as T;
-    return (await this.page.evaluate(fn as (a: unknown) => T, arg)) as T;
+    return this.inAction('evaluate', async () => {
+      const out = typeof fn === 'string' ? await this.page.evaluate(fn) : await this.page.evaluate(fn as (a: unknown) => T, arg);
+      return redactDeep(out) as T;
+    });
   }
 
   async click(target: ElementTarget, opts: ActionOptions = {}): Promise<void> {
-    const el = await this.resolve(target);
-    const before = this.page.url();
-    await el.click({ timeout: opts.timeoutMs ?? this.timeoutMs });
-    await this.settle(opts.timeoutMs);
-    if (this.page.url() !== before) this.onNavigated();
+    await this.inAction('action', async () => {
+      const before = this.page.url();
+      await this.withTarget(target, (l) => l.click({ timeout: opts.timeoutMs ?? this.timeoutMs }));
+      await this.settle(opts.timeoutMs);
+      if (this.page.url() !== before) this.onNavigated();
+    });
   }
 
   async fill(target: ElementTarget, value: string, opts: ActionOptions = {}): Promise<void> {
-    const el = await this.resolve(target);
-    await el.fill(value, { timeout: opts.timeoutMs ?? this.timeoutMs });
+    await this.inAction('action', () => this.withTarget(target, (l) => l.fill(value, { timeout: opts.timeoutMs ?? this.timeoutMs })));
   }
 
   async type(target: ElementTarget, text: string, opts: ActionOptions = {}): Promise<void> {
-    const el = await this.resolve(target);
-    await el.focus();
-    await this.page.keyboard.type(text);
-    void opts;
+    await this.inAction('action', () =>
+      this.withTarget(target, async (l) => {
+        await l.focus({ timeout: opts.timeoutMs ?? this.timeoutMs });
+        await this.page.keyboard.type(text);
+      }),
+    );
   }
 
   async press(key: string, target?: ElementTarget, opts: ActionOptions = {}): Promise<void> {
-    if (target !== undefined) await (await this.resolve(target)).focus();
-    const before = this.page.url();
-    await this.page.keyboard.press(key);
-    await this.settle(opts.timeoutMs);
-    if (this.page.url() !== before) this.onNavigated();
+    await this.inAction('action', async () => {
+      if (target !== undefined) await this.withTarget(target, (l) => l.focus({ timeout: opts.timeoutMs ?? this.timeoutMs }));
+      const before = this.page.url();
+      await this.page.keyboard.press(key);
+      await this.settle(opts.timeoutMs);
+      if (this.page.url() !== before) this.onNavigated();
+    });
   }
 
   async select(target: ElementTarget, values: string | string[], opts: ActionOptions = {}): Promise<string[]> {
-    const el = await this.resolve(target);
-    const list = Array.isArray(values) ? values : [values];
-    // Accept either visible labels (what snapshots show) or option values.
-    const labels = await el.evaluate((s) => Array.from((s as HTMLSelectElement).options ?? [], (o) => o.label.trim()));
-    const wanted = list.map((v) => (labels.includes(v.trim()) ? { label: v.trim() } : { value: v }));
-    return el.selectOption(wanted, { timeout: opts.timeoutMs ?? this.timeoutMs });
+    return this.inAction('action', () =>
+      this.withTarget(target, async (l, labels) => {
+        const list = Array.isArray(values) ? values : [values];
+        const known = labels ?? (await l.evaluate((s) => Array.from((s as HTMLSelectElement).options ?? [], (o) => o.label.trim())));
+        // Accept either visible labels (what snapshots show) or option values.
+        const wanted = list.map((v) => (known.includes(v.trim()) ? { label: v.trim() } : { value: v }));
+        return l.selectOption(wanted, { timeout: opts.timeoutMs ?? this.timeoutMs });
+      }),
+    );
   }
 
   async scroll(opts: ScrollOptions = {}): Promise<void> {
     if (opts.target !== undefined) {
-      await (await this.resolve(opts.target)).scrollIntoViewIfNeeded();
+      await this.withTarget(opts.target, (l) => l.scrollIntoViewIfNeeded());
       return;
     }
     const vp = this.page.viewportSize() ?? { width: 1280, height: 800 };
@@ -331,14 +776,62 @@ export class PlaywrightSession extends BaseSession {
     await this.page.evaluate(([x, y]) => window.scrollBy(x!, y!), [dx, dy]);
   }
 
+  /** Mark secret fields (agent heuristics, every known frame) and return mask locators for them. */
+  private async secretMasks(n: string): Promise<{ masks: Locator[]; done: () => Promise<void> }> {
+    const marked: (() => Promise<unknown>)[] = [];
+    const frameIds = this.cdp ? [await this.getMainFrameId(), ...this.prefixFrame.values()] : [];
+    for (const id of new Set(frameIds)) {
+      try {
+        await this.agentIn(id, { cmd: 'markSecrets', nonce: n });
+        marked.push(() => this.agentIn(id, { cmd: 'unmark', nonce: n }));
+      } catch {
+        /* frame gone */
+      }
+    }
+    if (!this.cdp) {
+      for (const f of this.page.frames()) {
+        try {
+          await f.evaluate(agentExpression({ cmd: 'markSecrets', nonce: n, key: this.agentKey }));
+          marked.push(() => f.evaluate(agentExpression({ cmd: 'unmark', nonce: n, key: this.agentKey })));
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    const masks: Locator[] = [];
+    for (const f of this.page.frames()) masks.push(f.locator(SECRET_CSS), f.locator(`[data-und-secret="${n}"]`));
+    return {
+      masks,
+      done: async () => {
+        for (const m of marked) await m().catch(() => undefined);
+      },
+    };
+  }
+
   async screenshot(opts: ScreenshotOptions = {}): Promise<Buffer> {
     const o = { type: opts.type ?? 'png', quality: opts.type === 'jpeg' ? opts.quality : undefined, path: opts.path } as const;
-    if (opts.target !== undefined) return (await this.resolve(opts.target)).screenshot(o);
-    return this.page.screenshot({ ...o, fullPage: opts.fullPage ?? false });
+    const n = nonce();
+    const { masks, done } = await this.secretMasks(n);
+    try {
+      if (opts.target !== undefined) return await this.withTarget(opts.target, (l) => l.screenshot({ ...o, mask: masks }));
+      return await this.page.screenshot({ ...o, fullPage: opts.fullPage ?? false, mask: masks });
+    } finally {
+      await done();
+    }
   }
 
   async pdf(opts: PdfOptions = {}): Promise<Buffer> {
-    return this.page.pdf({ format: opts.format ?? 'A4', landscape: opts.landscape, printBackground: opts.printBackground ?? true, path: opts.path });
+    const n = nonce();
+    const { done } = await this.secretMasks(n);
+    const style = await this.page
+      .addStyleTag({ content: `${SECRET_CSS}, [data-und-secret="${n}"] { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; background: #000 !important; }` })
+      .catch(() => undefined);
+    try {
+      return await this.page.pdf({ format: opts.format ?? 'A4', landscape: opts.landscape, printBackground: opts.printBackground ?? true, path: opts.path });
+    } finally {
+      await style?.evaluate((e) => (e as Element).remove()).catch(() => undefined);
+      await done();
+    }
   }
 
   async cookies(urls?: string[]): Promise<Cookie[]> {
@@ -354,11 +847,26 @@ export class PlaywrightSession extends BaseSession {
     return (await this.context.storageState()) as StorageState;
   }
 
+  /** Requests and connections refused since the last navigation (for diagnostics and tests). */
+  blockedRequests(): { url: string; rule: string; reason: string }[] {
+    return this.blocked.map(({ url, rule, reason }) => ({ url, rule, reason }));
+  }
+
+  /**
+   * The underlying Playwright page, for in-process integrations that need raw browser access
+   * (live view screencast and input mirroring). Not for agent use: anything done through it
+   * bypasses the action gate (network requests are still policy-checked).
+   */
+  playwrightPage(): Page {
+    return this.page;
+  }
+
   async close(): Promise<void> {
     // A crashed/disconnected browser never answers: do not wait on it.
     if (this.context.browser()?.isConnected() !== false) {
       await Promise.race([this.context.close().catch(() => undefined), new Promise((r) => setTimeout(r, 5000).unref())]);
     }
+    await this.proxy?.close().catch(() => undefined);
     await this.quirks.onClose?.().catch(() => undefined);
   }
 }
@@ -423,7 +931,9 @@ export class PlaywrightEngine implements Engine {
 
   async newSession(opts: SessionOptions): Promise<Session> {
     await this.launch();
-    return PlaywrightSession.create(this.name, this.capabilities, this.browser!, this.ua, opts);
+    // A remote browser (connect mode) may not be able to reach a proxy on this machine, so
+    // DNS pinning is only applied to browsers we launch ourselves.
+    return PlaywrightSession.create(this.name, this.capabilities, this.browser!, this.ua, opts, { pinDns: this.mode === 'launch' });
   }
 
   async close(): Promise<void> {

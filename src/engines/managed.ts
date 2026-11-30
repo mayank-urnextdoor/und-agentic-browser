@@ -272,7 +272,7 @@ export class ManagedCdpEngine implements Engine {
       try {
         const browser = this.spec.connectionPerSession ? (ownBrowser = await inst.connect()) : inst.browser;
         if (!browser || inst.dead) throw new Error(`${this.name} process ${inst.id} is gone`);
-        return await PlaywrightSession.create(this.name, this.capabilities, browser, inst.ua, opts, { ...this.spec.quirks, onClose: release });
+        return await PlaywrightSession.create(this.name, this.capabilities, browser, inst.ua, opts, { ...this.spec.quirks, onClose: release, pinDns: false });
       } catch (err) {
         await release();
         lastErr = err;

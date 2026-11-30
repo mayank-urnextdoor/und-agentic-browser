@@ -16,6 +16,7 @@ import { HostScheduler, parseRetryAfter } from '../net/rate-limit.js';
 import { setDefaultSigner, signerFromEnv, signerFromIdentity } from '../identity/registry.js';
 import { loadIdentity } from '../identity/keys.js';
 import { userAgentToken } from '../identity/user-agent.js';
+import { cmdAudit } from './commands/audit.js';
 import { RobotsCache } from '../net/robots.js';
 import { Policy } from '../policy/policy.js';
 import type { RouterDecision } from '../router.js';
@@ -41,6 +42,7 @@ Usage:
   und doctor                          Check the installation
   und serve [options]                 CDP endpoint for Puppeteer/Playwright (see und serve --help)
   und identity init|show|directory    Web Bot Auth signing identity (see und identity --help)
+  und audit verify <file>             Verify a tamper-evident audit log (UND_AUDIT_KEY for HMAC logs)
   und --version | --help
 
 fetch options:
@@ -389,6 +391,8 @@ export async function runCli(argv: string[], io: CliIO = { stdout: process.stdou
         return await cmdEngines(v, io);
       case 'doctor':
         return await cmdDoctor(io);
+      case 'audit':
+        return await cmdAudit(rest, io);
       default:
         throw new UsageError(`unknown command "${cmd}"`);
     }
