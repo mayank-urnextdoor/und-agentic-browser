@@ -110,6 +110,18 @@ describe('lite engine: reading', () => {
   });
 });
 
+describe('lite engine: frames', () => {
+  it('fetches iframe documents and stitches them in with frame-qualified refs', async () => {
+    const s = await open();
+    await s.goto(`${srv.url}/frames`);
+    const snap = await s.snapshot();
+    expect(snap.text).toMatch(/iframe "Child" \[ref=e\d+\]:/);
+    expect(snap.text).toContain('child frame text');
+    expect(snap.text).toContain('srcdoc words');
+    expect(Object.values(snap.refs).find((r) => r.name === 'child link')?.ref).toMatch(/^f\d+e\d+$/);
+  });
+});
+
 describe('lite engine: capabilities', () => {
   it('throws EngineCapabilityError for interaction, JS, screenshots', async () => {
     const s = await open();

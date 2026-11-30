@@ -29,7 +29,7 @@ import type {
 } from './types.js';
 
 /** Raw text nodes are collected up to this length; rendering clips further per options. */
-const COLLECT_TEXT_LIMIT = 2000;
+const COLLECT_TEXT_LIMIT = 4000;
 
 export abstract class BaseSession implements Session {
   readonly id: string;

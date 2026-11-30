@@ -67,6 +67,9 @@ export const PAGES: Record<string, string> = {
   '/private': `<html><head><title>Private</title></head><body><p>Should not be scraped.</p></body></html>`,
   '/private/ok': `<html><head><title>OK</title></head><body><p>Explicitly allowed page with some text.</p></body></html>`,
   '/text.txt': 'plain text body',
+  '/frames': '<html><head><title>Frames</title></head><body><h1>Frame host</h1><iframe title="Child" src="/frame-child"></iframe><iframe srcdoc="<p>srcdoc words</p>"></iframe></body></html>',
+  '/frame-child': '<html><head><title>Child doc</title></head><body><p>child frame text</p><a href="/static">child link</a></body></html>',
+  '/widget': '<html><head><title>Widget</title></head><body><h1>Weather</h1><p>Some static intro text that is long enough to look like real content on its own merits here.</p><weather-card city="X"></weather-card><script>customElements.define("weather-card", class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: "open" }).innerHTML = "<p>WIDGET-RENDERED-42</p>"; } });</script></body></html>',
 };
 
 export interface FixtureServer {

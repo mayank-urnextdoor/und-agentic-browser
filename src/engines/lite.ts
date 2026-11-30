@@ -8,6 +8,7 @@ import { parseHTML } from 'linkedom';
 import { Cookie as ToughCookie, CookieJar } from 'tough-cookie';
 import { redactHtml } from '../policy/redact.js';
 import type { AgentCommand, AgentState } from '../snapshot/page-agent.js';
+import type { RawNode, RawSnapshot } from '../snapshot/types.js';
 import { createAgentState, pageAgent } from '../snapshot/page-agent.js';
 import { safeFetch } from '../net/http.js';
 import { DEFAULT_USER_AGENT } from '../version.js';
@@ -28,6 +29,19 @@ export const LITE_CAPABILITIES: EngineCapabilities = { js: false, layout: false,
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+interface LiteFrame {
+  prefix: string;
+  url: string;
+  doc: Document;
+  state: AgentState;
+}
+
+/** Parse HTML into a linkedom Document; fragments (e.g. iframe srcdoc) get an html/body wrapper. */
+function parseDocument(html: string): Document {
+  const full = /<html[s>]/i.test(html) ? html : `<html><head></head><body>${html}</body></html>`;
+  return parseHTML(full).document as unknown as Document;
 }
 
 export class LiteSession extends BaseSession {
@@ -76,15 +90,70 @@ export class LiteSession extends BaseSession {
   private load(url: string, html: string): void {
     this.currentUrl = url;
     this.html = html;
-    const { document } = parseHTML(html.includes('<html') || html.includes('<HTML') ? html : `<html><head></head><body>${html}</body></html>`);
-    this.doc = document as unknown as Document;
+    this.doc = parseDocument(html);
     this.agentState = createAgentState();
+    this.frames = new Map();
+    this.frameCounter = 0;
     this.onNavigated();
   }
 
   protected async runAgent<T>(cmd: AgentCommand): Promise<T> {
     if (!this.doc) this.load('about:blank', '<html><head></head><body></body></html>');
     return pageAgent(this.doc!, cmd, this.agentState) as T;
+  }
+
+  /** Child documents of the current page, keyed by the iframe's ref (fetched once per navigation). */
+  private frames = new Map<string, Promise<LiteFrame | null>>();
+  private frameCounter = 0;
+
+  private loadFrame(iframe: Element): Promise<LiteFrame | null> {
+    const prefix = `f${++this.frameCounter}`;
+    const srcdoc = iframe.getAttribute('srcdoc');
+    const src = iframe.getAttribute('src');
+    const make = (url: string, html: string): LiteFrame => ({ prefix, url, doc: parseDocument(html), state: createAgentState() });
+    if (srcdoc !== null) return Promise.resolve(make(this.currentUrl, srcdoc));
+    if (!src) return Promise.resolve(null);
+    let url: string;
+    try {
+      url = new URL(src, this.currentUrl).href;
+    } catch {
+      return Promise.resolve(null);
+    }
+    if (!/^https?:/i.test(url)) return Promise.resolve(null);
+    // Same policy (scheme, origins, SSRF) and cookie jar as the top document.
+    return safeFetch(url, { policy: this.policy, userAgent: this.userAgent, timeoutMs: Math.min(this.timeoutMs, 10_000), cookieJar: this.jar, kind: 'request', maxBytes: 2 * 1024 * 1024 })
+      .then((res) => (/html|xml/i.test(res.contentType) || res.contentType === '' ? make(res.finalUrl, res.body) : null))
+      .catch(() => null);
+  }
+
+  /** Lite has no frames of its own, so it fetches iframe documents (one level, max 10) and stitches them in like chromium does. */
+  protected override async collectRaw(cmd: Extract<AgentCommand, { cmd: 'snapshot' }>): Promise<RawSnapshot> {
+    const main = await this.runAgent<RawSnapshot>(cmd);
+    const hosts: RawNode[] = [];
+    const find = (list: RawNode[]) => {
+      for (const n of list) {
+        if (n.role === 'iframe' && n.ref) hosts.push(n);
+        if (n.children) find(n.children);
+      }
+    };
+    find(main.nodes);
+    for (const host of hosts.slice(0, 10)) {
+      let p = this.frames.get(host.ref!);
+      if (!p) {
+        const el = pageAgent(this.doc!, { cmd: 'resolve', ref: host.ref! }, this.agentState) as Element | null;
+        if (!el) continue;
+        p = this.loadFrame(el);
+        this.frames.set(host.ref!, p);
+      }
+      const frame = await p;
+      if (!frame) continue;
+      const sub = pageAgent(frame.doc, { ...cmd, prefix: frame.prefix, seed: this.seedFor(frame.prefix), baseUrl: frame.url }, frame.state) as RawSnapshot;
+      host.children = [...(host.children ?? []), ...sub.nodes];
+      if (!host.name && sub.title) host.name = sub.title;
+      main.hiddenText.count += sub.hiddenText.count;
+      main.hiddenText.samples.push(...sub.hiddenText.samples.slice(0, 5));
+    }
+    return main;
   }
 
   async content(): Promise<string> {

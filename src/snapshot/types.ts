@@ -18,7 +18,7 @@ export interface SnapshotOptions {
   maxTokens?: number;
   /** Include non-rendered text, flagged `[hidden]`, instead of dropping it. Default false. */
   includeHidden?: boolean;
-  /** Max characters per text node before it is elided. Default 300. */
+  /** Max characters per text node before it is elided. Default 1200. */
   maxTextLength?: number;
 }
 
@@ -137,4 +137,9 @@ export interface PageSignals {
   spaRootEmpty: boolean;
   jsRequiredMessage: boolean;
   interactiveCount: number;
+  /** Custom elements (tag names with a dash) with no content: web components that need JS. */
+  emptyCustomElements: number;
+  /** Script-populated containers (aria-live, aria-busy, feed/log/listbox/grid) that are empty. */
+  emptyDynamicContainers: number;
+  iframeCount: number;
 }

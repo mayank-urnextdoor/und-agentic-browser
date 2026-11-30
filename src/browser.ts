@@ -270,9 +270,11 @@ export class UndPage {
         let a = router.assess(await session.signals(), result, engineName);
         // JS engines: content may still be hydrating after `load` (timers, deferred
         // renders). Poll briefly before calling the render broken.
-        if (a.broken && session.capabilities.js) {
-          const until = Date.now() + (this.browser.options.settleMs ?? 3000);
-          while (a.broken && Date.now() < until) {
+        if ((a.broken || a.pending.length) && session.capabilities.js) {
+          const settle = this.browser.options.settleMs ?? 3000;
+          const t1 = Date.now();
+          // Broken-looking pages get the full settle time; merely "pending" ones half of it.
+          while ((a.broken && Date.now() - t1 < settle) || (!a.broken && a.pending.length && Date.now() - t1 < settle / 2)) {
             await new Promise((r) => setTimeout(r, 250));
             a = router.assess(await session.signals(), result, engineName);
           }

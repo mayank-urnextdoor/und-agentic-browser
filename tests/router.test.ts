@@ -24,6 +24,9 @@ const sig = (o: Partial<PageSignals & { jsErrors: number }>): PageSignals & { js
   spaRootEmpty: false,
   jsRequiredMessage: false,
   interactiveCount: 10,
+  emptyCustomElements: 0,
+  emptyDynamicContainers: 0,
+  iframeCount: 0,
   jsErrors: 0,
   ...o,
 });
@@ -40,6 +43,14 @@ describe('assessRender', () => {
     expect(assessRender(sig({ noscriptTextLength: 40, bodyTextLength: 10 }), ok, { js: false }).reasons.join()).toMatch(/noscript/);
     expect(assessRender(sig({ bodyTextLength: 5, htmlBytes: 300 }), ok, { js: false }).reasons.join()).toMatch(/tiny HTML shell/);
     expect(assessRender(sig({ bodyTextLength: 5, jsErrors: 2 }), ok, { js: true }).reasons.join()).toMatch(/JavaScript error/);
+  });
+  it('flags empty web components for no-JS engines but only waits on JS engines', () => {
+    const a = assessRender(sig({ emptyCustomElements: 2 }), ok, { js: false });
+    expect(a.broken).toBe(true);
+    expect(a.reasons.join()).toMatch(/custom element/);
+    const b = assessRender(sig({ emptyCustomElements: 2, emptyDynamicContainers: 1 }), ok, { js: true });
+    expect(b.broken).toBe(false);
+    expect(b.pending).toHaveLength(2);
   });
   it('ignores non-HTML responses', () => {
     expect(assessRender(sig({ bodyTextLength: 0 }), { status: 200, contentType: 'application/json' }, { js: false }).broken).toBe(false);
@@ -125,6 +136,15 @@ describe.skipIf(!hasChromium)('UndPage routing with chromium', () => {
     const nav2 = await p2.goto(`${srv.url}/static`);
     expect(nav2.decision).toMatchObject({ initial: 'chromium', fromMemory: true, escalations: 0 });
     expect(JSON.parse(fs.readFileSync(memFile, 'utf8')).domains[`127.0.0.1:${srv.port}`].engine).toBe('chromium');
+    await b.close();
+  });
+
+  it('escalates pages whose web components need JavaScript', async () => {
+    const b = await createBrowser({ memory: false, policy: { allowPrivateNetwork: true } });
+    const p = await b.newPage();
+    const nav = await p.goto(`${srv.url}/widget`);
+    expect(nav.engine).toBe('chromium');
+    expect((await p.snapshot()).text).toContain('WIDGET-RENDERED-42');
     await b.close();
   });
 

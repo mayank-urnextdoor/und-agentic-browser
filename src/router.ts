@@ -40,6 +40,11 @@ export interface RouterDecision {
 export interface RenderAssessment {
   broken: boolean;
   reasons: string[];
+  /**
+   * JS engines only: signs that content is still arriving (empty live regions / result
+   * containers). The page is not broken, but the router waits briefly for it to settle.
+   */
+  pending: string[];
 }
 
 export interface RenderThresholds {
@@ -59,15 +64,24 @@ export function assessRender(
   t: RenderThresholds = DEFAULT_THRESHOLDS,
 ): RenderAssessment {
   const reasons: string[] = [];
+  const pending: string[] = [];
   const ct = (g.contentType ?? 'text/html').toLowerCase();
-  if (!ct.includes('html') && !ct.includes('xml')) return { broken: false, reasons };
+  if (!ct.includes('html') && !ct.includes('xml')) return { broken: false, reasons, pending };
   if (s.jsRequiredMessage && s.bodyTextLength < 2000) reasons.push('page says JavaScript is required');
   if (s.spaRootEmpty && s.bodyTextLength < 500) reasons.push('SPA mount point (#root/#app/...) is empty');
   if (!caps.js && s.noscriptTextLength > 0 && s.bodyTextLength < 200) reasons.push('only <noscript> content is meaningful');
   if (s.scriptCount > 0 && s.bodyTextLength < t.minBodyText) reasons.push(`near-empty body text (${s.bodyTextLength} chars) with ${s.scriptCount} script(s)`);
-  if (g.status === 200 && s.htmlBytes < t.tinyHtmlBytes && s.scriptCount > 0 && s.bodyTextLength < 200) reasons.push(`tiny HTML shell (${s.htmlBytes} bytes) that relies on scripts`);
+  if (g.status === 200 && s.htmlBytes < t.tinyHtmlBytes && s.scriptCount > 0 && s.bodyTextLength < t.minBodyText) reasons.push(`tiny HTML shell (${s.htmlBytes} bytes) that relies on scripts`);
   if (caps.js && s.jsErrors > 0 && s.bodyTextLength < t.minBodyText) reasons.push(`${s.jsErrors} JavaScript error(s) and an empty page`);
-  return { broken: reasons.length > 0, reasons: [...new Set(reasons)] };
+  if (s.scriptCount > 0 && s.emptyCustomElements > 0) {
+    if (caps.js) pending.push(`${s.emptyCustomElements} custom element(s) not rendered yet`);
+    else reasons.push(`${s.emptyCustomElements} empty custom element(s) (web components need JavaScript)`);
+  }
+  if (s.scriptCount > 0 && s.emptyDynamicContainers > 0) {
+    if (caps.js) pending.push(`${s.emptyDynamicContainers} empty live/result container(s)`);
+    else reasons.push(`${s.emptyDynamicContainers} script-populated container(s) are empty (aria-live / listbox / feed)`);
+  }
+  return { broken: reasons.length > 0, reasons: [...new Set(reasons)], pending };
 }
 
 // ------------------------------------------------------------------ per-domain memory

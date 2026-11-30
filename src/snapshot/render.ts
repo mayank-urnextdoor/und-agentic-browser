@@ -180,6 +180,19 @@ function toLines(nodes: RawNode[], pageUrl: string, maxText: number): Line[] {
   const visit = (list: RawNode[], depth: number, parent: number) => {
     for (const n of list) {
       const kids = n.children ?? [];
+      // Compact short plain lists ("- list: a · b · c") — a big token saver on listing pages.
+      if (n.role === 'list' && !n.name && kids.length > 0 && kids.length <= 12) {
+        const plain = kids.every((k) => k.role === 'listitem' && !k.ref && k.children?.length === 1 && k.children[0]!.role === 'text' && !k.children[0]!.hidden);
+        const joined = plain ? kids.map((k) => k.children![0]!.text ?? '').join(' · ') : '';
+        if (plain && joined.length <= 400) {
+          const flag = looksLikeInjection(joined) ? '[suspicious: reads like instructions to an AI] ' : '';
+          const body = `list: ${flag}${joined}`;
+          const idx = lines.length;
+          lines.push({ depth, body, kind: 'text', parent, children: [], key: keyFor(n, body), pure: false });
+          if (parent >= 0) lines[parent]!.children.push(idx);
+          continue;
+        }
+      }
       const onlyText = kids.length === 1 && kids[0]!.role === 'text' && !kids[0]!.hidden && !n.ref;
       let body = nodeBody(n, pageUrl);
       if (n.role === 'text' && body.length > maxText + 20) body = body.slice(0, maxText + 19) + '…';
@@ -260,7 +273,7 @@ export interface BuildSnapshotOutput {
 
 export function buildSnapshot({ raw, engine, options = {}, history }: BuildSnapshotInput): BuildSnapshotOutput {
   const mode: SnapshotMode = options.mode ?? 'full';
-  const maxText = options.maxTextLength ?? 300;
+  const maxText = options.maxTextLength ?? 1200;
   const warnings: SnapshotWarning[] = [];
   const fullTree = clone(raw.nodes);
   const redactions = redactTree(fullTree);

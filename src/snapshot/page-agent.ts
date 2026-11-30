@@ -1015,6 +1015,18 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     const js = /(enable|turn on|activate)\s+javascript|javascript\s+(is\s+)?(required|disabled|must be enabled|is not enabled)|requires\s+javascript|without\s+javascript|browser\s+does\s+not\s+support\s+javascript/i;
     const ints = doc.querySelectorAll('a[href], button, input:not([type="hidden"]), select, textarea, [role="button"], [contenteditable]');
     const interactive = ints.length;
+    let emptyCustom = 0;
+    const all = doc.querySelectorAll('body *');
+    for (let i = 0; i < all.length; i++) {
+      const e = all[i]!;
+      if (tagOf(e).includes('-') && e.children.length === 0 && collapse(e.textContent) === '' && !(e as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot) emptyCustom++;
+    }
+    let emptyDynamic = 0;
+    const dyn = doc.querySelectorAll('[aria-live]:not([aria-live="off"]), [aria-busy="true"], [role="feed"], [role="log"], [role="listbox"], [role="grid"]');
+    for (let i = 0; i < dyn.length; i++) {
+      const e = dyn[i]!;
+      if (tagOf(e) !== 'select' && e.children.length === 0 && collapse(e.textContent) === '') emptyDynamic++;
+    }
     return {
       title: collapse(doc.title),
       htmlBytes: doc.documentElement ? (doc.documentElement.outerHTML ?? '').length : 0,
@@ -1025,6 +1037,9 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       // <noscript> text only counts where scripts do not run (no-layout engines are the no-JS ones).
       jsRequiredMessage: js.test(bodyText) || (!layout && js.test(nsText)),
       interactiveCount: interactive,
+      emptyCustomElements: emptyCustom,
+      emptyDynamicContainers: emptyDynamic,
+      iframeCount: doc.querySelectorAll('iframe').length,
     };
   }
 
