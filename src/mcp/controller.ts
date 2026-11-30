@@ -1,0 +1,264 @@
+/**
+ * Owns the browser behind one MCP session: lazy launch, tabs (one UndPage each), a
+ * per-tab history for back/forward, router-decision change tracking, the optional
+ * persistent profile, and the per-call context the gate and confirm broker read.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { createBrowser } from '../browser.js';
+import type { UndBrowser, UndPage } from '../browser.js';
+import type { Cookie, StorageState } from '../engines/types.js';
+import { JsonlAuditLog } from '../policy/audit.js';
+import type { GateAction } from '../policy/gate.js';
+import { Policy } from '../policy/policy.js';
+import type { CallContext, Elicit, TabApprovals } from './confirm.js';
+import { ConfirmBroker, mcpGate } from './confirm.js';
+import type { ResolvedOptions } from './options.js';
+import type { RefInfo } from '../snapshot/types.js';
+
+export interface Tab {
+  id: number;
+  page: UndPage;
+  /** URLs visited in this tab (for back/forward). */
+  history: string[];
+  index: number;
+  /** Engine last reported to the model (decision is re-reported when it changes). */
+  reportedEngine?: string;
+  approvals: TabApprovals;
+  /** Title and refs from the latest snapshot this server took. */
+  title?: string;
+  refs: Record<string, RefInfo>;
+}
+
+export class ToolError extends Error {}
+
+export class BrowserController {
+  readonly options: ResolvedOptions;
+  readonly broker: ConfirmBroker;
+  private browser: UndBrowser | undefined;
+  private launching: Promise<UndBrowser> | undefined;
+  private readonly tabs: Tab[] = [];
+  private current: Tab | undefined;
+  private nextTabId = 1;
+  private readonly contexts = new Map<string, CallContext>();
+  private readonly policy: Policy;
+  /** Set by the tool layer for the duration of a call. */
+  elicit: Elicit | null = null;
+  private lock: Promise<void> = Promise.resolve();
+
+  constructor(options: ResolvedOptions) {
+    this.options = options;
+    this.broker = new ConfirmBroker(options.confirmTokenTtlMs);
+    this.policy = new Policy({
+      allowPrivateNetwork: options.allowPrivateNetwork,
+      allowedOrigins: options.allowedOrigins.length ? options.allowedOrigins : undefined,
+      allowedWriteOrigins: options.allowedWriteOrigins.length ? options.allowedWriteOrigins : undefined,
+      blockedHosts: options.blockedHosts.length ? options.blockedHosts : undefined,
+      audit: options.auditLog ? new JsonlAuditLog(options.auditLog) : undefined,
+      gate: mcpGate({
+        context: (id) => this.contexts.get(id),
+        tabApprovals: (id) => this.tabs.find((t) => t.page.id === id)?.approvals,
+      }),
+      confirm: (action: GateAction, reason: string) => {
+        const ctx = this.contexts.get(action.sessionId);
+        if (!ctx) return Promise.resolve(false);
+        return this.broker.confirm(ctx, action, reason, this.elicit);
+      },
+    });
+  }
+
+  /** Serialise tool calls: one browser, one action at a time. */
+  async exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.lock;
+    let release!: () => void;
+    this.lock = new Promise<void>((r) => (release = r));
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+
+  async getBrowser(): Promise<UndBrowser> {
+    if (this.browser) return this.browser;
+    if (!this.launching) {
+      const o = this.options;
+      this.launching = createBrowser({
+        engine: o.engine,
+        escalate: o.escalate,
+        headless: !o.headed,
+        policy: this.policy,
+        timeoutMs: o.timeoutMs,
+        cdpEndpoint: o.cdpEndpoint,
+        memory: o.memory,
+        cacheDir: o.cacheDir,
+      }).then(
+        (b) => {
+          this.browser = b;
+          this.launching = undefined;
+          return b;
+        },
+        (err: unknown) => {
+          this.launching = undefined;
+          throw err;
+        },
+      );
+    }
+    return this.launching;
+  }
+
+  get isLaunched(): boolean {
+    return this.browser !== undefined;
+  }
+
+  listTabs(): readonly Tab[] {
+    return this.tabs;
+  }
+
+  get currentTab(): Tab | undefined {
+    return this.current;
+  }
+
+  /** Current tab, creating the first one on demand. */
+  async tab(): Promise<Tab> {
+    return this.current ?? this.newTab();
+  }
+
+  /** Current tab that has navigated somewhere. */
+  activeTab(): Tab {
+    const t = this.current;
+    if (!t || !t.page.url()) throw new ToolError('No page is open. Call browser_navigate with a URL first.');
+    return t;
+  }
+
+  async newTab(seed?: StorageState): Promise<Tab> {
+    const browser = await this.getBrowser();
+    const storageState = seed ?? this.loadProfile();
+    const page = await browser.newPage(storageState ? { storageState } : {});
+    const tab: Tab = { id: this.nextTabId++, page, history: [], index: -1, approvals: { secretOrigins: new Set() }, refs: {} };
+    this.tabs.push(tab);
+    this.current = tab;
+    return tab;
+  }
+
+  selectTab(id: number): Tab {
+    const t = this.tabs.find((x) => x.id === id);
+    if (!t) throw new ToolError(`No tab with id ${id}. Use browser_tabs with action "list".`);
+    this.current = t;
+    return t;
+  }
+
+  async closeTab(id: number): Promise<void> {
+    const i = this.tabs.findIndex((x) => x.id === id);
+    if (i < 0) throw new ToolError(`No tab with id ${id}. Use browser_tabs with action "list".`);
+    const [t] = this.tabs.splice(i, 1);
+    await this.saveProfile(t!).catch(() => undefined);
+    await t!.page.close();
+    if (this.current === t) this.current = this.tabs[Math.min(i, this.tabs.length - 1)];
+  }
+
+  /** Record the page's current URL in the tab history (after navigations and actions). */
+  noteUrl(tab: Tab, opts: { replace?: boolean } = {}): void {
+    const url = tab.page.url();
+    if (!url) return;
+    if (opts.replace && tab.index >= 0) {
+      tab.history[tab.index] = url;
+      return;
+    }
+    if (tab.history[tab.index] === url) return;
+    tab.history = tab.history.slice(0, tab.index + 1);
+    tab.history.push(url);
+    if (tab.history.length > 50) tab.history.shift();
+    tab.index = tab.history.length - 1;
+  }
+
+  // ---------------------------------------------------------------- call context
+
+  beginCall(tab: Tab, ctx: Omit<CallContext, 'approved' | 'secretOrigins' | 'tabId'>): CallContext {
+    const full: CallContext = { ...ctx, tabId: tab.id, approved: new Set(), secretOrigins: new Set() };
+    this.contexts.set(tab.page.id, full);
+    return full;
+  }
+
+  endCall(tab: Tab, ctx: CallContext): void {
+    for (const o of ctx.secretOrigins) tab.approvals.secretOrigins.add(o);
+    if (this.contexts.get(tab.page.id) === ctx) this.contexts.delete(tab.page.id);
+  }
+
+  /** Run `fn` with the gate bypassed (internal probes). */
+  async internal<T>(tab: Tab, fn: () => Promise<T>): Promise<T> {
+    const ctx = this.contexts.get(tab.page.id);
+    const prev = ctx?.internal;
+    if (ctx) ctx.internal = true;
+    else this.contexts.set(tab.page.id, { tool: 'internal', tabId: tab.id, callFp: '', internal: true, approved: new Set(), secretOrigins: new Set() });
+    try {
+      return await fn();
+    } finally {
+      if (ctx) ctx.internal = prev;
+      else this.contexts.delete(tab.page.id);
+    }
+  }
+
+  /**
+   * Make sure the tab is on an engine that runs JavaScript (needed for interaction).
+   * Returns the reason if it switched engines.
+   */
+  async ensureJs(tab: Tab, why: string): Promise<void> {
+    if (tab.page.can('js')) return;
+    const browser = await this.getBrowser();
+    const current = tab.page.engine;
+    if (!current) throw new ToolError('No page is open. Call browser_navigate with a URL first.');
+    const target = browser.router.next(current, 'js');
+    if (!target) {
+      const forced = browser.router.forced ? ` The engine is forced to "${browser.router.forced}" (--engine); restart without it or use browser_engine to switch.` : '';
+      throw new ToolError(
+        `${why} needs a JavaScript engine, but the page is on "${current}" and no JS engine is available.${forced} Install Chromium with: npx playwright-core install chromium`,
+      );
+    }
+    await tab.page.useEngine(target, `${why} requires capability "js" which ${current} lacks`);
+  }
+
+  // ---------------------------------------------------------------- profile
+
+  private get profileFile(): string | undefined {
+    return this.options.profileDir ? path.join(this.options.profileDir, 'storage-state.json') : undefined;
+  }
+
+  loadProfile(): StorageState | undefined {
+    const f = this.profileFile;
+    if (!f || !fs.existsSync(f)) return undefined;
+    try {
+      const s = JSON.parse(fs.readFileSync(f, 'utf8')) as StorageState;
+      return Array.isArray(s.cookies) ? { cookies: s.cookies, origins: [] } : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Merge this tab's cookies into the profile file (persistent profiles only). */
+  async saveProfile(tab: Tab): Promise<void> {
+    const f = this.profileFile;
+    if (!f || !tab.page.engine) return;
+    const state = await tab.page.storageState();
+    const key = (c: Cookie) => `${c.name}\u0000${c.domain}\u0000${c.path}`;
+    const merged = new Map<string, Cookie>();
+    for (const c of this.loadProfile()?.cookies ?? []) merged.set(key(c), c);
+    for (const c of state.cookies) merged.set(key(c), c);
+    const now = Date.now() / 1000;
+    const cookies = [...merged.values()].filter((c) => c.expires === -1 || c.expires > now);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    const tmp = `${f}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ cookies, origins: [] }, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, f);
+  }
+
+  async closeBrowser(): Promise<void> {
+    for (const t of this.tabs) await this.saveProfile(t).catch(() => undefined);
+    this.tabs.length = 0;
+    this.current = undefined;
+    const b = this.browser ?? (this.launching ? await this.launching.catch(() => undefined) : undefined);
+    this.browser = undefined;
+    if (b) await b.close();
+  }
+}

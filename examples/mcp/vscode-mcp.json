@@ -1,0 +1,22 @@
+{
+  "inputs": [
+    { "type": "promptString", "id": "und-token", "description": "und mcp bearer token (UND_MCP_TOKEN)", "password": true }
+  ],
+  "servers": {
+    "und": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "und-agentic-browser", "mcp"]
+    },
+    "und-local": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${workspaceFolder}/node_modules/und-agentic-browser/dist/cli/bin.js", "mcp"]
+    },
+    "und-http": {
+      "type": "http",
+      "url": "http://127.0.0.1:8931/mcp",
+      "headers": { "Authorization": "Bearer ${input:und-token}" }
+    }
+  }
+}

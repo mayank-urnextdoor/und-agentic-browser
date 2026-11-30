@@ -1,0 +1,182 @@
+# MCP server
+
+`und mcp` exposes und-agentic-browser to MCP clients (Claude Code, Claude Desktop, Cursor, VS Code and others). It speaks stdio by default and Streamable HTTP with `--http`.
+
+The server wraps the same `UndPage` the library uses, so it has the same engine router (cheap HTTP engine first, Chromium when a page needs it), the same snapshots with refs, and the same policy layer. On top of that it adds human confirmation for sensitive actions.
+
+## Install and connect
+
+The package is not on npm yet. Until it is, build it locally and use the "local build" variants below:
+
+```sh
+git clone https://github.com/mayank-urnextdoor/und-agentic-browser && cd und-agentic-browser
+npm ci && npm run build
+npx playwright-core install chromium   # optional: JavaScript pages, screenshots, PDF
+```
+
+The package's only bin is `und`, so `npx -y und-agentic-browser mcp` runs `und mcp` once the package is published.
+
+### Claude Code
+
+```sh
+claude mcp add --scope user und -- npx -y und-agentic-browser mcp
+# local build
+claude mcp add und -- node /path/to/und-agentic-browser/dist/cli/bin.js mcp
+# HTTP (start the server first, see below)
+claude mcp add --transport http und-http http://127.0.0.1:8931/mcp --header "Authorization: Bearer $UND_MCP_TOKEN"
+```
+
+### Claude Desktop (`claude_desktop_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "und": { "command": "npx", "args": ["-y", "und-agentic-browser", "mcp"] },
+    "und-local": { "command": "node", "args": ["/path/to/und-agentic-browser/dist/cli/bin.js", "mcp", "--headed", "--profile", "/path/to/und-profile"] }
+  }
+}
+```
+
+### Cursor (`~/.cursor/mcp.json` or `.cursor/mcp.json`)
+
+```json
+{
+  "mcpServers": {
+    "und": { "command": "npx", "args": ["-y", "und-agentic-browser", "mcp"] },
+    "und-http": { "url": "http://127.0.0.1:8931/mcp", "headers": { "Authorization": "Bearer ${env:UND_MCP_TOKEN}" } }
+  }
+}
+```
+
+### VS Code (`.vscode/mcp.json`)
+
+```json
+{
+  "inputs": [{ "type": "promptString", "id": "und-token", "description": "und mcp bearer token", "password": true }],
+  "servers": {
+    "und": { "type": "stdio", "command": "npx", "args": ["-y", "und-agentic-browser", "mcp"] },
+    "und-http": { "type": "http", "url": "http://127.0.0.1:8931/mcp", "headers": { "Authorization": "Bearer ${input:und-token}" } }
+  }
+}
+```
+
+Ready-to-copy files are in [`examples/mcp/`](../examples/mcp).
+
+## Options
+
+```text
+und mcp [options]                        stdio (default)
+und mcp --http [--port 8931] [options]   Streamable HTTP on http://127.0.0.1:<port>/mcp
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--engine auto\|lite\|cdp\|chromium` | `auto` | Engine; `auto` starts cheap and escalates |
+| `--no-escalate` | | Never switch engines automatically |
+| `--headed` / `--headless` | headless | Visible window (needed for `browser_handoff`) |
+| `--isolated` / `--profile <dir>` | isolated | Persistent profile keeps cookies in `<dir>/storage-state.json` (mode 0600) |
+| `--output-dir <dir>` | `<tmp>/und-mcp-output` | Where screenshots and PDFs are written |
+| `--allowed-origins <list>` | any | Navigation allowlist (`example.com`, `*.example.org`, `https://a.com:8443`) |
+| `--allowed-write-origins <list>` | any | Clicks, typing and so on only on pages from these origins |
+| `--blocked-hosts <list>` | | Never visit these hosts |
+| `--allow-private-network` | off | Allow localhost and private IPs (turns SSRF protection off) |
+| `--confirm auto\|token` | `auto` | `auto`: elicitation if the client supports it, else confirm tokens. `token`: always tokens |
+| `--snapshot-mode full\|interactive\|viewport` | `full` | Snapshot mode for navigate and snapshot |
+| `--snapshot-max-tokens N` | `5000` | Budget for returned snapshots (`0` = unlimited); interactive elements are kept first |
+| `--action-snapshot diff\|interactive\|full\|none` | `diff` | What actions return |
+| `--caps pdf,evaluate,upload\|all` | none | Optional tool groups |
+| `--upload-root <dir>` | none | Directories `browser_file_upload` may read (repeatable) |
+| `--audit-log <file>` | | Redacted JSONL audit log |
+| `--timeout <s>`, `--cdp-endpoint <url>` | `30` | As in `und fetch` |
+| `--http`, `--port`, `--host`, `--token`, `--allowed-http-origin` | | HTTP transport, see below |
+
+The usual environment variables (`UND_ENGINE`, `UND_ALLOW_PRIVATE_NETWORK`, `UND_CDP_ENDPOINT`, `UND_HEADLESS`, `UND_AUDIT_LOG`, `UND_CACHE_DIR`) apply. Flags win.
+
+## Tools
+
+Refs come from the latest snapshot: `e12` in the main document, `f1e3` inside an iframe. Tools that take a ref accept an optional `element` description, as Playwright MCP does, so clients can switch between the two.
+
+| Tool | Arguments | Notes |
+|---|---|---|
+| `browser_navigate` | `url` | Returns status and a snapshot |
+| `browser_back`, `browser_forward`, `browser_reload` | | Uses a per-tab history and re-loads the page |
+| `browser_snapshot` | `mode?` (`full\|interactive\|viewport\|diff`), `max_tokens?` | |
+| `browser_click` | `ref`, `element?`, `confirm_token?` | |
+| `browser_type` | `ref`, `text`, `submit?`, `element?`, `confirm_token?` | Types key by key; `submit` presses Enter |
+| `browser_fill` | `ref`, `value`, `element?`, `confirm_token?` | Replaces the value |
+| `browser_fill_form` | `fields[{ref, value, type?, name?}]`, `confirm_token?` | `type`: `textbox`, `checkbox`, `radio`, `select`, `combobox` |
+| `browser_select_option` | `ref`, `values[]`, `element?`, `confirm_token?` | Native `<select>`; label or value |
+| `browser_press_key` | `key`, `ref?`, `confirm_token?` | `Enter`, `Escape`, `ArrowDown`, `Control+A` and so on |
+| `browser_hover` | `ref`, `element?` | Synthetic pointer and mouse events |
+| `browser_scroll` | `direction?`, `amount?`, `ref?` | |
+| `browser_wait_for` | `text?`, `text_gone?`, `time?`, `timeout?` | |
+| `browser_tabs` | `action` (`list\|new\|select\|close`), `id?`, `url?` | |
+| `browser_extract_markdown` | `max_chars?` | |
+| `browser_links` | `contains?`, `max?` | |
+| `browser_screenshot` | `ref?`, `full_page?`, `type?`, `filename?` | Returns MCP image content |
+| `browser_engine` | `engine?` | Shows engines and the router's last decision, or moves the tab to another engine |
+| `browser_handoff` | `reason` | Hands the visible browser to the human |
+| `browser_close` | | Closes everything |
+| `browser_pdf` (cap `pdf`) | `filename?`, `landscape?` | Writes to the output directory |
+| `browser_evaluate` (cap `evaluate`) | `function`, `ref?`, `element?` | Output is redacted and wrapped as page content |
+| `browser_file_upload` (cap `upload`) | `ref`, `paths[]`, `confirm_token?` | Paths must be inside `--upload-root`; always confirmed |
+
+After an action the result contains a diff snapshot: `+` added, `-` removed, `~` changed lines. If the action navigated, it contains a fresh snapshot in the default mode. The model rarely needs a separate `browser_snapshot` call. The engine line (`Engine: switched "lite" -> "chromium" (click requires capability "js" which lite lacks)`) appears only when the serving engine changes.
+
+## Untrusted content
+
+Page-derived text in a tool result (snapshots, Markdown, links, tab titles, evaluate output, confirmation summaries) sits inside the `<untrusted_page_content>` envelope, which page text cannot close. A fixed reminder line follows it. Tool descriptions and server instructions are static and never include page text. Secrets (password, OTP and card fields, card numbers and codes in text) are redacted before results leave the server.
+
+## Human confirmation
+
+The MCP gate asks for a human before these actions:
+
+| Category | Trigger |
+|---|---|
+| `secret-input` | `fill` / `type` into a password, OTP or card field |
+| `login-submit` | Submitting a form that contains a filled secret field, unless secret entry on that origin was already approved in this tab |
+| `payment` | Click on "Pay", "Buy", "Checkout", "Place order", "Subscribe", … |
+| `irreversible` | "Delete", "Close account", "Transfer", "Withdraw", … |
+| `send-message` | A button such as "Send", "Post", "Publish", "Reply", "Comment" |
+| `file-upload` | Every `browser_file_upload` |
+| `cross-origin-form` | A submit whose form action points to a different origin than the page |
+
+To find the form's destination, method and fields, the server probes the element in the page before a click or Enter. Interactive tools therefore move the tab to a JavaScript engine first.
+
+**With elicitation** (the client declares `elicitation.form`), the server asks the user directly. The prompt shows a summary the server builds itself: the action category, why it is asked, the tool and tab, the page origin, the target's role and quoted label, the destination origin and method (flagged when it differs from the page), and the form data. Secret values appear only as `•••••• (N chars, hidden)`. The action runs only on an explicit "approve". If the user declines or does not answer, the tool returns an error saying the action was not performed.
+
+**Without elicitation** (or with `--confirm token`), the tool does not run the action. It returns `CONFIRMATION REQUIRED` with the same summary (inside the untrusted envelope, because labels come from the page), plus `structuredContent: { status: "confirmation_required", confirm_token, expires_at, categories }`. The model must ask the user. Only if the user approves does it repeat the same call with `confirm_token`. The token:
+
+- comes only from this server. It is 144 random bits; only a hash is stored. Page content cannot create or guess one, and a made-up token is never accepted.
+- is single use: it is deleted on first successful use.
+- expires after 5 minutes.
+- is bound to the exact action: a hash of the tool name, every argument (including the typed value), the tab, the page origin and path, and the gated action (kind, ref, target role and name, category, form destination, file hashes). If anything changes, for example a different value or a ref that now points at "Pay ₹10,000", the token is rejected and a new confirmation is required.
+
+If one call needs several approvals (for example a form with two secret fields), each new token covers everything approved so far in that call, so one retry completes the call.
+
+## Hand-off
+
+`browser_handoff` needs `--headed`. The server moves the tab to a real browser window. If the client supports elicitation, it asks the user to do the step and tick "Done", then returns a snapshot. Without elicitation it tells the model to ask the user in chat. When the server runs headless, the tool explains how to restart with `--headed` (and `--profile` to keep the login).
+
+## HTTP transport
+
+```sh
+export UND_MCP_TOKEN=$(node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))")
+und mcp --http --port 8931
+```
+
+- Binds to `127.0.0.1` by default. Any other `--host` prints a warning.
+- Every request needs `Authorization: Bearer <token>`. A missing or wrong token gets `401` with `WWW-Authenticate: Bearer`. The token must be at least 16 characters; without `--token` / `UND_MCP_TOKEN` one is generated and printed on stderr.
+- On a loopback bind, requests with a non-loopback `Host` header get `403` (DNS rebinding). Requests with a browser `Origin` that isn't the server's own loopback origin or listed in `--allowed-http-origin` also get `403`.
+- Each MCP session has its own server and browser. At most 8 sessions run at once, idle sessions close after 30 minutes, and request bodies are limited to 4 MiB.
+
+## Caveats
+
+- Back and forward replay the URL from the server's per-tab history (a fresh load), not the browser's bfcache. POST results are not resubmitted.
+- Tabs are separate browser contexts. A new tab starts with a copy of the current tab's cookies; after that, cookie jars are not shared. Popups opened by pages are not driven.
+- The persistent profile stores cookies only. localStorage is not carried.
+- `browser_hover` fires synthetic events. JavaScript hover handlers run; CSS `:hover` does not apply. Hover and upload work on main-document refs only.
+- The confirmation probe runs in the page's main world. A hostile page can lie about its own form (for example hide a cross-origin action). Name-based checks (pay, delete, send) and secret-field checks come from the snapshot and still apply. Like the rest of the gate, this is a heuristic and not a guarantee; see [SECURITY.md](../SECURITY.md).
+- In token mode the model sees the token. The server cannot prove the user approved; it guarantees that only an action the server itself described can run, and only once. Use a client with elicitation support for a hard human-in-the-loop.
+- `browser_evaluate` can do anything the page can, including submitting forms, without the semantic checks. Keep it off unless needed.
+- The library's Chromium engine can take several seconds to shut down on Windows, so `browser_close` and server exit may be slow.

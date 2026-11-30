@@ -312,6 +312,7 @@ async function cmdDoctor(io: CliIO): Promise<number> {
 }
 
 export async function runCli(argv: string[], io: CliIO = { stdout: process.stdout, stderr: process.stderr }): Promise<number> {
+  if (argv[0] === 'mcp') return (await import('./commands/mcp.js')).runMcpCommand(argv.slice(1), io);
   let parsed;
   try {
     parsed = parseArgs({ args: argv, options: COMMON, allowPositionals: true, strict: true });

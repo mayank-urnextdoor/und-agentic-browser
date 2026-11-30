@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "und": {
+      "command": "npx",
+      "args": ["-y", "und-agentic-browser", "mcp"]
+    },
+    "und-local": {
+      "command": "node",
+      "args": ["/path/to/und-agentic-browser/dist/cli/bin.js", "mcp", "--headed", "--profile", "/path/to/und-profile"]
+    }
+  }
+}

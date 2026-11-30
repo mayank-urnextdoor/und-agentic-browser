@@ -1,0 +1,107 @@
+/**
+ * Configuration of the MCP server (`und mcp`). Everything here is set by the operator
+ * (CLI flags / embedding code), never by the model or by page content.
+ */
+import os from 'node:os';
+import path from 'node:path';
+import type { SnapshotMode } from '../snapshot/types.js';
+
+/** Optional tool groups, enabled with `--caps`. */
+export const CAPS = ['pdf', 'evaluate', 'upload'] as const;
+export type Cap = (typeof CAPS)[number];
+
+/** How a needsConfirmation verdict reaches the human. */
+export type ConfirmMode = 'auto' | 'token';
+
+/** What tools that act on the page return afterwards. */
+export type ActionSnapshot = 'diff' | 'interactive' | 'full' | 'none';
+
+export interface McpServerOptions {
+  /** 'auto' (default) or an engine name. */
+  engine?: string;
+  /** Allow automatic engine escalation. Default true. */
+  escalate?: boolean;
+  /** Show the browser window (JS engines). Default false. */
+  headed?: boolean;
+  /** Navigation allowlist (origin patterns, see Policy.allowedOrigins). */
+  allowedOrigins?: string[];
+  /** Pages on which state-changing actions may run (origin patterns). */
+  allowedWriteOrigins?: string[];
+  /** Hosts that are always blocked. */
+  blockedHosts?: string[];
+  /** Permit loopback / private targets (SSRF protection off). Default false. */
+  allowPrivateNetwork?: boolean;
+  /** Directory for screenshots / PDFs saved to disk. */
+  outputDir?: string;
+  /**
+   * Persistent profile directory. Cookies are loaded from and saved to
+   * `<dir>/storage-state.json`. Unset (default) = isolated: nothing survives the process.
+   */
+  profileDir?: string;
+  /** Snapshot mode used by browser_navigate / browser_snapshot by default. */
+  snapshotMode?: Exclude<SnapshotMode, 'diff'>;
+  /** Token budget for snapshots returned by tools. 0 = unlimited. */
+  snapshotMaxTokens?: number;
+  /** Snapshot returned after actions. Default 'diff'. */
+  actionSnapshot?: ActionSnapshot;
+  /** Optional tool groups. */
+  caps?: Cap[];
+  /** Directories browser_file_upload may read from (requires the `upload` cap). */
+  uploadRoots?: string[];
+  /** Max total bytes per browser_file_upload call. Default 10 MiB. */
+  maxUploadBytes?: number;
+  /** Confirmation channel. Default 'auto' (elicitation when the client supports it). */
+  confirm?: ConfirmMode;
+  /** How long a confirm_token stays valid (ms). Default 5 minutes. */
+  confirmTokenTtlMs?: number;
+  /** How long to wait for a human to answer an elicitation (ms). Default 5 minutes. */
+  elicitationTimeoutMs?: number;
+  /** Navigation / action timeout (ms). Default 30000. */
+  timeoutMs?: number;
+  /** CDP endpoint for the `cdp` engine. */
+  cdpEndpoint?: string;
+  /** JSONL audit log path. */
+  auditLog?: string;
+  /** Router memory: true (default, in the cache dir), false, or a file path. */
+  memory?: boolean | string;
+  /** Cache directory (router memory). */
+  cacheDir?: string;
+}
+
+export interface ResolvedOptions extends Required<Omit<McpServerOptions, 'profileDir' | 'cdpEndpoint' | 'auditLog' | 'cacheDir' | 'allowedOrigins' | 'allowedWriteOrigins' | 'blockedHosts'>> {
+  profileDir?: string;
+  cdpEndpoint?: string;
+  auditLog?: string;
+  cacheDir?: string;
+  allowedOrigins: string[];
+  allowedWriteOrigins: string[];
+  blockedHosts: string[];
+}
+
+export function resolveOptions(o: McpServerOptions = {}): ResolvedOptions {
+  return {
+    engine: o.engine ?? 'auto',
+    escalate: o.escalate ?? true,
+    headed: o.headed ?? false,
+    allowedOrigins: o.allowedOrigins ?? [],
+    allowedWriteOrigins: o.allowedWriteOrigins ?? [],
+    blockedHosts: o.blockedHosts ?? [],
+    allowPrivateNetwork: o.allowPrivateNetwork ?? false,
+    outputDir: path.resolve(o.outputDir ?? path.join(os.tmpdir(), 'und-mcp-output')),
+    profileDir: o.profileDir ? path.resolve(o.profileDir) : undefined,
+    snapshotMode: o.snapshotMode ?? 'full',
+    snapshotMaxTokens: o.snapshotMaxTokens ?? 5000,
+    actionSnapshot: o.actionSnapshot ?? 'diff',
+    caps: [...new Set(o.caps ?? [])],
+    uploadRoots: (o.uploadRoots ?? []).map((r) => path.resolve(r)),
+    maxUploadBytes: o.maxUploadBytes ?? 10 * 1024 * 1024,
+    confirm: o.confirm ?? 'auto',
+    confirmTokenTtlMs: o.confirmTokenTtlMs ?? 5 * 60_000,
+    elicitationTimeoutMs: o.elicitationTimeoutMs ?? 5 * 60_000,
+    timeoutMs: o.timeoutMs ?? 30_000,
+    cdpEndpoint: o.cdpEndpoint,
+    auditLog: o.auditLog,
+    memory: o.memory ?? true,
+    cacheDir: o.cacheDir,
+  };
+}
