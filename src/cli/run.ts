@@ -18,6 +18,9 @@ import { Policy } from '../policy/policy.js';
 import type { RouterDecision } from '../router.js';
 import type { SnapshotMode } from '../snapshot/types.js';
 import { DEFAULT_USER_AGENT, VERSION } from '../version.js';
+import { cmdLive } from './commands/live.js';
+import { cmdRecord } from './commands/record.js';
+import { cmdReplay } from './commands/replay.js';
 
 export interface CliIO {
   stdout: { write(s: string): unknown };
@@ -35,6 +38,9 @@ Usage:
   und fetch <url> [options]           Load one page and print it
   und scrape <urls...> [options]      Load many pages politely (robots.txt, per-host rate limit)
   und engines [--json]                List engines and whether they are available here
+  und live <url>                      Open a page in the live view and take control (--help)
+  und record <url> --out <flow.json>  Record a flow in the live view; record export --to playwright (--help)
+  und replay <flow.json> --var k=v    Replay a flow without an LLM, self-healing locators (--help)
   und doctor                          Check the installation
   und --version | --help
 
@@ -309,6 +315,15 @@ async function cmdDoctor(io: CliIO): Promise<number> {
 }
 
 export async function runCli(argv: string[], io: CliIO = { stdout: process.stdout, stderr: process.stderr }): Promise<number> {
+  // Commands with their own option sets (live view, record / replay).
+  const own = argv[0] === 'live' ? cmdLive : argv[0] === 'record' ? cmdRecord : argv[0] === 'replay' ? cmdReplay : undefined;
+  if (own) {
+    return own(argv.slice(1), io).catch((err: unknown) => {
+      const code = (err as { code?: string }).code ?? '';
+      io.stderr.write(`und: ${code.startsWith('ERR_PARSE_ARGS') ? '' : `error${err instanceof UndError ? ` [${code}]` : ''}: `}${(err as Error).message}\n`);
+      return code.startsWith('ERR_PARSE_ARGS') ? 2 : 1;
+    });
+  }
   let parsed;
   try {
     parsed = parseArgs({ args: argv, options: COMMON, allowPositionals: true, strict: true });
