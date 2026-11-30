@@ -23,6 +23,8 @@ export interface HttpServerOptions {
   maxSessions?: number;
   /** Max request body bytes. Default 4 MiB. */
   maxBodyBytes?: number;
+  /** Close sessions idle for this long (ms). Default 30 minutes. */
+  idleMs?: number;
 }
 
 export interface RunningHttpServer {
@@ -70,7 +72,19 @@ export async function startHttpServer(factory: () => UndMcpServer, opts: HttpSer
   const host = opts.host ?? '127.0.0.1';
   const maxSessions = opts.maxSessions ?? 8;
   const maxBody = opts.maxBodyBytes ?? 4 * 1024 * 1024;
-  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; mcp: UndMcpServer }>();
+  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; mcp: UndMcpServer; seen: number }>();
+  const idleMs = opts.idleMs ?? 30 * 60_000;
+  const sweeper = setInterval(() => {
+    const now = Date.now();
+    for (const [id, s] of sessions) {
+      if (now - s.seen > idleMs) {
+        sessions.delete(id);
+        void s.transport.close().catch(() => undefined);
+        void s.mcp.close();
+      }
+    }
+  }, Math.min(60_000, idleMs));
+  sweeper.unref();
   let port = opts.port ?? 8931;
   const loopbackBind = isLoopbackHost(host);
 
@@ -120,6 +134,7 @@ export async function startHttpServer(factory: () => UndMcpServer, opts: HttpSer
     if (sessionId) {
       const s = sessions.get(sessionId);
       if (!s) return deny(res, 404, 'unknown or expired session; re-initialize');
+      s.seen = Date.now();
       await s.transport.handleRequest(req, res, body);
       return;
     }
@@ -130,7 +145,7 @@ export async function startHttpServer(factory: () => UndMcpServer, opts: HttpSer
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (id) => {
-        sessions.set(id, { transport, mcp });
+        sessions.set(id, { transport, mcp, seen: Date.now() });
       },
     });
     transport.onclose = () => {
@@ -160,6 +175,7 @@ export async function startHttpServer(factory: () => UndMcpServer, opts: HttpSer
     host,
     sessions: () => sessions.size,
     async close() {
+      clearInterval(sweeper);
       const all = [...sessions.values()];
       sessions.clear();
       await Promise.all(all.map(async (s) => {
