@@ -27,6 +27,8 @@ export interface SafeFetchOptions {
   maxBytes?: number;
   /** Policy kind for the first hop. */
   kind?: 'navigation' | 'request';
+  /** Called for each redirect target before it is requested (throw to refuse the hop). */
+  onRedirect?: (next: string, from: string) => Promise<void>;
 }
 
 export interface SafeFetchResult {
@@ -137,8 +139,10 @@ export async function safeFetch(url: string, opts: SafeFetchOptions): Promise<Sa
       await res.body?.cancel();
       if (hop >= maxRedirects) throw new NavigationError(url, `too many redirects (>${maxRedirects})`);
       redirects.push(current);
+      const from = current;
       current = new URL(loc, current).href;
       kind = 'navigation';
+      if (opts.onRedirect) await opts.onRedirect(current, from);
       continue;
     }
     const contentType = res.headers.get('content-type') ?? '';

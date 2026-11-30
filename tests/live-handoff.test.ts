@@ -56,7 +56,9 @@ describe.skipIf(!hasChromium)('live view with chromium', { timeout: 120_000 }, (
     ({ browser, live } = await createLiveBrowser({
       engine: 'chromium',
       memory: false,
-      policy: { allowPrivateNetwork: true, gate: sensitiveActionGate() },
+      // The fixture site is the user's own (sensitive) site: once a secret has been entered,
+      // fresh tabs may still open it without a Rule-of-Two confirmation (any other origin would ask).
+      policy: { allowPrivateNetwork: true, gate: sensitiveActionGate(), sensitiveOrigins: [srv.url] },
       live: { confirmTimeoutMs: 30_000 },
     }));
     const r = await request(live.url);

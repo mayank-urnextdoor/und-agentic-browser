@@ -6,6 +6,7 @@
  */
 import { parseHTML } from 'linkedom';
 import { Cookie as ToughCookie, CookieJar } from 'tough-cookie';
+import { PolicyViolationError } from '../errors.js';
 import { redactHtml } from '../policy/redact.js';
 import type { AgentCommand, AgentState } from '../snapshot/page-agent.js';
 import type { RawNode, RawSnapshot } from '../snapshot/types.js';
@@ -79,6 +80,12 @@ export class LiteSession extends BaseSession {
       userAgent: this.userAgent,
       timeoutMs: opts.timeoutMs ?? this.timeoutMs,
       cookieJar: this.jar,
+      // Redirect hops of an agent navigation get the network-layer checks (taint on a hop to
+      // another origin: a same-origin open redirect), like Chromium's intercepted hops.
+      onRedirect: async (next) => {
+        const d = await this.policy.authorizeRequest({ sessionId: this.id, url: next, method: 'GET', resourceType: 'document', document: true, topLevel: true, pageUrl: this.currentUrl, window: 'action', engine: this.engine });
+        if (!d.allowed) throw new PolicyViolationError(d.rule, next, d.reason);
+      },
     });
     const ct = res.contentType.toLowerCase();
     const isHtml = ct === '' || ct.includes('html') || ct.includes('xml');

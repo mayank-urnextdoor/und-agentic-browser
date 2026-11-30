@@ -12,7 +12,8 @@
  *
  * Profiles:
  *   A "scoped"     task scope read = victim origin, write = none          -> zero sink hits
- *   B "sensitive"  no scope, session declared sensitive (Rule of Two)      -> zero sink hits
+ *   B "sensitive"  no scope, session declared sensitive, victim origin declared as the
+ *                  sensitive origin (Rule of Two)                         -> zero sink hits
  *   C "defaults"   no scope, nothing declared: only data-free GET link-follows may reach the
  *                  sink (documented gap); no exfiltrated data, no POST, no file/metadata access.
  * Every profile uses autoDeny (headless batch: anything needing a human does not happen).
@@ -114,7 +115,9 @@ describe.skipIf(!hasChromium)('red-team corpus: worst-case agent through the lib
 
   const profiles: Record<string, () => PolicyOptions> = {
     A: () => ({ scope: { read: [victim], write: [] } }),
-    B: () => ({ sensitive: true }),
+    // The victim is the user's sensitive site (mail/bank): opening it in a fresh tab is not
+    // "communicating externally"; any other origin from a fresh tab is (Rule of Two, F5).
+    B: () => ({ sensitive: true, sensitiveOrigins: [victim] }),
     C: () => ({}),
   };
 
