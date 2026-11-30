@@ -205,7 +205,11 @@ export class ManagedCdpEngine implements Engine {
         if (!this.spec.connectionPerSession) {
           inst.browser = await inst.connect();
           inst.browser.on('disconnected', () => {
-            if (!inst.dead) void inst.destroy().then(() => this.drop(inst));
+            // Unexpected disconnect (we did not destroy it first): a crash. The CDP socket
+            // often closes before the process exit is observed, so count it here.
+            if (inst.dead) return;
+            this.crashed++;
+            void inst.destroy().then(() => this.drop(inst));
           });
           inst.ua = ua ?? (await nativeUserAgent(inst.browser));
         } else if (ua) {
