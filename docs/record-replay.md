@@ -4,9 +4,12 @@ Record what an agent (or a person in the live view) did on a site as a portable 
 
 ```sh
 und record https://app.example/login --out login.flow.json     # you drive the page in the live view
-und replay login.flow.json --var password=... --var otp=...     # no LLM, self-healing
+UND_SECRET_APP_PW='...' und replay login.flow.json --var password=secret:app_pw     --approve-origin https://app.example                        # no LLM, self-healing, unattended
 und record export --to playwright login.flow.json > login.spec.ts
 ```
+
+`und record` ends by printing what replay needs, e.g.
+`replay needs: --var password=secret:password` plus the `UND_SECRET_<NAME>` variables to set.
 
 ## Recording an agent session
 
@@ -69,13 +72,15 @@ CSS candidates are only recorded if they matched exactly that element at record 
 
 ### Variables and secrets
 
-Typed values are stored as `{{variables}}`. Names come from the field label (`Email address` -> `email_address`).
+Typed values are stored as `{{variables}}`. Names come from the field label (`Email address` -> `email_address`); unlabelled fields are named from their `autocomplete` token (`current-password` -> `password`, `one-time-code` -> `otp`), then the `name` / `id` attribute, the placeholder and the input type, so an `<input id="password" type="password">` gives `password`, never `textbox`. Each field gets its own variable.
 
 - Non-secret fields typed by the agent get a `default` (the recorded value).
-- **Secret fields** (password, OTP, card number, PIN, CVV; the same heuristic the snapshot uses) get `"secret": true` and no value. The value never reaches the recorder: `UndPage` only emits values for known non-secret targets.
+- **Secret fields** (password, OTP, card number, PIN, CVV; the same heuristic the snapshot uses, plus `autocomplete="one-time-code"`, names containing `otp`, and rows of single-character boxes such as a 6-digit code split over 6 inputs) get `"secret": true` and no value. The value never reaches the recorder: `UndPage` only emits values for known non-secret targets.
 - **Anything a person typed** in the live view becomes a variable with no value, secret or not.
 
 At replay, values come from `--var name=value`, then `UND_VAR_<NAME>` environment variables, then defaults. A missing value stops the replay before it starts, listing every missing name. Reports never print values.
+
+Pass passwords as **vault references**, not literals: `--var password=secret:demo_pw` with the value in `UND_SECRET_DEMO_PW` (or `UND_SECRETS_FILE`). A vault secret is typed only on its bound origins and never appears in output; a literal value typed into a password field needs a human to confirm it (the gate asks for confirmation, and without one the step fails closed).
 
 ### Assertions
 
@@ -84,12 +89,40 @@ When the agent takes a snapshot after acting, the recorder compares it with the 
 ## Replay and self-healing
 
 ```sh
-und replay flow.json --var password=correct-horse-demo [--engine chromium] [--timeout 10] [--no-heal] [--json]
+und replay flow.json --var password=secret:demo_pw [--approve-origin <origin>] [--engine chromium] [--timeout 10] [--no-heal] [--json]
 ```
 
 ```ts
-const report = await replayFlow(flow, { vars: { password }, browserOptions: { policy: { ... } } });
+import { approveWithin, replayFlow } from 'und-agentic-browser';
+
+const report = await replayFlow(flow, {
+  vars: { password: 'secret:demo_pw' }, // UND_SECRET_DEMO_PW
+  browserOptions: { policy: { confirm: approveWithin({ origins: ['https://app.example'] }) } },
+});
 ```
+
+### Unattended replays of sensitive steps
+
+Signing in, submitting an OTP or placing an order asks for confirmation (the sensitive-action
+gate, and the Rule of Two once the session has read a page and holds a secret). Interactively,
+`--live` shows those confirmations in the live view. For CI and cron jobs, pre-approve them for
+the flow's own origin:
+
+```sh
+UND_SECRET_DEMO_PW='correct-horse-demo' und replay login.flow.json     --var password=secret:demo_pw     --var digit_1=2 --var digit_2=4 --var digit_3=6 --var digit_4=8 --var digit_5=1 --var digit_6=0     --approve-origin http://127.0.0.1:4800 --allow-private-network
+```
+
+(That is the bench `login-otp` scenario: `node bench/server.mjs` serves it on port 4800, with
+the fixed demo code 246810. A real one-time code changes every time: use `--live` or a test
+account with a fixed code.)
+
+`--approve-origin <origin>` (repeatable) approves a confirmation only when the page the action
+runs on **and** its destination (form action, link, request) are inside the listed origins, and
+only for the `gate` and `rule-of-two` rules. Exfiltration (`taint`), write-scope and
+secret-into-plain-field confirmations, uploads and downloads are never pre-approved; they still
+fail closed. Each automatic approval is printed on stderr and written to the audit log
+(`--audit file`) as an extra `confirmed` entry with the rule `pre-approved`. The library
+equivalent is `approveWithin({ origins, kinds?, rules?, fallback? })`, a `ConfirmHandler`.
 
 For every element step the replayer takes a fresh snapshot and:
 
@@ -111,7 +144,7 @@ replay "settings": passed in 2210 ms (4 steps, 2 healed, 0 failed)
 
 Update the flow when healing becomes routine; healing is a safety net, not a substitute for stable locators.
 
-Replay goes through the normal page API: the policy (SSRF, origins), gates, confirmations and audit apply exactly as for an agent. Exit code is `0` when every step passed or healed and `1` otherwise; steps after a failure are reported as `skipped`.
+Replay goes through the normal page API: the policy (SSRF, origins), gates, confirmations and audit apply exactly as for an agent. Exit code is `0` when every step passed or healed and `1` otherwise (`2` for usage errors such as a missing `--var`); steps after a failure are reported as `skipped`.
 
 `handoff` steps: `--on-handoff fail` (default) stops with a message; `skip` continues; `human` (the default with `--live`) opens the live view and waits for a person to press Done.
 
@@ -119,7 +152,7 @@ Replay goes through the normal page API: the policy (SSRF, origins), gates, conf
 
 ```sh
 und record export --to playwright flow.json > flow.spec.ts
-UND_VAR_PASSWORD=... npx playwright test flow.spec.ts
+UND_VAR_PASSWORD=... npx playwright test flow.spec.ts    # plus UND_VAR_DIGIT_1..6 for login-otp
 ```
 
 The spec uses `getByRole(role, { name, exact: true })` when a role locator exists (falling back to the primary CSS locator or text), `frameLocator('iframe[title="..."]')` for frame targets, `toContainText` for assertions, and reads variables from `UND_VAR_<NAME>` with the recorded defaults. Secret variables have no default and fail fast. Hand-off steps become `test.skip(process.env.UND_HANDOFF_DONE !== '1', ...)`. The exported spec for the `login-otp` bench scenario is run with `@playwright/test` in the test suite (`tests/record-export.test.ts`).

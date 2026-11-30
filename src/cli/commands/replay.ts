@@ -8,10 +8,14 @@ import { createBrowser } from '../../browser.js';
 import { readEnvConfig } from '../../config.js';
 import type { LiveView } from '../../live/index.js';
 import { createLiveBrowser } from '../../live/index.js';
+import type { ConfirmHandler } from '../../policy/gate.js';
+import { approveWithin } from '../../policy/gate.js';
+import { Policy } from '../../policy/policy.js';
 import { SAFETY_HELP, SAFETY_OPTIONS, safetyPolicyOptions } from '../safety-flags.js';
 import { parseFlow } from '../../record/flow.js';
 import { formatReport, replayFlow } from '../../record/replay.js';
-import type { CliIO } from '../run.js';
+import type { CliIO } from '../common.js';
+import { engineFlag, list } from '../common.js';
 
 export const REPLAY_HELP = `und replay <flow.json> [options]   Replay a recorded flow without an LLM (self-healing locators)
 
@@ -25,10 +29,17 @@ replay options:
   --port N                            Live view port
   --json                              Print the report as JSON
   --allow-private-network             Permit localhost / private IPs
+  --approve-origin <origin>           Pre-approve confirmations (sensitive-action gate, Rule of Two) for
+                                      actions that stay on this origin (repeatable / comma-separated).
+                                      Each automatic approval is printed and audited. Uploads, downloads,
+                                      exfiltration (taint) and write-scope checks are never pre-approved.
 
-Sensitive steps (passwords, payments, uploads...) need a human: without --live they fail
-(fail closed); with --live they are approved in the live view. Use secret:name values
-(UND_SECRET_<NAME> / UND_SECRETS_FILE) for passwords instead of literal --var values.
+Sensitive steps (passwords, payments, uploads...) need a human: without --live or
+--approve-origin they fail (fail closed); with --live they are approved in the live view.
+Use secret:name values (UND_SECRET_<NAME> / UND_SECRETS_FILE) for passwords instead of
+literal --var values, e.g.
+  UND_SECRET_DEMO_PW=... und replay login.flow.json --var password=secret:demo_pw \
+      --approve-origin https://app.example.com
 
 ${SAFETY_HELP}`;
 
@@ -47,6 +58,7 @@ export async function cmdReplay(argv: string[], io: CliIO): Promise<number> {
       port: { type: 'string' },
       json: { type: 'boolean' },
       'allow-private-network': { type: 'boolean' },
+      'approve-origin': { type: 'string', multiple: true },
       ...SAFETY_OPTIONS,
       help: { type: 'boolean', short: 'h' },
     },
@@ -76,13 +88,26 @@ export async function cmdReplay(argv: string[], io: CliIO): Promise<number> {
   }
   const flow = parseFlow(fs.readFileSync(file, 'utf8'));
   const env = readEnvConfig();
-  const engine = v.engine ?? flow.engine ?? 'chromium';
-  const policy = { allowPrivateNetwork: v['allow-private-network'] === true || env.allowPrivateNetwork, ...safetyPolicyOptions(v, env.auditLog) };
+  const engine = engineFlag(v.engine, flow.engine ?? 'chromium');
+  const approveOrigins = list(v['approve-origin']);
+  // Late-bound: the handler audits through the policy it belongs to.
+  const holder: { policy?: Policy } = {};
+  const confirm: ConfirmHandler | undefined = approveOrigins.length
+    ? approveWithin({
+        origins: approveOrigins,
+        audit: { audit: (e) => holder.policy?.audit(e) },
+        onApprove: (a, summary) => io.stderr.write(`und: pre-approved (--approve-origin): ${a.kind}${summary.target ? ` on ${summary.target}` : ''} at ${a.pageUrl || a.url || ''} [${summary.rules.join(', ')}]\n`),
+      })
+    : undefined;
+  const policyOptions = { allowPrivateNetwork: v['allow-private-network'] === true || env.allowPrivateNetwork, ...safetyPolicyOptions(v, env.auditLog) };
+  let policy: Policy | typeof policyOptions = policyOptions;
+  if (confirm && !v.live) policy = holder.policy = new Policy({ ...policyOptions, confirm });
   let browser: UndBrowser;
   let live: LiveView | undefined;
   if (v.live) {
     ({ browser, live } = await createLiveBrowser({ engine, memory: false, policy, live: { port: v.port ? Number(v.port) : 0 } }));
     io.stderr.write(`live view: ${live.url}\n`);
+    if (confirm) io.stderr.write('und: --approve-origin is ignored with --live (confirmations go to the live view)\n');
   } else browser = await createBrowser({ engine, memory: false, policy });
   try {
     const report = await replayFlow(flow, {
