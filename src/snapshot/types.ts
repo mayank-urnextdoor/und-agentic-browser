@@ -139,7 +139,13 @@ export interface PageSignals {
   interactiveCount: number;
   /** Custom elements (tag names with a dash) with no content: web components that need JS. */
   emptyCustomElements: number;
-  /** Script-populated containers (aria-live, aria-busy, feed/log/listbox/grid) that are empty. */
+  /**
+   * Script-populated containers (feed / log / listbox / grid, or aria-busy) that are empty and
+   * rendered. Bare live regions, hidden containers and collapsed combobox popups are empty by
+   * design and are not counted.
+   */
   emptyDynamicContainers: number;
   iframeCount: number;
+  /** Elements hosting an open shadow root (engines with the `shadow-roots` gap escalate on these). */
+  openShadowRoots?: number;
 }

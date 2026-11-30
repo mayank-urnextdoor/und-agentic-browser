@@ -52,9 +52,15 @@ export interface RenderThresholds {
   minBodyText: number;
   /** HTML smaller than this (with scripts) counts as a tiny shell. Default 600 bytes. */
   tinyHtmlBytes: number;
+  /**
+   * Body text at least this long is real server-rendered content: empty web components and
+   * empty result containers on such a page are widgets (autocomplete popups, lazy fragments),
+   * not evidence that the page failed to render. Default 1500 characters.
+   */
+  richBodyText?: number;
 }
 
-export const DEFAULT_THRESHOLDS: RenderThresholds = { minBodyText: 80, tinyHtmlBytes: 600 };
+export const DEFAULT_THRESHOLDS: RenderThresholds = { minBodyText: 80, tinyHtmlBytes: 600, richBodyText: 1500 };
 
 /** Pure function: does this page look like it did not render on this engine? */
 export function assessRender(
@@ -73,13 +79,16 @@ export function assessRender(
   if (s.scriptCount > 0 && s.bodyTextLength < t.minBodyText) reasons.push(`near-empty body text (${s.bodyTextLength} chars) with ${s.scriptCount} script(s)`);
   if (g.status === 200 && s.htmlBytes < t.tinyHtmlBytes && s.scriptCount > 0 && s.bodyTextLength < t.minBodyText) reasons.push(`tiny HTML shell (${s.htmlBytes} bytes) that relies on scripts`);
   if (caps.js && s.jsErrors > 0 && s.bodyTextLength < t.minBodyText) reasons.push(`${s.jsErrors} JavaScript error(s) and an empty page`);
-  if (s.scriptCount > 0 && s.emptyCustomElements > 0) {
+  // Empty widgets only count when the page has little else: a long server-rendered article with
+  // an empty search popup or a lazy fragment (Wikipedia, GitHub) is complete as it is.
+  const thin = s.bodyTextLength < (t.richBodyText ?? DEFAULT_THRESHOLDS.richBodyText!);
+  if (thin && s.scriptCount > 0 && s.emptyCustomElements > 0) {
     if (caps.js) pending.push(`${s.emptyCustomElements} custom element(s) not rendered yet`);
     else reasons.push(`${s.emptyCustomElements} empty custom element(s) (web components need JavaScript)`);
   }
-  if (s.scriptCount > 0 && s.emptyDynamicContainers > 0) {
-    if (caps.js) pending.push(`${s.emptyDynamicContainers} empty live/result container(s)`);
-    else reasons.push(`${s.emptyDynamicContainers} script-populated container(s) are empty (aria-live / listbox / feed)`);
+  if (thin && s.scriptCount > 0 && s.emptyDynamicContainers > 0) {
+    if (caps.js) pending.push(`${s.emptyDynamicContainers} empty result container(s)`);
+    else reasons.push(`${s.emptyDynamicContainers} script-populated container(s) are empty (feed / listbox / grid / busy)`);
   }
   return { broken: reasons.length > 0, reasons: [...new Set(reasons)], pending };
 }

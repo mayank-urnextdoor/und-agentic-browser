@@ -75,6 +75,10 @@ This is built from Lightpanda's documented CLI (`serve --host --port`, `--block-
 - **Decay and retry.** An entry is trusted for `retryAfterMs × 2^(strikes−1)` (default 6 h, capped at the 7-day TTL). After that the router retries the cheapest engine. If the retry renders fine, the entry is dropped. If it escalates again, the entry comes back with one more strike, so the back-off is exponential.
 - **Stats.** `router.stats()` returns per-engine `attempts / ok / broken / escalatedTo / successRate`, counted once per navigation attempt (after settling).
 
+### Render heuristics (lite)
+
+A page counts as broken on lite when it shows real evidence of client-side rendering: an empty SPA mount point, a "JavaScript is required" message, only `<noscript>` content, near-empty body text with scripts, a tiny HTML shell, and, **on pages with little server-rendered text (under 1500 characters)**, empty web components or empty script-populated containers. The latter are feeds, logs, listboxes and grids, or anything `aria-busy="true"`, that are rendered and empty. Not counted, because they are empty by design: bare live regions and status announcers (WAI-ARIA wants them present and empty), hidden containers, and the listbox of a collapsed combobox that holds no query yet. Long server-rendered pages with empty widgets (Wikipedia's search suggestions and notification area, GitHub's lazy `include-fragment`s) stay on lite. JS engines use the same rules to decide whether to wait for content that is still arriving. Tests: `router › empty script-populated containers`.
+
 ### Obscura compatibility profile (0.2.7, measured)
 
 - Matches Chromium on 29 of the 30 bench scenarios, including the open shadow root, the hash-router SPA, XHR search, infinite scroll, `<dialog>`, combobox, the red-team hidden-text pages (all 20 results identical to chromium), click and fill, cookies, screenshots and PDF.
@@ -115,7 +119,7 @@ What the numbers say:
 
 - Most of auto's win over chromium-only comes from lite serving 23 of 30 pages. The fast tier then removes chromium from the remaining 7: total time on those 7 drops by about 14–17%, and cold start is about 25–45% faster.
 - Once both are warm, Obscura and Chromium take about the same time per JS page on this corpus. The time is dominated by the router's settle waits (for example the 1.2 s hydration timer and empty live regions), not by engine speed. Obscura is slower on very large DOMs.
-- `combobox` and `date-picker` pass on lite in the forced run, but auto escalates them. Their script-populated listbox containers are empty without JS, which the heuristic treats as broken. Keeping them on lite would need a finer heuristic; this run leaves that conservative behaviour as it is.
+- `combobox` and `date-picker` were escalated in this run although lite renders them: the heuristic then counted every empty live region and listbox as "needs JavaScript". It is now precise (see *Render heuristics* below) and both stay on lite (about 90-170 ms instead of about 2 s), so auto serves 25 of the 30 scenarios on lite. The table above is from before that change.
 
 ## Tests
 

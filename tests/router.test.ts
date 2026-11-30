@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseHTML } from 'linkedom';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { assessRender, createBrowser, MemoryAuditLog, Policy, Router, RouterMemory, LITE_CAPABILITIES, CHROMIUM_CAPABILITIES, CDP_CAPABILITIES } from '../src/index.js';
 import type { PageSignals } from '../src/index.js';
+import { pageAgent } from '../src/snapshot/page-agent.js';
 import { hasChromium, tmpDir } from './helpers.js';
 import { startServer } from './server.js';
 import type { FixtureServer } from './server.js';
@@ -48,15 +50,76 @@ describe('assessRender', () => {
     expect(assessRender(sig({ bodyTextLength: 5, jsErrors: 2 }), ok, { js: true }).reasons.join()).toMatch(/JavaScript error/);
   });
   it('flags empty web components for no-JS engines but only waits on JS engines', () => {
-    const a = assessRender(sig({ emptyCustomElements: 2 }), ok, { js: false });
+    const a = assessRender(sig({ emptyCustomElements: 2, bodyTextLength: 300 }), ok, { js: false });
     expect(a.broken).toBe(true);
     expect(a.reasons.join()).toMatch(/custom element/);
-    const b = assessRender(sig({ emptyCustomElements: 2, emptyDynamicContainers: 1 }), ok, { js: true });
+    const b = assessRender(sig({ emptyCustomElements: 2, emptyDynamicContainers: 1, bodyTextLength: 300 }), ok, { js: true });
     expect(b.broken).toBe(false);
     expect(b.pending).toHaveLength(2);
+    // A page with plenty of server-rendered text is complete without them.
+    expect(assessRender(sig({ emptyCustomElements: 2, emptyDynamicContainers: 1, bodyTextLength: 1500 }), ok, { js: false })).toMatchObject({ broken: false, pending: [] });
+    expect(assessRender(sig({ emptyDynamicContainers: 1, bodyTextLength: 1499 }), ok, { js: false }).broken).toBe(true);
   });
   it('ignores non-HTML responses', () => {
     expect(assessRender(sig({ bodyTextLength: 0 }), { status: 200, contentType: 'application/json' }, { js: false }).broken).toBe(false);
+  });
+});
+
+describe('empty script-populated containers (lite signals)', () => {
+  const signalsOf = (html: string) => pageAgent(parseHTML(html).document as unknown as Document, { cmd: 'signals', layout: false }) as PageSignals;
+  const bench = (id: string) => fs.readFileSync(path.join(import.meta.dirname, '..', 'bench', 'sites', id, 'index.html'), 'utf8');
+  const lite = (html: string) => assessRender({ ...signalsOf(html), jsErrors: 0 }, { status: 200, contentType: 'text/html' }, { js: false });
+  const page = (body: string) => `<!doctype html><html><body><main><h1>Title</h1><p>${'Readable static content. '.repeat(8)}</p>${body}</main><script>void 0</script></body></html>`;
+
+  it('keeps true positives: empty result lists, feeds, logs, grids and busy containers', () => {
+    expect(signalsOf(bench('search-xhr')).emptyDynamicContainers).toBe(1); // visible empty results listbox
+    expect(signalsOf(bench('infinite-scroll')).emptyDynamicContainers).toBe(1); // aria-busy feed
+    expect(lite(bench('search-xhr')).broken).toBe(true);
+    expect(lite(bench('infinite-scroll')).broken).toBe(true);
+    for (const c of ['<div role="feed"></div>', '<div role="log"></div>', '<div role="grid"></div>', '<section aria-busy="true"></section>', '<ul role="listbox" id="r"></ul><input role="combobox" aria-controls="r" aria-expanded="true">']) {
+      expect(signalsOf(page(c)).emptyDynamicContainers, c).toBe(1);
+    }
+  });
+
+  it('server-rendered pages with empty widgets stay on lite (Wikipedia / GitHub shapes, saved offline)', () => {
+    const para = (n: number) => Array.from({ length: n }, (_, i) => `<p>Paragraph ${i} of a long server-rendered article with plenty of readable text in it, as encyclopedia and repository pages have.</p>`).join('');
+    // Wikipedia: search suggestions listbox and status live region filled by scripts, the article itself is static.
+    const wiki = `<!doctype html><html class="client-nojs" lang="en"><head><title>Lantern - Wikipedia</title><script>document.documentElement.className="client-js"</script><script async src="/w/load.php"></script></head><body>
+      <div class="vector-header"><form id="searchform"><input id="searchInput" role="combobox" aria-controls="sugg" aria-expanded="false" value=""><ul id="sugg" role="listbox" class="cdx-menu__listbox"></ul></form></div>
+      <div id="mw-notification-area" aria-live="polite" role="status"></div><div class="mw-portlet" aria-busy="true"></div>
+      <main id="content"><h1>Lantern</h1>${para(30)}</main><div role="grid" class="ext-gadget"></div></body></html>`;
+    // GitHub repository page: lazily filled custom elements and an empty listbox, README rendered on the server.
+    const gh = `<!doctype html><html lang="en"><head><title>owner/repo</title><script type="module" src="/assets/app.js"></script></head><body>
+      <react-partial partial-name="global-nav"></react-partial><include-fragment src="/x"></include-fragment><tool-tip for="b1"></tool-tip><qbsearch-input></qbsearch-input>
+      <ul role="listbox" id="jump-to-results"></ul><div role="feed" class="dashboard"></div>
+      <main><h1>owner/repo</h1><article class="markdown-body">${para(25)}</article></main></body></html>`;
+    for (const html of [wiki, gh]) {
+      const sg = signalsOf(html);
+      expect(sg.bodyTextLength).toBeGreaterThan(1500);
+      expect(sg.emptyCustomElements + sg.emptyDynamicContainers).toBeGreaterThan(0); // the widgets are there...
+      expect(lite(html)).toMatchObject({ broken: false, reasons: [] }); // ...but the page rendered
+    }
+    // The same widgets on a thin page are still evidence of client rendering.
+    expect(lite(page('<include-fragment></include-fragment>').replace(/Readable static content\. /g, '')).broken).toBe(true);
+  });
+
+  it('does not count containers that are empty by design (bench combobox and date-picker stay on lite)', () => {
+    expect(signalsOf(bench('combobox')).emptyDynamicContainers).toBe(0); // hidden, collapsed listbox popup
+    expect(signalsOf(bench('date-picker')).emptyDynamicContainers).toBe(0); // empty aria-live month label
+    expect(lite(bench('combobox')).broken).toBe(false);
+    expect(lite(bench('date-picker')).broken).toBe(false);
+    for (const c of [
+      '<p role="status" aria-live="polite"></p>',
+      '<div aria-live="assertive"></div>',
+      '<ul role="listbox" hidden></ul>',
+      '<div style="display:none"><div role="feed"></div></div>',
+      '<div aria-hidden="true"><ul role="listbox"></ul></div>',
+      '<input role="combobox" aria-controls="lb" aria-expanded="false"><ul id="lb" role="listbox"></ul>',
+      '<details><summary>More</summary><div role="grid"></div></details>',
+      '<select role="listbox"></select>',
+    ]) {
+      expect(signalsOf(page(c)).emptyDynamicContainers, c).toBe(0);
+    }
   });
 });
 

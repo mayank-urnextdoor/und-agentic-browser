@@ -1026,6 +1026,33 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     return res;
   }
 
+  /** The element or an ancestor is not rendered (hidden attribute, display:none, aria-hidden, closed dialog/details...). */
+  function hiddenInTree(el: Element): boolean {
+    for (let e: Element | null = el; e && e !== doc.body && e !== doc.documentElement; e = e.parentElement) {
+      if (isHiddenSelf(e) || closedDetailsHides(e)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * The listbox popup of an empty, collapsed combobox (aria-controls / aria-owns): there is no
+   * query yet, so there is nothing to list. A combobox that already holds a query (a prefilled
+   * search) is expected to show results, so its empty listbox still counts.
+   */
+  function collapsedPopup(list: Element): boolean {
+    const id = attr(list, 'id');
+    if (!id) return false;
+    const owners = doc.querySelectorAll('[aria-controls], [aria-owns]');
+    for (let i = 0; i < owners.length; i++) {
+      const o = owners[i]!;
+      const ids = `${attr(o, 'aria-controls') ?? ''} ${attr(o, 'aria-owns') ?? ''}`.split(/\s+/);
+      if (!ids.includes(id) || attr(o, 'aria-expanded') === 'true') continue;
+      const query = (o as HTMLInputElement).value ?? attr(o, 'value') ?? '';
+      if (collapse(String(query)) === '') return true;
+    }
+    return false;
+  }
+
   function signals(): PageSignals {
     const body = doc.body;
     const bodyText = body ? visibleText(body) : '';
@@ -1050,16 +1077,28 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     const ints = doc.querySelectorAll('a[href], button, input:not([type="hidden"]), select, textarea, [role="button"], [contenteditable]');
     const interactive = ints.length;
     let emptyCustom = 0;
+    let shadowRoots = 0;
     const all = doc.querySelectorAll('body *');
     for (let i = 0; i < all.length; i++) {
       const e = all[i]!;
-      if (tagOf(e).includes('-') && e.children.length === 0 && collapse(e.textContent) === '' && !(e as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot) emptyCustom++;
+      const hasShadow = !!(e as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot;
+      if (hasShadow) shadowRoots++;
+      if (tagOf(e).includes('-') && e.children.length === 0 && collapse(e.textContent) === '' && !hasShadow) emptyCustom++;
     }
+    // Containers that scripts fill with the page's content (results, feeds, logs, grids, or
+    // anything marked busy) and that are still empty. Not counted, because they are empty by
+    // design even after every script ran:
+    // - bare live regions / status announcers (WAI-ARIA wants them present and empty before
+    //   anything is announced);
+    // - hidden containers and closed popups (a combobox's listbox while it is collapsed).
     let emptyDynamic = 0;
-    const dyn = doc.querySelectorAll('[aria-live]:not([aria-live="off"]), [aria-busy="true"], [role="feed"], [role="log"], [role="listbox"], [role="grid"]');
+    const dyn = doc.querySelectorAll('[aria-busy="true"], [role="feed"], [role="log"], [role="listbox"], [role="grid"]');
     for (let i = 0; i < dyn.length; i++) {
       const e = dyn[i]!;
-      if (tagOf(e) !== 'select' && e.children.length === 0 && collapse(e.textContent) === '') emptyDynamic++;
+      if (tagOf(e) === 'select' || e.children.length > 0 || collapse(e.textContent) !== '') continue;
+      if (hiddenInTree(e)) continue;
+      if (attr(e, 'role') === 'listbox' && attr(e, 'aria-busy') !== 'true' && collapsedPopup(e)) continue;
+      emptyDynamic++;
     }
     return {
       title: collapse(doc.title),
@@ -1074,6 +1113,7 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       emptyCustomElements: emptyCustom,
       emptyDynamicContainers: emptyDynamic,
       iframeCount: doc.querySelectorAll('iframe').length,
+      openShadowRoots: shadowRoots,
     };
   }
 
