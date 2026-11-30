@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EngineCapabilityError, LiteEngine, Policy, PolicyViolationError, DEFAULT_USER_AGENT } from '../src/index.js';
 import type { Session } from '../src/index.js';
+import { parseDocument } from '../src/engines/lite.js';
 import { startServer } from './server.js';
 import type { FixtureServer } from './server.js';
 
@@ -224,5 +225,36 @@ describe('lite engine: safety', () => {
     await expect(s.goto(`${srv.url}/redirect-local`)).rejects.toMatchObject({ rule: 'ssrf' });
     // the private targets were never requested
     expect(srv.hits.slice(before)).toEqual(['/redirect-private', '/redirect-local']);
+  });
+});
+
+describe('lite engine: HTML5 omitted tags', () => {
+  const read = (html: string) => {
+    const doc = parseDocument(html);
+    return { title: doc.title, body: (doc.body?.textContent ?? '').replace(/\s+/g, ' ').trim(), head: doc.head?.children.length ?? 0, lang: doc.documentElement.getAttribute('lang') };
+  };
+  it.each([
+    ['head omitted (nodejs.org docs shape)', '<!doctype html><html lang="en"><meta charset=utf-8><title>T</title><script src=a.js></script><body class="x"><main><h1>Hi</h1><p>Body text', 3],
+    ['body tag omitted', '<!doctype html><html><head><title>T</title></head><main><h1>Hi</h1><p>Body text</p></main>', 1],
+    ['html, head and body omitted', '<!doctype html><title>T</title><link rel=stylesheet href=s.css><h1>Hi</h1><p>Body text', 2],
+    ['bare fragment', '<title>T</title><h1>Hi</h1><p>Body text</p>', 1],
+    ['comment and style before content', '<!-- c --><meta charset=utf-8><title>T</title><style>p{}</style><h1>Hi</h1><p>Body text', 3],
+  ])('%s keeps the body', (_n, html, headItems) => {
+    const r = read(html);
+    expect(r.title).toBe('T');
+    expect(r.body).toBe('HiBody text');
+    expect(r.head).toBe(headItems);
+  });
+  it('keeps html attributes and leaves well-formed documents alone', () => {
+    expect(read('<!doctype html><html lang="hi"><meta charset=utf-8><title>T</title><h1>Hi</h1><p>Body text').lang).toBe('hi');
+    expect(read('<!doctype html><html><head><title>T</title></head><body><h1>Hi</h1><p>Body text</p><script>var s="</body>";</script></body></html>').body).toContain('HiBody text');
+  });
+  it('snapshots a page with an omitted head without escalating', async () => {
+    const s = await open();
+    await s.goto(`${srv.url}/omitted-head`);
+    expect((await s.snapshot()).text).toContain('heading "Omitted head"');
+    const sig = await s.signals();
+    expect(sig.bodyTextLength).toBeGreaterThan(100);
+    expect(sig.title).toBe('Omitted head fixture');
   });
 });

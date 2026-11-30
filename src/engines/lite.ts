@@ -38,10 +38,54 @@ interface LiteFrame {
   state: AgentState;
 }
 
-/** Parse HTML into a linkedom Document; fragments (e.g. iframe srcdoc) get an html/body wrapper. */
-function parseDocument(html: string): Document {
-  const full = /<html[\s>]/i.test(html) ? html : `<html><head></head><body>${html}</body></html>`;
-  return parseHTML(full).document as unknown as Document;
+/**
+ * Parse HTML into a linkedom Document. linkedom does not implement the HTML5 tree builder's
+ * implied tags: with `<head>`, `<body>` or `<html>` omitted (valid HTML5) it leaves the content
+ * outside `<body>` and the page reads as empty. Such documents are rebuilt with explicit tags
+ * first (see `withExplicitStructure`); well-formed documents are parsed as they are.
+ */
+export function parseDocument(html: string): Document {
+  const doc = parseHTML(html).document as unknown as Document;
+  if (wellFormed(doc)) return doc;
+  return parseHTML(withExplicitStructure(html)).document as unknown as Document;
+}
+
+/** `<html>` with exactly one `<head>` and one `<body>` element child, in that order. */
+function wellFormed(doc: Document): boolean {
+  const root = doc.documentElement;
+  if (!root || root.tagName.toUpperCase() !== 'HTML') return false;
+  const kids = Array.from(root.children);
+  return kids.length === 2 && kids[0]!.tagName.toUpperCase() === 'HEAD' && kids[1]!.tagName.toUpperCase() === 'BODY';
+}
+
+/** Leading content that belongs in `<head>` when the tag is omitted (whitespace, comments, metadata elements). */
+const HEAD_ITEM = /^(?:\s+|<!--[\s\S]*?-->|<(?:meta|link|base)\b[^>]*>|<(title|style|script|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>)/i;
+
+/**
+ * Apply the HTML5 implied-tag rules that matter for reading a page: one `<html>` (keeping its
+ * attributes), a `<head>` holding the explicit head content or the leading metadata elements,
+ * and a `<body>` (keeping its attributes) holding everything else.
+ */
+export function withExplicitStructure(html: string): string {
+  let s = html.charCodeAt(0) === 0xfeff ? html.slice(1) : html;
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(s);
+  if (doctype) s = s.slice(doctype[0].length);
+  const htmlAttrs = /<html(\s[^>]*)?>/i.exec(s)?.[1] ?? '';
+  const bodyAttrs = /<body(\s[^>]*)?>/i.exec(s)?.[1] ?? '';
+  s = s.replace(/<\/?html(?:\s[^>]*)?>/gi, '').replace(/<\/?body(?:\s[^>]*)?>/gi, '');
+  let head = '';
+  const explicit = /<head(?:\s[^>]*)?>([\s\S]*?)<\/head\s*>/i.exec(s);
+  if (explicit) {
+    head = explicit[1] ?? '';
+    s = s.slice(0, explicit.index) + s.slice(explicit.index + explicit[0].length);
+  } else {
+    s = s.replace(/<\/?head(?:\s[^>]*)?>/gi, '');
+  }
+  for (let m = HEAD_ITEM.exec(s); m && m[0].length; m = HEAD_ITEM.exec(s)) {
+    head += m[0];
+    s = s.slice(m[0].length);
+  }
+  return `<!doctype html><html${htmlAttrs}><head>${head}</head><body${bodyAttrs}>${s}</body></html>`;
 }
 
 export class LiteSession extends BaseSession {

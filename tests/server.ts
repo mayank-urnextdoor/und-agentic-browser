@@ -5,6 +5,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 export const PAGES: Record<string, string> = {
+  '/omitted-head': `<!doctype html><html lang="en"><meta charset="utf-8"><title>Omitted head fixture</title><script src="/none.js"></script><body><main><h1>Omitted head</h1><p>Valid HTML5 may leave out the head and body tags. The parser has to imply them, or the whole page reads as empty and gets escalated for nothing.</p></main>`,
   '/static': `<!doctype html><html><head><title>Static fixture</title></head><body>
 <header><nav aria-label="Main"><a href="/static">Home</a> <a href="/docs?x=1">Docs</a> <a href="https://other.example/ext">External</a></nav></header>
 <main>
