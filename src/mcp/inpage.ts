@@ -1,18 +1,23 @@
 /**
- * Small in-page programs the MCP layer runs through `page.evaluate` (JS engines only).
- * Each one resolves a snapshot ref with the shared page agent, so it addresses exactly
- * the element the model saw. Only main-document refs (`e12`) resolve here; frame refs
- * (`f1e3`) return null and callers fall back to what the snapshot already told them.
+ * Small in-page programs the MCP layer runs through `UndPage.evaluateOn` (JS engines only).
+ * Each one is a function `(el, arg) => ...` that receives the element for a snapshot ref,
+ * resolved by the engine itself (for Chromium: the isolated-world page agent marks exactly
+ * that element and Playwright hands it over), so it addresses exactly the element the model
+ * saw and the page cannot see or spoof the ref table.
  *
  * Results are page-influenced data: a hostile page can lie to these probes about its own
  * DOM. They inform confirmations; they never widen what the policy allows.
  */
-import { PAGE_AGENT_SOURCE } from '../snapshot/page-agent.js';
+/** An in-page program: run `fn` (source of `(el, arg) => ...`) on the element for `ref` (or with `el = null`). */
+export interface InPage {
+  ref?: string;
+  fn: string;
+  arg: unknown;
+}
 
-/** Build an expression that runs `body` with `el` (the resolved ref, or null) and `arg`. */
-export function withRef(ref: string | undefined, arg: unknown, body: string): string {
-  const resolve = ref ? `(${PAGE_AGENT_SOURCE})(document, ${JSON.stringify({ cmd: 'resolve', ref })})` : 'null';
-  return `(() => { const el = ${resolve}; const arg = ${JSON.stringify(arg ?? null)}; ${body} })()`;
+/** Build an in-page program that runs `body` with `el` (the resolved ref, or null) and `arg`. */
+export function withRef(ref: string | undefined, arg: unknown, body: string): InPage {
+  return { ref, arg: arg ?? null, fn: `(el, arg) => { ${body} }` };
 }
 
 export interface FormField {
@@ -50,7 +55,7 @@ const SECRET_BODY = `
  * Would clicking `ref` (or pressing `key` on it / the focused element) submit a form,
  * and if so where to and with what? Secret values never leave the page: only lengths.
  */
-export function probeExpression(ref: string | undefined, kind: 'click' | 'press', key?: string): string {
+export function probeExpression(ref: string | undefined, kind: 'click' | 'press', key?: string): InPage {
   return withRef(
     ref,
     { kind, key: key ?? null },
@@ -91,7 +96,7 @@ export function probeExpression(ref: string | undefined, kind: 'click' | 'press'
 }
 
 /** Current checked state of a checkbox / radio / switch (native or ARIA). */
-export function checkedExpression(ref: string): string {
+export function checkedExpression(ref: string): InPage {
   return withRef(
     ref,
     null,
@@ -106,7 +111,7 @@ export function checkedExpression(ref: string): string {
  * Synthetic hover: pointer/mouse over/enter/move events at the element's centre.
  * Triggers JS hover handlers (menus, tooltips); CSS :hover does not apply.
  */
-export function hoverExpression(ref: string): string {
+export function hoverExpression(ref: string): InPage {
   return withRef(
     ref,
     null,
@@ -132,7 +137,7 @@ export interface UploadFile {
 }
 
 /** Find the file input for `ref` (the input itself, a label for it, or a container) and set its files. */
-export function uploadExpression(ref: string, files: UploadFile[]): string {
+export function uploadExpression(ref: string, files: UploadFile[]): InPage {
   return withRef(
     ref,
     { files },
@@ -160,7 +165,7 @@ export function uploadExpression(ref: string, files: UploadFile[]): string {
 }
 
 /** Run a model-supplied function (source text) with the element for `ref` (or no args). */
-export function userFunctionExpression(fnSource: string, ref?: string): string {
+export function userFunctionExpression(fnSource: string, ref?: string): InPage {
   return withRef(
     ref,
     { hasRef: ref !== undefined },

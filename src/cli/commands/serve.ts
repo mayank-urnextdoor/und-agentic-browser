@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import { parseArgs } from 'node:util';
 import type { CliIO } from '../run.js';
 import { readEnvConfig } from '../../config.js';
+import { JsonlAuditLog } from '../../policy/audit.js';
 import { startServe } from '../../serve/server.js';
 
 const HELP = `und serve — Chrome DevTools Protocol endpoint (Puppeteer / Playwright connectOverCDP)
@@ -21,6 +22,11 @@ Usage: und serve [options]
   --trusted-host <host[:port]>  Allow one private host (repeatable)
   --block-host <pattern>     Always block a host, e.g. *.ads.example (repeatable)
   --allow-origin <pattern>   Only allow navigation to these origins (repeatable)
+  --scope-read <list>        Task read scope (comma-separated origins): CDP navigations outside it are
+                             refused; with --strict-scope every request must stay inside it
+  --scope-write <list>       Task write scope: plain-HTTP POST/PUT/... outside it are refused
+  --strict-scope             Apply the read scope to every request (sub-resources too)
+  --audit <file>             Hash-chained JSONL audit log of refused requests/commands (und audit verify)
   --allow-ws-origin <origin> Accept WebSocket upgrades from this browser Origin (repeatable)
   --allow-host <name>        Accept this Host header (e.g. a Docker service name; repeatable)
 
@@ -54,6 +60,10 @@ export async function runServe(argv: string[], io: CliIO): Promise<number> {
         'trusted-host': { type: 'string', multiple: true },
         'block-host': { type: 'string', multiple: true },
         'allow-origin': { type: 'string', multiple: true },
+        'scope-read': { type: 'string', multiple: true },
+        'scope-write': { type: 'string', multiple: true },
+        'strict-scope': { type: 'boolean' },
+        audit: { type: 'string' },
         'allow-ws-origin': { type: 'string', multiple: true },
         'allow-host': { type: 'string', multiple: true },
         headful: { type: 'boolean' },
@@ -84,6 +94,14 @@ export async function runServe(argv: string[], io: CliIO): Promise<number> {
     io.stderr.write(`token: ${token}\n`);
   }
   const envArgs = (process.env.UND_CHROMIUM_ARGS ?? '').split(/\s+/).filter(Boolean);
+  const csv = (x: string[] | undefined) => (x ?? []).flatMap((s) => s.split(',')).map((s) => s.trim()).filter(Boolean);
+  const scopeRead = csv(v['scope-read']);
+  const scopeWrite = csv(v['scope-write']);
+  if ((scopeWrite.length || v['strict-scope']) && !scopeRead.length) {
+    io.stderr.write('und serve: --scope-write and --strict-scope need --scope-read\n');
+    return 2;
+  }
+  const auditFile = v.audit ?? env.auditLog;
   let handle;
   try {
     handle = await startServe({
@@ -97,6 +115,8 @@ export async function runServe(argv: string[], io: CliIO): Promise<number> {
         trustedHosts: v['trusted-host'],
         blockedHosts: v['block-host'],
         allowedOrigins: v['allow-origin'],
+        scope: scopeRead.length ? { read: scopeRead, write: scopeWrite, subresources: v['strict-scope'] ? 'read' : 'any' } : undefined,
+        audit: auditFile ? new JsonlAuditLog(auditFile) : undefined,
       },
       executablePath: env.chromiumExecutable,
       headless: v.headful ? false : env.headless,

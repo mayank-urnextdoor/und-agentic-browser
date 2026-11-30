@@ -48,6 +48,8 @@ export interface PolicyProxyEvent {
   target: string;
   allowed: boolean;
   reason?: string;
+  /** Policy rule that denied it. */
+  rule?: string;
 }
 
 export interface PolicyProxy {
@@ -59,7 +61,25 @@ export interface PolicyProxy {
 export async function startPolicyProxy(policy: Policy, opts: { onEvent?: (e: PolicyProxyEvent) => void; timeoutMs?: number } = {}): Promise<PolicyProxy> {
   const sockets = new Set<Socket>();
   const timeoutMs = opts.timeoutMs ?? 60_000;
-  const emit = (e: PolicyProxyEvent) => opts.onEvent?.(e);
+  const emit = (e: PolicyProxyEvent) => {
+    opts.onEvent?.(e);
+    if (!e.allowed) void policy.audit({ action: 'request', sessionId: 'serve', outcome: 'blocked', destination: e.target, reason: e.reason, rules: e.rule ? [e.rule] : undefined }).catch(() => undefined);
+  };
+  /**
+   * Same Policy as every other command, plus the task scope where the proxy can see it:
+   * with `scope.subresources: 'read'` every request must target the read scope, and a
+   * plain-HTTP state-changing request outside the write scope is refused (there is no human
+   * to confirm it here). HTTPS tunnels only expose host:port, so their method is unknown.
+   */
+  const scopeCheck = (url: string, method: string | undefined): { allowed: true } | { allowed: false; rule: string; reason: string } => {
+    const sc = policy.scope;
+    if (!sc) return { allowed: true };
+    if (sc.subresources === 'read' && !policy.inReadScope(url)) return { allowed: false, rule: 'read-scope', reason: `${new URL(url).origin} is outside the task's read scope` };
+    if (method && !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase()) && !policy.inWriteScope(url)) {
+      return { allowed: false, rule: 'write-scope', reason: `${method.toUpperCase()} to ${new URL(url).origin} is outside the task's write scope` };
+    }
+    return { allowed: true };
+  };
 
   const server = http.createServer(async (req, res) => {
     const raw = req.url ?? '';
@@ -71,9 +91,10 @@ export async function startPolicyProxy(policy: Policy, opts: { onEvent?: (e: Pol
       res.writeHead(400, { 'content-type': 'text/plain' }).end('und serve proxy: absolute http:// URL required\n');
       return;
     }
-    const d = await policy.checkUrl(url.href, 'request');
+    const d0 = await policy.checkUrl(url.href, 'request');
+    const d = d0.allowed ? scopeCheck(url.href, req.method) : d0;
     if (!d.allowed) {
-      emit({ kind: 'http', target: url.href, allowed: false, reason: d.reason });
+      emit({ kind: 'http', target: url.href, allowed: false, reason: d.reason, rule: d.rule });
       res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'x-und-policy': 'denied' }).end(`blocked by und policy (${d.rule}): ${d.reason}\n`);
       return;
     }
@@ -122,9 +143,10 @@ export async function startPolicyProxy(policy: Policy, opts: { onEvent?: (e: Pol
     }
     const host = m[1]!;
     const port = m[2]!;
-    const d = await policy.checkUrl(`https://${host}:${port}/`, 'request');
+    const d0 = await policy.checkUrl(`https://${host}:${port}/`, 'request');
+    const d = d0.allowed ? scopeCheck(`https://${host}:${port}/`, undefined) : d0;
     if (!d.allowed) {
-      emit({ kind: 'connect', target, allowed: false, reason: d.reason });
+      emit({ kind: 'connect', target, allowed: false, reason: d.reason, rule: d.rule });
       client.end(`HTTP/1.1 403 Forbidden\r\nx-und-policy: denied\r\nContent-Type: text/plain\r\n\r\nblocked by und policy (${d.rule}): ${d.reason}\n`);
       return;
     }

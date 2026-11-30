@@ -9,7 +9,8 @@ import { createBrowser } from '../browser.js';
 import type { UndBrowser, UndPage } from '../browser.js';
 import type { Cookie, StorageState } from '../engines/types.js';
 import { JsonlAuditLog } from '../policy/audit.js';
-import type { GateAction } from '../policy/gate.js';
+import type { ConfirmationSummary, GateAction } from '../policy/gate.js';
+import { sensitiveActionGate } from '../policy/gate.js';
 import { Policy } from '../policy/policy.js';
 import type { CallContext, Elicit, TabApprovals } from './confirm.js';
 import { ConfirmBroker, mcpGate } from './confirm.js';
@@ -55,14 +56,24 @@ export class BrowserController {
       allowedWriteOrigins: options.allowedWriteOrigins.length ? options.allowedWriteOrigins : undefined,
       blockedHosts: options.blockedHosts.length ? options.blockedHosts : undefined,
       audit: options.auditLog ? new JsonlAuditLog(options.auditLog) : undefined,
+      scope: options.scope,
+      sensitive: options.sensitive || undefined,
+      sensitiveOrigins: options.sensitiveOrigins.length ? options.sensitiveOrigins : undefined,
+      // One gate verdict per action: MCP categories first, the library default as fallback.
       gate: mcpGate({
         context: (id) => this.contexts.get(id),
         tabApprovals: (id) => this.tabs.find((t) => t.page.id === id)?.approvals,
+        fallback: sensitiveActionGate(),
       }),
-      confirm: (action: GateAction, reason: string) => {
+      // The Policy asks once per action/request with every reason combined; the broker
+      // answers with one elicitation or one single-use token bound to that exact action.
+      confirm: (action: GateAction, reason: string, summary: ConfirmationSummary) => {
         const ctx = this.contexts.get(action.sessionId);
-        if (!ctx) return Promise.resolve(false);
-        return this.broker.confirm(ctx, action, reason, this.elicit);
+        if (!ctx) return Promise.resolve(false); // nothing the user asked for is running: refuse
+        // Server-authored read-only probes (internal) are not agent actions.
+        if (ctx.internal && action.kind === 'evaluate') return Promise.resolve(true);
+        if (this.isApprovedLoginContinuation(action, summary, ctx)) return Promise.resolve(true);
+        return this.broker.confirm(ctx, action, reason, this.elicit, summary);
       },
     });
   }
@@ -175,7 +186,41 @@ export class BrowserController {
 
   // ---------------------------------------------------------------- call context
 
+  /**
+   * The human approved typing a secret on this origin; submitting that same form back to the
+   * same origin is the continuation they approved, so the Rule of Two (whose only sensitive
+   * reason is that very secret entry) does not ask a second time. Anything else (another
+   * origin, declared sensitive origins, taint, scope) still asks.
+   */
+  private isApprovedLoginContinuation(action: GateAction, summary: ConfirmationSummary, ctx: CallContext): boolean {
+    if (summary.rules.length !== 1 || summary.rules[0] !== 'rule-of-two') return false;
+    if (action.kind !== 'click' && action.kind !== 'press') return false;
+    const t = action.target;
+    if (!t?.submits || !t.form || !(t.form.hasPassword || t.form.hasOtp)) return false;
+    let page: string;
+    let dest: string;
+    try {
+      page = new URL(action.pageUrl).origin;
+      dest = new URL(t.form.action).origin;
+    } catch {
+      return false;
+    }
+    if (page !== dest) return false;
+    const tab = this.tabs.find((x) => x.page.id === action.sessionId);
+    if (!tab?.approvals.secretOrigins.has(page) && !ctx.secretOrigins.has(page)) return false;
+    const reasons = this.policy.status().ruleOfTwo.sensitiveReasons;
+    return reasons.length === 1 && reasons[0] === 'secret entered in this session';
+  }
+
+  /** Safety status of this server's policy (Rule of Two, scope, taint, decisions). */
+  safetyStatus() {
+    return this.policy.status();
+  }
+
   beginCall(tab: Tab, ctx: Omit<CallContext, 'approved' | 'secretOrigins' | 'tabId'>): CallContext {
+    // A retried call with a confirm_token must reach the broker again even if the network
+    // layer just refused the same request while the token was being issued.
+    if (ctx.token) this.policy.resetRejections();
     const full: CallContext = { ...ctx, tabId: tab.id, approved: new Set(), secretOrigins: new Set() };
     this.contexts.set(tab.page.id, full);
     return full;

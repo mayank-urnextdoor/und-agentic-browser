@@ -40,7 +40,16 @@ Policy:
   --allow-private-network             Permit localhost / private IPs (SSRF protection off)
   --confirm auto|token                auto: ask the user via MCP elicitation when the client supports it,
                                       else return a single-use confirm_token (default); token: always tokens
-  --audit-log <file>                  Append a redacted JSONL audit log
+  --audit <file>                      Append a redacted, hash-chained JSONL audit log (und audit verify <file>)
+                                      (alias: --audit-log)
+  --scope-read <list>                 Task read scope: origins the agent may load pages from (comma-separated)
+  --scope-write <list>                Task write scope: origins where state may change without confirmation
+                                      (with --scope-read; default none = read-only task)
+  --strict-scope                      Sub-resources (scripts, XHR, images) must also be in the read scope
+  --sensitive <list>                  Origins whose logged-in state is sensitive (Rule of Two), or "all" to
+                                      treat the whole session as sensitive
+  --live                              Serve a loopback live view (screencast, confirmations, hand-off);
+                                      browser_handoff then works headless. --live-port N (default random)
 
 Snapshots:
   --snapshot-mode full|interactive|viewport   Mode for navigate/snapshot (default full)
@@ -75,6 +84,13 @@ const OPTIONS: ParseArgsConfig['options'] = {
   'allow-private-network': { type: 'boolean' },
   confirm: { type: 'string' },
   'audit-log': { type: 'string' },
+  audit: { type: 'string' },
+  'scope-read': { type: 'string', multiple: true },
+  'scope-write': { type: 'string', multiple: true },
+  'strict-scope': { type: 'boolean' },
+  sensitive: { type: 'string', multiple: true },
+  live: { type: 'boolean' },
+  'live-port': { type: 'string' },
   'snapshot-mode': { type: 'string' },
   'snapshot-max-tokens': { type: 'string' },
   'action-snapshot': { type: 'string' },
@@ -139,13 +155,24 @@ export function parseMcpArgs(argv: string[]): { options: McpServerOptions; http?
     blockedHosts: list(v['blocked-hosts']),
     allowPrivateNetwork: v['allow-private-network'] === true || env.allowPrivateNetwork,
     confirm: pick<ConfirmMode>('confirm', v.confirm, ['auto', 'token'], 'auto'),
-    auditLog: (v['audit-log'] as string | undefined) ?? env.auditLog,
+    auditLog: (v.audit as string | undefined) ?? (v['audit-log'] as string | undefined) ?? env.auditLog,
     snapshotMode: pick<'full' | 'interactive' | 'viewport'>('snapshot-mode', v['snapshot-mode'], ['full', 'interactive', 'viewport'], 'full'),
     snapshotMaxTokens: int('snapshot-max-tokens', v['snapshot-max-tokens'], 5000),
     actionSnapshot: pick<ActionSnapshot>('action-snapshot', v['action-snapshot'], ['diff', 'interactive', 'full', 'none'], 'diff'),
     caps,
     uploadRoots,
   };
+  const scopeRead = list(v['scope-read']);
+  const scopeWrite = list(v['scope-write']);
+  if (scopeWrite.length && !scopeRead.length) throw new UsageError('--scope-write needs --scope-read');
+  if (v['strict-scope'] && !scopeRead.length) throw new UsageError('--strict-scope needs --scope-read');
+  if (scopeRead.length) options.scope = { read: scopeRead, write: scopeWrite, subresources: v['strict-scope'] ? 'read' : 'any' };
+  const sensitive = list(v.sensitive);
+  if (sensitive.includes('all')) options.sensitive = true;
+  const sensitiveOrigins = sensitive.filter((x) => x !== 'all');
+  if (sensitiveOrigins.length) options.sensitiveOrigins = sensitiveOrigins;
+  if (v['live-port'] !== undefined && !v.live) throw new UsageError('--live-port needs --live');
+  if (v.live) options.live = { port: int('live-port', v['live-port'], 0) };
   const httpOn = v.http === true;
   if (!httpOn && (v.port !== undefined || v.host !== undefined || v.token !== undefined || v['allowed-http-origin'] !== undefined)) {
     throw new UsageError('--port, --host, --token and --allowed-http-origin need --http');

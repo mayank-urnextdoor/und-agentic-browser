@@ -16,7 +16,7 @@ import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/proto
 import type { CallToolResult, ServerNotification, ServerRequest, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { ConfirmationRequiredError } from '../errors.js';
+import { ConfirmationRequiredError, PolicyViolationError } from '../errors.js';
 import type { SnapshotMode } from '../snapshot/types.js';
 import { VERSION } from '../version.js';
 import type { CallContext, Elicit } from './confirm.js';
@@ -182,7 +182,7 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
 
   const probe = async (tab: Tab, target: string | undefined, kind: 'click' | 'press', key?: string): Promise<ProbeResult | null> => {
     if (target && !/^e\d+$/.test(target)) return null; // frame refs: rely on the snapshot's role/name
-    return c.internal(tab, () => tab.page.evaluate<ProbeResult | null>(probeExpression(target, kind, key))).catch(() => null);
+    return c.internal(tab, () => tab.page.evaluateOn<ProbeResult | null>(probeExpression(target, kind, key))).catch(() => null);
   };
 
   const register = <S extends z.ZodRawShape>(
@@ -200,9 +200,12 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
           await impl(args as z.infer<z.ZodObject<S>>, call, extra);
         } catch (err) {
           const ctx = call.ctx;
-          if (err instanceof ConfirmationRequiredError && ctx?.issued) {
+          // Network-layer confirmations (a request the action caused) surface as a
+          // PolicyViolationError from the engine; the broker state tells us what happened.
+          const confirmable = err instanceof ConfirmationRequiredError || err instanceof PolicyViolationError;
+          if (confirmable && ctx?.issued) {
             confirmationResult(call, ctx);
-          } else if (err instanceof ConfirmationRequiredError && ctx?.declined) {
+          } else if (confirmable && ctx?.declined) {
             call.r.isError = true;
             call.r.line(`Not performed: ${ctx.declined} Do not retry this action unless the user asks again.`);
           } else {
@@ -486,7 +489,7 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
         call.begin(tab, { valueDigest: sha(`${f.ref}\u0000${f.value}`), probe: null });
         if (type === 'checkbox' || type === 'radio') {
           const want = /^(true|on|yes|1|checked)$/i.test(f.value.trim());
-          const isChecked = await c.internal(tab, () => tab.page.evaluate<boolean | null>(checkedExpression(f.ref))).catch(() => null);
+          const isChecked = await c.internal(tab, () => tab.page.evaluateOn<boolean | null>(checkedExpression(f.ref))).catch(() => null);
           if (isChecked === null && !/^e\d+$/.test(f.ref)) {
             if (want) await tab.page.click(f.ref);
           } else if (isChecked === null) {
@@ -561,7 +564,7 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
       if (!/^e\d+$/.test(target)) throw new ToolError('browser_hover supports main-document refs only (not refs inside iframes such as "f1e3").');
       await c.ensureJs(tab, 'hover');
       const before = tab.page.url();
-      const ok = await c.internal(tab, () => tab.page.evaluate<boolean>(hoverExpression(target)));
+      const ok = await c.internal(tab, () => tab.page.evaluateOn<boolean>(hoverExpression(target)));
       if (!ok) throw new ToolError(`Ref "${target}" is not on the current page. Take a new snapshot with browser_snapshot and use a ref from it.`);
       call.r.line(`Hovered ${target}.`);
       await after(call, tab, before);
@@ -828,7 +831,7 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
         call.begin(tab);
         await c.ensureJs(tab, 'evaluate');
         const before = tab.page.url();
-        const v = await tab.page.evaluate<unknown>(userFunctionExpression(fn, target));
+        const v = await tab.page.evaluateOn<unknown>(userFunctionExpression(fn, target));
         const s = typeof v === 'string' ? v : JSON.stringify(v, null, 2) ?? 'undefined';
         call.r.line('Result (redacted for secrets; page-derived):');
         call.r.pageRaw(s.length > 20_000 ? `${s.slice(0, 20_000)}… [truncated]` : s);
@@ -887,7 +890,7 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
           require: { category: 'file-upload', reason: `upload ${files.length} local file(s) into ${target}${target_?.name ? ` ("${target_.name.slice(0, 60)}")` : ''}`, detail: `Files:\n${described.join('\n')}` },
         });
         const before = tab.page.url();
-        const res = await tab.page.evaluate<{ ok?: boolean; count?: number; error?: string }>(uploadExpression(target, files));
+        const res = await tab.page.evaluateOn<{ ok?: boolean; count?: number; error?: string }>(uploadExpression(target, files));
         if (res.error === 'stale') throw new ToolError(`Ref "${target}" is not on the current page. Take a new snapshot with browser_snapshot and use a ref from it.`);
         if (res.error === 'not-file-input') throw new ToolError(`Ref "${target}" is not a file input (or a label / drop zone containing one).`);
         if (res.error === 'single') throw new ToolError('This file input accepts a single file.');

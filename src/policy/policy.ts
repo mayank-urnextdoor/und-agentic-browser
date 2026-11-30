@@ -495,6 +495,15 @@ export class Policy {
     return { allowed: false, rule: ask[0]!.rule, reason: `${summary.reasons.join('; ')} (confirmation rejected)` };
   }
 
+  /**
+   * Forget recent network-layer rejections (normally a rejected request is refused without
+   * asking again for a few seconds). Confirmation channels that answer "not yet" (MCP
+   * confirm tokens) call this when the human's approval arrives.
+   */
+  resetRejections(): void {
+    this.rejectedUntil.clear();
+  }
+
   /** Confirmation for a download (engines call this before saving anything). */
   async authorizeDownload(sessionId: string, pageUrl: string, url: string, filename: string): Promise<boolean> {
     if (!this.options.downloads?.dir) return false;

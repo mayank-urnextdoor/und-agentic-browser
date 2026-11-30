@@ -60,15 +60,25 @@ export interface McpServerOptions {
   timeoutMs?: number;
   /** CDP endpoint for the `cdp` engine. */
   cdpEndpoint?: string;
-  /** JSONL audit log path. */
+  /** JSONL audit log path (hash-chained; `und audit verify <file>`). */
   auditLog?: string;
+  /** Declared task scope: origins the agent may read (navigate) and write (change state) on. */
+  scope?: { read: string[]; write?: string[]; subresources?: 'any' | 'read' };
+  /** Origins whose logged-in state counts as sensitive (Rule of Two). */
+  sensitiveOrigins?: string[];
+  /** Treat the whole session as having sensitive access (Rule of Two). */
+  sensitive?: boolean;
+  /** Serve a loopback live view (screencast, confirmations, hand-off). */
+  live?: boolean | { port?: number; open?: boolean };
   /** Router memory: true (default, in the cache dir), false, or a file path. */
   memory?: boolean | string;
   /** Cache directory (router memory). */
   cacheDir?: string;
 }
 
-export interface ResolvedOptions extends Required<Omit<McpServerOptions, 'profileDir' | 'cdpEndpoint' | 'auditLog' | 'cacheDir' | 'allowedOrigins' | 'allowedWriteOrigins' | 'blockedHosts'>> {
+export interface ResolvedOptions extends Required<Omit<McpServerOptions, 'profileDir' | 'cdpEndpoint' | 'auditLog' | 'cacheDir' | 'allowedOrigins' | 'allowedWriteOrigins' | 'blockedHosts' | 'scope' | 'live'>> {
+  scope?: McpServerOptions['scope'];
+  live?: { port?: number; open?: boolean };
   profileDir?: string;
   cdpEndpoint?: string;
   auditLog?: string;
@@ -103,5 +113,9 @@ export function resolveOptions(o: McpServerOptions = {}): ResolvedOptions {
     auditLog: o.auditLog,
     memory: o.memory ?? true,
     cacheDir: o.cacheDir,
+    scope: o.scope,
+    sensitiveOrigins: o.sensitiveOrigins ?? [],
+    sensitive: o.sensitive ?? false,
+    live: o.live === true ? {} : o.live || undefined,
   };
 }

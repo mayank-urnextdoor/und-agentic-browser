@@ -140,6 +140,12 @@ export interface Session {
   content(): Promise<string>;
   /** Run JavaScript in the page. Requires `js`. */
   evaluate<T = unknown>(fn: string | ((arg: unknown) => T), arg?: unknown): Promise<T>;
+  /**
+   * Run a function (source of `(el, arg) => ...`) with the element for `target`. The engine
+   * resolves the ref itself (no ref table in the page's main world). Optional: JS engines.
+   * Throws StaleRefError if the ref is gone.
+   */
+  evaluateOn?<T = unknown>(target: ElementTarget, fn: string, arg?: unknown): Promise<T>;
 
   snapshot(opts?: SnapshotOptions): Promise<Snapshot>;
   markdown(): Promise<string>;

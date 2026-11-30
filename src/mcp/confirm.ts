@@ -11,13 +11,20 @@
  *  3. otherwise → mint a random token bound to this exact action and return a structured
  *     "confirmation required" result; the model must ask the user and retry with it.
  *
+ * The MCP gate runs first; when it has nothing to say, the library's default
+ * `sensitiveActionGate()` (consent, downloads, clipboard, payment-provider frames...) is
+ * consulted as a fallback, so there is still exactly one gate verdict per action. The
+ * Policy combines that verdict with its own rules (task scope, taint, Rule of Two) and calls
+ * the confirm handler once with a `ConfirmationSummary`; the broker turns that into one
+ * elicitation or one token, so nothing is asked twice.
+ *
  * Tokens come only from this server's tool results. They are bound to a fingerprint of the
  * tool name, its exact arguments, the tab, the page (origin + path) and the gated action
  * (kind, ref, target role/name, category, form destination), expire after a few minutes,
  * and are deleted on first use. Page content cannot mint or guess one.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import type { Gate, GateAction, GateVerdict } from '../policy/gate.js';
+import type { ConfirmationSummary, Gate, GateAction, GateVerdict } from '../policy/gate.js';
 import type { ProbeResult } from './inpage.js';
 
 export type ConfirmCategory =
@@ -27,7 +34,15 @@ export type ConfirmCategory =
   | 'irreversible'
   | 'send-message'
   | 'file-upload'
-  | 'cross-origin-form';
+  | 'cross-origin-form'
+  /** The library's default sensitive-action gate (consent, download, clipboard, ...). */
+  | 'sensitive'
+  /** Task write scope (state change outside the declared write origins). */
+  | 'write-scope'
+  /** Data read on one site would be sent to another (taint). */
+  | 'exfiltration'
+  /** Untrusted input + sensitive access + an external action (Rule of Two). */
+  | 'rule-of-two';
 
 export const CATEGORY_LABEL: Record<ConfirmCategory, string> = {
   'secret-input': 'enter data into a secret field (password / one-time code / card)',
@@ -37,7 +52,21 @@ export const CATEGORY_LABEL: Record<ConfirmCategory, string> = {
   'send-message': 'send or publish a message',
   'file-upload': 'upload local files to the page',
   'cross-origin-form': 'submit a form to a different origin',
+  sensitive: 'sensitive action (consent, download, clipboard or similar)',
+  'write-scope': "change state outside the task's write scope",
+  exfiltration: 'send data read on one site to another site',
+  'rule-of-two': 'act externally after reading untrusted content with sensitive access (Rule of Two)',
 };
+
+/** Map Policy rule ids (ConfirmationSummary.rules) to a broker category when the MCP gate did not ask. */
+function categoryFromRules(rules: readonly string[]): ConfirmCategory {
+  if (rules.includes('taint')) return 'exfiltration';
+  if (rules.includes('rule-of-two')) return 'rule-of-two';
+  if (rules.includes('secret-target')) return 'secret-input';
+  if (rules.includes('cross-origin-post')) return 'cross-origin-form';
+  if (rules.includes('write-scope')) return 'write-scope';
+  return 'sensitive';
+}
 
 const PAYMENT_RE =
   /\b(pay|pay now|buy|buy now|purchase|checkout|check out|place (?:\w+ )?order|confirm (?:order|payment|purchase|booking)|complete (?:order|purchase|payment|booking)|submit payment|subscribe|donate|book now|add to cart and pay)\b/i;
@@ -151,6 +180,8 @@ export interface TabApprovals {
 export interface GateDeps {
   context(sessionId: string): CallContext | undefined;
   tabApprovals(sessionId: string): TabApprovals | undefined;
+  /** Consulted when the MCP classification finds nothing (default: none). */
+  fallback?: Gate;
 }
 
 /** Classify an action. Returns the category (and reason) or null when no human is needed. */
@@ -183,12 +214,23 @@ export function classify(a: GateAction, ctx: CallContext | undefined, approvals:
 
 export function mcpGate(deps: GateDeps): Gate {
   return {
-    beforeAction(a: GateAction): GateVerdict {
+    beforeAction(a: GateAction): GateVerdict | Promise<GateVerdict> {
       const ctx = deps.context(a.sessionId);
       if (ctx?.internal) return { decision: 'allow' };
-      const c = classify(a, ctx, deps.tabApprovals(a.sessionId));
-      if (!c) return { decision: 'allow' };
-      return { decision: 'needsConfirmation', reason: `${c.category}: ${c.reason}` };
+      const approvals = deps.tabApprovals(a.sessionId);
+      const c = classify(a, ctx, approvals);
+      if (c) return { decision: 'needsConfirmation', reason: `${c.category}: ${c.reason}` };
+      if (!deps.fallback) return { decision: 'allow' };
+      return Promise.resolve(deps.fallback.beforeAction(a)).then((v): GateVerdict => {
+        if (v.decision !== 'needsConfirmation') return v;
+        // A login form whose secret entry the human already approved on this origin is not asked again.
+        const f = a.target?.form;
+        const origin = originOf(a.pageUrl);
+        if (a.target?.submits && f && (f.hasPassword || f.hasOtp) && (approvals?.secretOrigins.has(origin) || ctx?.secretOrigins.has(origin))) return { decision: 'allow' };
+        // Secret entry is the MCP gate's job (it classifies it as secret-input first).
+        if ((a.kind === 'fill' || a.kind === 'type') && a.target?.secret) return { decision: 'allow' };
+        return { decision: 'needsConfirmation', reason: `sensitive: ${v.reason}` };
+      });
     },
   };
 }
@@ -208,8 +250,27 @@ function actionFingerprint(ctx: CallContext, a: GateAction, category: ConfirmCat
       len: a.valueLength,
       form: ctx.probe?.form ? `${ctx.probe.form.method} ${ctx.probe.form.action}` : undefined,
       detail: ctx.require?.detail,
+      url: a.url,
+      method: a.method,
+      secretRef: a.secretRef,
     }),
   );
+}
+
+/** Safety-layer details (destination, data, rule reasons) from the Policy's summary, sanitised for the trusted summary. */
+function safetyLines(s: ConfirmationSummary, gateCategory: boolean): string[] {
+  const lines: string[] = [];
+  if (s.destination) lines.push(`Destination: ${quotePage(s.destination, 200)}${s.method ? ` (${s.method})` : ''}`);
+  for (const d of s.data.slice(0, 12)) lines.push(`Data: ${quotePage(d.field, 40)} = ${d.masked ? d.value : quotePage(d.value, 80)}`);
+  // The gate's own reason is already shown by the MCP summary; list the other policy rules.
+  const rest = s.rules.filter((r) => !(gateCategory && r === 'gate'));
+  if (rest.length) {
+    lines.push(`Safety rules: ${rest.join(', ')}`);
+    s.reasons.forEach((r, i) => {
+      if (!gateCategory || s.rules[i] !== 'gate') lines.push(`  - ${quotePage(r, 240)}`);
+    });
+  }
+  return lines;
 }
 
 /** Build the human-facing summary. Labels that came from the page are quoted and marked. */
@@ -261,12 +322,15 @@ export class ConfirmBroker {
   }
 
   /**
-   * Called by the policy for every needsConfirmation verdict.
-   * `elicit` is null when the client cannot (or must not) be asked directly.
+   * Called by the policy (as its ConfirmHandler) whenever an action or request needs a human.
+   * `elicit` is null when the client cannot (or must not) be asked directly. `safety` is the
+   * Policy's summary (exact destination and data, secrets masked, every rule that asked).
    */
-  async confirm(ctx: CallContext, a: GateAction, reason: string, elicit: Elicit | null): Promise<boolean> {
-    const category = (/^([a-z-]+):/.exec(reason)?.[1] ?? 'irreversible') as ConfirmCategory;
-    const fp = actionFingerprint(ctx, a, category);
+  async confirm(ctx: CallContext, a: GateAction, reason: string, elicit: Elicit | null, safety?: ConfirmationSummary): Promise<boolean> {
+    const prefixed = /^([a-z-]+):/.exec(reason)?.[1];
+    const gateCategory = !!prefixed && prefixed in CATEGORY_LABEL;
+    const category: ConfirmCategory = gateCategory ? (prefixed as ConfirmCategory) : safety ? categoryFromRules(safety.rules) : 'irreversible';
+    const fp = sha(`${actionFingerprint(ctx, a, category)}\n${safety ? [...safety.rules].sort().join(',') : ''}`);
     const pageOrigin = originOf(a.pageUrl);
     const grant = () => {
       ctx.approved.add(fp);
@@ -294,7 +358,13 @@ export class ConfirmBroker {
       // Fall through: ask again (elicitation or a fresh token).
     }
 
-    const summary = summarize(ctx, a, category, reason);
+    let summary = summarize(ctx, a, category, gateCategory ? reason : (safety?.reasons[0] ?? reason));
+    if (safety) {
+      // The MCP summary already lists the data when it printed a Data / Form data block.
+      const hasData = /\n(Data: |Form data:)/.test(summary);
+      const extra = safetyLines(hasData ? { ...safety, data: [] } : safety, gateCategory);
+      if (extra.length) summary += `\n${extra.join('\n')}`;
+    }
     if (elicit) {
       const answer = await elicit(
         `The AI agent wants to perform an action that needs your approval.\n\n${summary}\n\nApprove only if you asked for this.`,

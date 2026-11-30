@@ -500,6 +500,31 @@ export class UndPage {
     this.noteRead(text);
     return out;
   }
+  /**
+   * Run a function (source of `(el, arg) => ...`) with the element for `target` (`el` is
+   * null without a target). The engine resolves the ref itself, so the page never sees the
+   * ref table. Gated and redacted like `evaluate`. JS engines only.
+   */
+  async evaluateOn<T = unknown>(program: { ref?: ElementTarget; fn: string; arg?: unknown }): Promise<T> {
+    const { ref, fn, arg } = program;
+    if (ref === undefined) return this.evaluate<T>(`(${fn})(null, ${JSON.stringify(arg ?? null)})`);
+    const out = this.scrub(
+      redactDeep(
+        await this.act('evaluate', ref, {}, (s) => {
+          if (!s.evaluateOn) throw new UndError('UNSUPPORTED', `engine "${s.engine}" cannot run page functions on elements`);
+          return s.evaluateOn<T>(ref, fn, arg);
+        }),
+      ),
+    );
+    let text: string | undefined;
+    try {
+      text = typeof out === 'string' ? out : JSON.stringify(out)?.slice(0, 200_000);
+    } catch {
+      text = undefined;
+    }
+    this.noteRead(text);
+    return out;
+  }
   async click(target: ElementTarget, opts?: ActionOptions): Promise<void> {
     return this.act('click', target, {}, (s) => s.click(target, opts));
   }

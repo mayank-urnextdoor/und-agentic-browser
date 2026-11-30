@@ -147,6 +147,17 @@ function nonce(): string {
   return crypto.randomBytes(9).toString('hex');
 }
 
+/**
+ * A function object whose source is `src`. Playwright serialises page functions with
+ * `String(fn)` and runs them via CDP `callFunctionOn` (not page `eval`, so page CSP does not
+ * apply); a string argument would be treated as an expression and not be called.
+ */
+function functionFromSource(src: string): (el: unknown, arg: unknown) => unknown {
+  const f = (): unknown => undefined;
+  Object.defineProperty(f, 'toString', { value: () => src });
+  return f;
+}
+
 export class PlaywrightSession extends BaseSession {
   readonly engine: string;
   readonly capabilities: EngineCapabilities;
@@ -715,6 +726,13 @@ export class PlaywrightSession extends BaseSession {
   async evaluate<T = unknown>(fn: string | ((arg: unknown) => T), arg?: unknown): Promise<T> {
     return this.inAction('evaluate', async () => {
       const out = typeof fn === 'string' ? await this.page.evaluate(fn) : await this.page.evaluate(fn as (a: unknown) => T, arg);
+      return redactDeep(out) as T;
+    });
+  }
+
+  async evaluateOn<T = unknown>(target: ElementTarget, fn: string, arg?: unknown): Promise<T> {
+    return this.inAction('evaluate', async () => {
+      const out = await this.withTarget(target, (l) => l.evaluate(functionFromSource(fn), arg));
       return redactDeep(out) as T;
     });
   }
