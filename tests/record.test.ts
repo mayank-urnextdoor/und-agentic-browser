@@ -93,8 +93,12 @@ describe.skipIf(!hasChromium)('record and replay round trip (bench scenarios)', 
     const email = flow.steps.find((s) => s.type === 'fill')!;
     expect(email.type === 'fill' && email.target.locators[0]).toMatchObject({ kind: 'css', selector: '#email' });
 
+    // One-time-code digit boxes are secrets too: no recorded defaults, one variable per box.
+    expect(json).not.toMatch(/"default":"[2468]"/);
+    for (let i = 1; i <= 6; i++) expect(flow.vars[`digit_${i}`]).toEqual({ secret: true });
     await expect(replayFlow(flow, { env: {} })).rejects.toThrow(/password/);
-    const report = await replay(flow, { password: 'correct-horse-demo' });
+    const digits = Object.fromEntries([...'246810'].map((c, i) => [`digit_${i + 1}`, c]));
+    const report = await replay(flow, { password: 'correct-horse-demo', ...digits });
     expect(report.healed).toBe(0);
   });
 

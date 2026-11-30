@@ -19,6 +19,8 @@ export interface ElementDescriptor {
   type?: string;
   placeholder?: string;
   ariaLabel?: string;
+  /** `autocomplete` attribute (e.g. `username`, `current-password`, `one-time-code`). */
+  autocomplete?: string;
   /** Explicit or implicit ARIA role (best effort; the snapshot agent's role wins when known). */
   role?: string;
   /** Accessible name (best effort). */
@@ -110,11 +112,21 @@ export function describeElement(el: Element): ElementDescriptor {
   if (!label) label = a('title') ?? a('placeholder') ?? a('alt');
   const hints = [nameAttr, id, label, a('placeholder')].filter(Boolean).join(' ');
   const ac = a('autocomplete') ?? '';
+  // One-time-code boxes: a row of single-character inputs (maxlength=1), several of them in
+  // the same container. Each holds one digit of a secret: never record their values.
+  const single = (x: Element | null | undefined) => !!x && x.tagName === 'INPUT' && x.getAttribute('maxlength') === '1' && !/^(checkbox|radio|hidden|submit|button)$/i.test(x.getAttribute('type') ?? 'text');
+  let otpGroup = false;
+  if (tag === 'input' && single(el)) {
+    for (let p: Element | null = el.parentElement, depth = 0; p && depth < 2 && !otpGroup; p = p.parentElement, depth++) {
+      otpGroup = Array.from(p.querySelectorAll('input')).filter(single).length >= 4;
+    }
+  }
   const secret =
     (tag === 'input' || tag === 'textarea') &&
     (type === 'password' ||
+      otpGroup ||
       /(^|\s)(current-password|new-password|one-time-code|cc-number|cc-csc|cc-exp)/i.test(ac) ||
-      /pass(word|wd|code|phrase)?|\botp\b|one.?time|2fa|mfa|totp|verification.?code|security.?code|\bcvv|\bcvc|card.?(number|no)|cc-?num|\bpin\b|secret|api.?key|token/i.test(hints));
+      /pass(word|wd|code|phrase)?|(?<![a-z])otp|otp(?![a-z])|one.?time|2fa|mfa|totp|verification.?code|security.?code|\bcvv|\bcvc|card.?(number|no)|cc-?num|\bpin\b|secret|api.?key|token/i.test(hints));
   const d: ElementDescriptor = { tag, classes, css, inShadow, secret };
   if (id) d.id = id;
   if (testId) d.testId = testId;
@@ -122,6 +134,7 @@ export function describeElement(el: Element): ElementDescriptor {
   if (type) d.type = type;
   if (a('placeholder')) d.placeholder = a('placeholder');
   if (a('aria-label')) d.ariaLabel = a('aria-label');
+  if (ac && !/^(on|off)$/i.test(ac.trim())) d.autocomplete = ac.trim().toLowerCase();
   if (role) d.role = role;
   if (label) d.label = clip(label, 120);
   if (text && tag !== 'input' && tag !== 'textarea' && tag !== 'select') d.text = text;
