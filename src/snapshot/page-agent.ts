@@ -456,7 +456,7 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       return cap ? collapse(textOf(cap, false)) : '';
     }
     if (t === 'iframe') return collapse(attr(el, 'title'));
-    if (role && (LEAF_ROLES.has(role) || role === 'listitem' || role === 'row' || role === 'cell' || role === 'gridcell')) {
+    if (role && (LEAF_ROLES.has(role) || role === 'gridcell')) {
       const s = collapse(textOf(el, false));
       if (s) return s;
       // icon-only controls: svg <title>
@@ -682,8 +682,10 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       const block = !INLINE_TAGS.has(t);
 
       if (!effRole) {
+        // A <label> bound to a control is already that control's name: don't repeat it.
+        const labelText = t === 'label' && (el.querySelector('input, select, textarea') || (attr(el, 'for') && doc.getElementById(attr(el, 'for')!)));
         if (block) out.push(BREAK);
-        walkChildren(el, out, isHidden, textAllowed);
+        walkChildren(el, out, isHidden, textAllowed && !labelText);
         if (block) out.push(BREAK);
         return;
       }
@@ -697,7 +699,8 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
         const cells = el.children;
         for (let i = 0; i < cells.length; i++) {
           if (i > 0) kids.push({ role: 'text', tag: '#text', text: '|' });
-          walk(cells[i]!, kids, isHidden, textAllowed);
+          // Walk the cell's content directly so cells merge into one "a | b | c" line.
+          walkChildren(cells[i]!, kids, isHidden, textAllowed);
         }
       } else {
         walkChildren(el, kids, isHidden, textAllowed);
@@ -1019,7 +1022,8 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       scriptCount: doc.querySelectorAll('script').length,
       noscriptTextLength: nsLen,
       spaRootEmpty,
-      jsRequiredMessage: js.test(bodyText) || js.test(nsText),
+      // <noscript> text only counts where scripts do not run (no-layout engines are the no-JS ones).
+      jsRequiredMessage: js.test(bodyText) || (!layout && js.test(nsText)),
       interactiveCount: interactive,
     };
   }

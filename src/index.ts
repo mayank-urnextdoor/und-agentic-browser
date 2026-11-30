@@ -38,4 +38,4 @@ export { HostRateLimiter } from './net/rate-limit.js';
 export * from './errors.js';
 export { readEnvConfig, defaultCacheDir } from './config.js';
 export type { EnvConfig } from './config.js';
-export { VERSION, DEFAULT_USER_AGENT, PRODUCT_TOKEN, PROJECT_URL } from './version.js';
+export { VERSION, DEFAULT_USER_AGENT, BROWSER_UA_SUFFIX, PRODUCT_TOKEN, PROJECT_URL } from './version.js';

@@ -221,7 +221,7 @@ export class PlaywrightSession extends BaseSession {
       if (!h) throw new StaleRefError(target.selector, 'selector matched nothing');
       return h;
     }
-    const m = /^(fd+)?ed+$/.exec(target);
+    const m = /^(f\d+)?e\d+$/.exec(target);
     const frame = m?.[1] ? this.framesByPrefix.get(m[1]) : this.page.mainFrame();
     if (!m || !frame || frame.isDetached()) throw new StaleRefError(target);
     const handle = await frame.evaluateHandle(agentExpression({ cmd: 'resolve', ref: target }));
