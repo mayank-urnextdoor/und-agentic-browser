@@ -10,3 +10,4 @@ coverage/
 !docs/**/*.png
 .DS_Store
 Thumbs.db
+test-results/
