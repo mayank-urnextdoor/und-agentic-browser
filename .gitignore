@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+*.log
+.und/
+.env
+.env.*
+*.png
+*.pdf
+!docs/**/*.png
+.DS_Store
+Thumbs.db

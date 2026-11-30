@@ -1,0 +1,70 @@
+{
+  "name": "und-agentic-browser",
+  "version": "0.1.0",
+  "description": "Agent-first browser layer for AI agents: engine router with automatic fallback, LLM-optimised snapshots, and a safety layer.",
+  "license": "Apache-2.0",
+  "author": "Mayank",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mayank-urnextdoor/und-agentic-browser.git"
+  },
+  "homepage": "https://github.com/mayank-urnextdoor/und-agentic-browser#readme",
+  "keywords": [
+    "ai-agents",
+    "browser",
+    "headless",
+    "playwright",
+    "mcp",
+    "scraping",
+    "llm"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "und": "./dist/cli/bin.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "ARCHITECTURE.md",
+    "SECURITY.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "browsers": "playwright-core install chromium",
+    "und": "node dist/cli/bin.js"
+  },
+  "dependencies": {
+    "ipaddr.js": "^2.5.0",
+    "linkedom": "^0.18.15",
+    "playwright-core": "^1.65.1",
+    "tough-cookie": "^6.1.0",
+    "undici": "^8.14.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.7",
+    "eslint": "^10.16.0",
+    "globals": "^17.14.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  }
+}
