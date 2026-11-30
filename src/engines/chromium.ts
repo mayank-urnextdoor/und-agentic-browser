@@ -38,7 +38,7 @@ import { effectiveTimeout } from '../config.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Browser, BrowserContext, CDPSession, Download, Frame, JSHandle, Locator, Page, Response, Route } from 'playwright-core';
+import type { Browser, BrowserContext, CDPSession, Dialog, Download, Frame, JSHandle, Locator, Page, Request, Response, Route } from 'playwright-core';
 import { chromium } from 'playwright-core';
 import { EngineCapabilityError, EngineUnavailableError, NavigationError, PolicyViolationError, StaleRefError, UndError } from '../errors.js';
 import { signatureHeaders } from '../identity/registry.js';
@@ -55,6 +55,9 @@ import { killPid } from './process.js';
 import type {
   ActionOptions,
   Cookie,
+  DialogDecision,
+  DialogHandler,
+  DialogType,
   ElementTarget,
   Engine,
   EngineCapabilities,
@@ -64,7 +67,9 @@ import type {
   EngineLaunchOptions,
   GotoOptions,
   GotoResult,
+  PageDialog,
   PdfOptions,
+  PopupHandle,
   ScreenshotOptions,
   ScrollOptions,
   Session,
@@ -279,6 +284,13 @@ export interface PlaywrightSessionExtras extends PlaywrightQuirks {
   pinDns?: boolean;
 }
 
+/** After a click / key press / select, how long a navigation may take to start (submit handlers, scripts). */
+const NAV_GRACE_MS = 250;
+/** Upper bound for waiting on a navigation an action started (commit + DOMContentLoaded). */
+const NAV_SETTLE_MAX_MS = 15_000;
+/** How long an action waits for a window it opened to show up as a popup. */
+const POPUP_WAIT_MS = 5000;
+
 /** How long a context may take to close before we stop waiting for it. */
 const CONTEXT_CLOSE_MS = 2500;
 /** How long a launched browser may take to exit gracefully before its process tree is killed. */
@@ -339,6 +351,21 @@ export class PlaywrightSession extends BaseSession {
   private readonly quirks: PlaywrightQuirks;
   /** Whether the page clipboard guard is active (false only if a managed engine refused init scripts). */
   clipboardGuarded = false;
+  private dialogHandler: DialogHandler | undefined;
+  private heldDialog: { dialog: Dialog; info: PageDialog } | undefined;
+  private popupHandler: ((popup: PopupHandle) => void) | undefined;
+  /** The action a held dialog interrupted (it continues once the dialog is answered). */
+  private interrupted: Promise<unknown> | undefined;
+  /** Main-frame documents (DOMContentLoaded), document requests started / ended without a document. */
+  private docSeq = 0;
+  private navReqSeq = 0;
+  private navEndSeq = 0;
+  private navEndedAtReq = -1;
+  private lastDocMethod = 'GET';
+  private windowOpens = 0;
+  private popupsSeen = 0;
+  private crashed = false;
+  private readonly wakers = new Set<() => void>();
 
   private readonly shared: SharedContext;
 
@@ -355,6 +382,240 @@ export class PlaywrightSession extends BaseSession {
       this.pageErrors++;
     });
     page.setDefaultTimeout(this.timeoutMs);
+    page.on('dialog', (d) => this.onDialog(d));
+    page.on('popup', (p) => this.onPopup(p));
+    page.on('request', (r) => {
+      if (!this.isMainDocument(r)) return;
+      this.navReqSeq++;
+      this.lastDocMethod = r.method().toUpperCase();
+      this.wake();
+    });
+    const ended = () => {
+      this.navEndSeq++;
+      this.navEndedAtReq = this.navReqSeq;
+      this.wake();
+    };
+    page.on('requestfailed', (r) => {
+      if (this.isMainDocument(r)) ended();
+    });
+    page.on('response', (r) => {
+      // 204 / 205 for a document: the browser stays on the current page (also our own refusals).
+      if ((r.status() === 204 || r.status() === 205) && this.isMainDocument(r.request())) ended();
+    });
+    page.on('download', ended);
+    page.on('domcontentloaded', () => {
+      this.docSeq++;
+      this.wake();
+    });
+    page.on('close', () => this.wake());
+    page.on('crash', () => {
+      this.crashed = true;
+      this.wake();
+    });
+  }
+
+  private isMainDocument(r: Request): boolean {
+    try {
+      return r.isNavigationRequest() && r.frame() === this.page.mainFrame();
+    } catch {
+      return false;
+    }
+  }
+
+  private wake(): void {
+    for (const w of [...this.wakers]) w();
+  }
+
+  /** Resolve after the next page signal (request, document, dialog, close) or `ms`. */
+  private signal(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const w = () => {
+        clearTimeout(timer);
+        this.wakers.delete(w);
+        resolve();
+      };
+      const timer = setTimeout(w, Math.max(0, ms));
+      this.wakers.add(w);
+    });
+  }
+
+  // ------------------------------------------------------------ dialogs and popups
+
+  setDialogHandler(handler: DialogHandler | undefined): void {
+    this.dialogHandler = handler;
+  }
+
+  openDialog(): PageDialog | undefined {
+    return this.heldDialog ? { ...this.heldDialog.info } : undefined;
+  }
+
+  private onDialog(d: Dialog): void {
+    const type = d.type() as DialogType;
+    const info: PageDialog = { type, message: d.message(), url: this.page.url() };
+    if (type === 'prompt') info.defaultValue = d.defaultValue();
+    let decision: DialogDecision;
+    try {
+      decision = this.dialogHandler?.({ ...info }) ?? 'dismiss';
+    } catch {
+      decision = 'dismiss';
+    }
+    if (decision === 'hold' && !this.heldDialog) {
+      this.heldDialog = { dialog: d, info };
+      this.wake();
+      return;
+    }
+    void (decision === 'accept' ? d.accept(type === 'prompt' ? info.defaultValue : undefined) : d.dismiss()).catch(() => undefined);
+  }
+
+  async answerDialog(accept: boolean, promptText?: string, opts: ActionOptions = {}): Promise<void> {
+    const held = this.heldDialog;
+    if (!held) throw new UndError('NO_DIALOG', 'no JavaScript dialog is open on this page');
+    const mark = this.navMark();
+    await this.inAction(
+      'action',
+      async () => {
+        this.heldDialog = undefined;
+        if (accept) await held.dialog.accept(held.info.type === 'prompt' ? (promptText ?? held.info.defaultValue ?? '') : undefined);
+        else await held.dialog.dismiss();
+        // The action the dialog interrupted continues now (a submit, a navigation, a script).
+        const rest = this.interrupted;
+        this.interrupted = undefined;
+        if (rest) await bounded(rest, Math.min(effectiveTimeout(opts.timeoutMs, this.timeoutMs), NAV_SETTLE_MAX_MS), undefined);
+        await this.settleNav(mark, opts.timeoutMs, NAV_GRACE_MS);
+      },
+      'dialog',
+    );
+  }
+
+  setPopupHandler(handler: ((popup: PopupHandle) => void) | undefined): void {
+    this.popupHandler = handler;
+  }
+
+  /**
+   * Page.windowOpen fires as soon as the page starts opening a window (link target, window.open,
+   * form target), long before Playwright's `popup` (which waits for the popup's first commit),
+   * so an action can wait until its popup is announced.
+   */
+  private async watchWindowOpen(): Promise<void> {
+    const cdp = this.cdp;
+    if (!cdp) return;
+    cdp.on('Page.windowOpen', () => {
+      this.windowOpens++;
+      this.wake();
+    });
+    await cdp.send('Page.enable').catch(() => undefined);
+  }
+
+  private onPopup(p: Page): void {
+    this.popupsSeen++;
+    this.wake();
+    const h = this.popupHandler;
+    if (!h) return;
+    try {
+      h({ url: () => p.url(), adopt: (o) => PlaywrightSession.adoptPage(this, p, o.id), close: () => p.close().catch(() => undefined) });
+    } catch {
+      /* observers never break the page */
+    }
+  }
+
+  /** Wrap a popup of `parent` (same engine, context and policy) in its own session. */
+  private static async adoptPage(parent: PlaywrightSession, page: Page, id: string): Promise<PlaywrightSession> {
+    const shared = parent.shared;
+    const s = new PlaywrightSession(parent.engine, parent.capabilities, parent.context, page, { policy: parent.policy, id, timeoutMs: parent.timeoutMs }, parent.proxy, parent.quirks, shared);
+    s.clipboardGuarded = shared.guarded;
+    s.navigated = true;
+    if (parent.quirks.verifyServedAddress) page.on('response', (r) => void s.checkServedAddress(r));
+    shared.sessions.add(s);
+    if (parent.cdp) {
+      try {
+        s.cdp = await parent.context.newCDPSession(page);
+        await s.watchWindowOpen();
+        await s.getMainFrameId();
+      } catch (err) {
+        shared.sessions.delete(s);
+        await page.close().catch(() => undefined);
+        throw new EngineUnavailableError(parent.engine, `isolated world unavailable for the popup: ${(err as Error).message.split('\n')[0]}`, { cause: err });
+      }
+    }
+    await page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => undefined);
+    return s;
+  }
+
+  documentCount(): number {
+    return this.docSeq;
+  }
+
+  alive(): boolean {
+    return !this.crashed && !this.page.isClosed() && this.context.browser()?.isConnected() !== false;
+  }
+
+  // ------------------------------------------------------------ navigation an action started
+
+  private navMark(): { doc: number; req: number; end: number } {
+    return { doc: this.docSeq, req: this.navReqSeq, end: this.navEndSeq };
+  }
+
+  /**
+   * After an input: if a main-frame navigation starts within `graceMs` (or already did), wait
+   * until the new document fired DOMContentLoaded, or the navigation ended without one
+   * (refused, 204, download, failed), bounded by the timeout. Same-document navigations
+   * (hash routes, pushState) make no document request and return at once.
+   */
+  private async settleNav(mark: { doc: number; req: number; end: number }, timeoutMs: number | undefined, graceMs: number): Promise<void> {
+    const t0 = Date.now();
+    while (this.navReqSeq === mark.req && this.docSeq === mark.doc) {
+      const left = graceMs - (Date.now() - t0);
+      if (left <= 0 || this.heldDialog || this.page.isClosed()) break;
+      await this.signal(left);
+    }
+    if (this.navReqSeq !== mark.req && this.docSeq === mark.doc) {
+      const limit = Math.min(effectiveTimeout(timeoutMs, this.timeoutMs), NAV_SETTLE_MAX_MS);
+      const t1 = Date.now();
+      while (this.docSeq === mark.doc) {
+        const endedLatest = this.navEndSeq !== mark.end && this.navEndedAtReq === this.navReqSeq;
+        const left = limit - (Date.now() - t1);
+        if (endedLatest || left <= 0 || this.heldDialog || this.page.isClosed()) break;
+        await this.signal(Math.min(left, 500));
+      }
+    }
+    if (this.docSeq !== mark.doc) this.onNavigated();
+    // A window the input opened: wait (bounded) until its popup is announced to the owner.
+    const t2 = Date.now();
+    while (this.popupHandler && this.popupsSeen < this.windowOpens && Date.now() - t2 < POPUP_WAIT_MS && !this.heldDialog && !this.page.isClosed()) {
+      await this.signal(POPUP_WAIT_MS - (Date.now() - t2));
+    }
+    if (this.popupsSeen < this.windowOpens) this.popupsSeen = this.windowOpens; // blocked or never committed: do not wait again
+  }
+
+  /** Resolve with `p`, or early (undefined) when a held dialog opens while it runs. */
+  private raceDialog<T>(p: Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      let done = false;
+      const finish = () => {
+        done = true;
+        this.wakers.delete(check);
+      };
+      const check = () => {
+        if (done || !this.heldDialog) return;
+        finish();
+        // The page is paused on the dialog; the action finishes after it is answered.
+        this.interrupted = p.catch(() => undefined);
+        resolve(undefined as T);
+      };
+      this.wakers.add(check);
+      p.then(
+        (v) => {
+          if (done) return;
+          finish();
+          resolve(v);
+        },
+        (e: unknown) => {
+          if (done) return;
+          finish();
+          reject(e instanceof Error ? e : new Error(String(e)));
+        },
+      );
+    });
   }
 
   static async create(engine: string, caps: EngineCapabilities, browser: Browser, ua: string, opts: SessionOptions, extras: PlaywrightSessionExtras = {}): Promise<PlaywrightSession> {
@@ -397,6 +658,7 @@ export class PlaywrightSession extends BaseSession {
     shared.sessions.add(session);
     try {
       session.cdp = await shared.context.newCDPSession(page);
+      await session.watchWindowOpen();
       // Probe the isolated world once: engines without Page.createIsolatedWorld fall back.
       const frameId = await session.getMainFrameId();
       await session.evalIn(frameId, '1', true).catch(() => session.evalIn(frameId, '1', true));
@@ -592,7 +854,7 @@ export class PlaywrightSession extends BaseSession {
     const mark = this.blocked.length;
     let out: T;
     try {
-      out = await fn();
+      out = await this.raceDialog(fn());
     } catch (err) {
       const clear = operation && err instanceof Error ? this.quirks.explain?.(err, operation) : undefined;
       throw clear ?? err;
@@ -695,6 +957,39 @@ export class PlaywrightSession extends BaseSession {
     }
     this.onNavigated();
     const result: GotoResult = { url: landed, finalUrl: landed, status: resp ? resp.status() : null, redirects: [] };
+    const ct = resp ? (await resp.allHeaders())['content-type'] : undefined;
+    if (ct) result.contentType = ct;
+    return result;
+  }
+
+  async reload(opts: GotoOptions = {}): Promise<GotoResult> {
+    const before = this.page.url();
+    // Never re-send a form: a page that came from a POST is re-loaded with a GET of its URL.
+    if (this.lastDocMethod !== 'GET') return this.goto(before, opts);
+    this.blocked = [];
+    this.hops = [];
+    this.pageErrors = 0;
+    let resp;
+    try {
+      this.inGoto = true;
+      resp = await this.page.reload({ waitUntil: opts.waitUntil ?? 'load', timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) });
+    } catch (err) {
+      const b = this.blocked[0];
+      if (b) throw new PolicyViolationError(b.rule, b.url, b.reason);
+      throw new NavigationError(before, `reload failed: ${(err as Error).message.split('\n')[0]}`, { cause: err });
+    } finally {
+      this.inGoto = false;
+    }
+    const landed = this.page.url();
+    if (landed !== before) {
+      const d = await this.policy.checkUrl(landed, 'navigation');
+      if (!d.allowed) {
+        await this.page.goto('about:blank').catch(() => undefined);
+        throw new PolicyViolationError(d.rule, landed, d.reason);
+      }
+    }
+    this.onNavigated();
+    const result: GotoResult = { url: before, finalUrl: landed, status: resp ? resp.status() : null, redirects: [...this.hops] };
     const ct = resp ? (await resp.allHeaders())['content-type'] : undefined;
     if (ct) result.contentType = ct;
     return result;
@@ -939,11 +1234,6 @@ export class PlaywrightSession extends BaseSession {
     }
   }
 
-  private async settle(timeoutMs?: number): Promise<void> {
-    // Give click-triggered navigations a moment to commit, without failing if none happens.
-    await this.page.waitForLoadState('domcontentloaded', { timeout: Math.min(effectiveTimeout(timeoutMs, this.timeoutMs), 5000) }).catch(() => undefined);
-  }
-
   async content(): Promise<string> {
     return redactHtml(await this.page.content()).text;
   }
@@ -970,48 +1260,53 @@ export class PlaywrightSession extends BaseSession {
 
   async click(target: ElementTarget, opts: ActionOptions = {}): Promise<void> {
     await this.inAction('action', async () => {
-      const before = this.page.url();
+      const mark = this.navMark();
       await this.withTarget(target, (l) => l.click({ timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) }));
-      await this.settle(opts.timeoutMs);
-      if (this.page.url() !== before) this.onNavigated();
+      await this.settleNav(mark, opts.timeoutMs, NAV_GRACE_MS);
     }, 'click');
   }
 
   async fill(target: ElementTarget, value: string, opts: ActionOptions = {}): Promise<void> {
-    await this.inAction('action', () => this.withTarget(target, (l) => l.fill(value, { timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) })), 'fill');
+    await this.inAction('action', async () => {
+      const mark = this.navMark();
+      await this.withTarget(target, (l) => l.fill(value, { timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) }));
+      await this.settleNav(mark, opts.timeoutMs, 0);
+    }, 'fill');
   }
 
   async type(target: ElementTarget, text: string, opts: ActionOptions = {}): Promise<void> {
-    await this.inAction('action', () =>
-      this.withTarget(target, async (l) => {
+    await this.inAction('action', async () => {
+      const mark = this.navMark();
+      await this.withTarget(target, async (l) => {
         await l.focus({ timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) });
         await this.page.keyboard.type(text);
-      }),
-      'type',
-    );
+      });
+      await this.settleNav(mark, opts.timeoutMs, text.includes('\n') ? NAV_GRACE_MS : 0);
+    }, 'type');
   }
 
   async press(key: string, target?: ElementTarget, opts: ActionOptions = {}): Promise<void> {
     await this.inAction('action', async () => {
       if (target !== undefined) await this.withTarget(target, (l) => l.focus({ timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) }));
-      const before = this.page.url();
+      const mark = this.navMark();
       await this.page.keyboard.press(key);
-      await this.settle(opts.timeoutMs);
-      if (this.page.url() !== before) this.onNavigated();
+      await this.settleNav(mark, opts.timeoutMs, NAV_GRACE_MS);
     }, 'press');
   }
 
   async select(target: ElementTarget, values: string | string[], opts: ActionOptions = {}): Promise<string[]> {
-    return this.inAction('action', () =>
-      this.withTarget(target, async (l, labels) => {
+    return this.inAction('action', async () => {
+      const mark = this.navMark();
+      const out = await this.withTarget(target, async (l, labels) => {
         const list = Array.isArray(values) ? values : [values];
         const known = labels ?? (await l.evaluate((s) => Array.from((s as HTMLSelectElement).options ?? [], (o) => o.label.trim())));
         // Accept either visible labels (what snapshots show) or option values.
         const wanted = list.map((v) => (known.includes(v.trim()) ? { label: v.trim() } : { value: v }));
         return l.selectOption(wanted, { timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) });
-      }),
-      'select',
-    );
+      });
+      await this.settleNav(mark, opts.timeoutMs, NAV_GRACE_MS);
+      return out;
+    }, 'select');
   }
 
   async hover(target: ElementTarget, opts: ActionOptions = {}): Promise<void> {
@@ -1206,6 +1501,12 @@ export class PlaywrightEngine implements Engine {
   }
 
   async launch(opts: EngineLaunchOptions = {}): Promise<void> {
+    if (this.browser && !this.browser.isConnected()) {
+      // Crashed or closed from outside (the user closed a headed window): start a fresh one.
+      this.browser = undefined;
+      this.groups.clear();
+      this.pid = undefined;
+    }
     if (this.browser) return;
     this.launching ??= this.doLaunch(opts).finally(() => {
       this.launching = undefined;

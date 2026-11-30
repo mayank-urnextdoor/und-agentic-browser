@@ -23,12 +23,16 @@ import type {
   ActionOptions,
   Capability,
   Cookie,
+  DialogDecision,
+  DialogHandler,
   ElementTarget,
   Engine,
   EngineConfig,
   GotoOptions,
   GotoResult,
+  PageDialog,
   PdfOptions,
+  PopupHandle,
   ScreenshotOptions,
   ScrollOptions,
   Session,
@@ -158,12 +162,26 @@ export interface PageHandoffEvent {
   outcome?: HandoffResult['outcome'];
 }
 
+/** A JavaScript dialog the page opened and what happened to it (`hold`: left open for `handleDialog`). */
+export interface PageDialogEvent extends PageDialog {
+  ts: string;
+  pageId: string;
+  decision: DialogDecision;
+}
+
 export interface PageEventMap {
   action: [PageActionEvent];
   navigate: [PageNavigateEvent];
   snapshot: [Snapshot];
   handoff: [PageHandoffEvent];
   engine: [{ ts: string; pageId: string; engine: string; reason: string }];
+  /** A JavaScript dialog opened (see `UndPage.dialogPolicy`). */
+  dialog: [PageDialogEvent];
+  /**
+   * The page opened a popup (target=_blank, window.open) and it is now an UndPage of its own.
+   * Popups are only adopted while something listens to this event; otherwise they stay unmanaged.
+   */
+  popup: [UndPage];
   close: [];
 }
 
@@ -251,13 +269,18 @@ export class UndBrowser {
   async newPage(opts: PageOptions = {}): Promise<UndPage> {
     const policy = opts.policy ? toPolicy(opts.policy, this.defaultPolicy.options) : this.defaultPolicy;
     const page = new UndPage(this, policy, opts.storageState, opts.contextGroup);
+    this.register(page);
+    return page;
+  }
+
+  /** @internal */
+  register(page: UndPage): void {
     this.pages.add(page);
     try {
       this.events.emit('page', page);
     } catch {
       /* observers never break the caller */
     }
-    return page;
   }
 
   /** Pages that are currently open. */
@@ -329,6 +352,12 @@ export class UndPage {
   readonly events = new EventEmitter<PageEventMap>();
   /** Hand-off handler for this page (falls back to the browser's). */
   handoffHandler: HandoffHandler | undefined;
+  /**
+   * What to do with JavaScript dialogs (browser engines): `accept`, `dismiss` or `hold` (left
+   * open until `handleDialog`; the action that opened it returns at once). Default: dismiss.
+   */
+  dialogPolicy: DialogHandler | undefined;
+  private readonly popupJobs = new Set<Promise<void>>();
 
   /** Use `browser.newPage()`. */
   private readonly contextGroup: string | undefined;
@@ -372,7 +401,91 @@ export class UndPage {
       storageState: carried && (carried.cookies.length || carried.origins.length) ? carried : undefined,
       contextGroup: this.contextGroup,
     });
+    this.bindSession(s);
     return s;
+  }
+
+  /** Route the session's dialogs and popups through this page. */
+  private bindSession(s: Session): void {
+    s.setDialogHandler?.((d) => this.onDialog(d));
+    s.setPopupHandler?.((p) => this.onPopup(p));
+  }
+
+  private onDialog(d: PageDialog): DialogDecision {
+    let decision: DialogDecision;
+    try {
+      decision = this.dialogPolicy?.(d) ?? 'dismiss';
+    } catch {
+      decision = 'dismiss';
+    }
+    this.emit('dialog', { ...d, ts: new Date().toISOString(), pageId: this.id, decision });
+    return decision;
+  }
+
+  private onPopup(h: PopupHandle): void {
+    if (this.closed || !this.events.listenerCount('popup')) return;
+    const job: Promise<void> = this.adoptPopup(h)
+      .then(
+        (p) => this.emit('popup', p),
+        () => undefined,
+      )
+      .finally(() => this.popupJobs.delete(job));
+    this.popupJobs.add(job);
+  }
+
+  private async adoptPopup(h: PopupHandle): Promise<UndPage> {
+    const page = new UndPage(this.browser, this.policy, undefined, this.contextGroup);
+    const s = await h.adopt({ id: page.id });
+    page.session = s;
+    page.bindSession(s);
+    const url = s.url();
+    page._lastDecision = { engine: s.engine, initial: s.engine, reason: `popup opened by page ${this.id}`, forced: false, fromMemory: false, escalations: 0, attempts: [{ engine: s.engine, outcome: 'ok', ms: 0 }] };
+    this.browser.register(page);
+    await this.policy.audit({ action: 'goto', sessionId: page.id, outcome: 'ok', engine: s.engine, url, reason: `popup opened by page ${this.id}` });
+    if (/^https?:/i.test(url)) this.policy.safety.taint.ingestPageUrl(url);
+    return page;
+  }
+
+  /** Wait (at most `ms`) until popups this page just opened are adopted and announced. */
+  async popupsSettled(ms = 3000): Promise<void> {
+    if (!this.popupJobs.size) return;
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([Promise.all([...this.popupJobs]), new Promise<void>((r) => (timer = setTimeout(r, ms)))]);
+    clearTimeout(timer);
+  }
+
+  /** The JavaScript dialog held open on this page (see `dialogPolicy`), if any. */
+  dialog(): PageDialog | undefined {
+    return this.session?.openDialog?.();
+  }
+
+  /**
+   * Answer the held dialog. Accepting goes through the gate like a click on the dialog's OK
+   * button (its message is the button's label), so a confirm() that looks like a payment or
+   * an irreversible action needs confirmation. Dismissing is never gated.
+   */
+  async handleDialog(accept: boolean, promptText?: string, opts?: ActionOptions): Promise<PageDialog> {
+    const s = this.requireSession();
+    const d = s.openDialog?.();
+    if (!d || !s.answerDialog) throw new UndError('NO_DIALOG', 'no JavaScript dialog is open on this page');
+    if (!accept) {
+      await s.answerDialog(false, undefined, opts);
+      await this.policy.audit({ action: 'click', sessionId: this.id, outcome: 'ok', engine: s.engine, url: this.url(), reason: `dismissed a ${d.type} dialog` });
+      return d;
+    }
+    const target: ActionTarget = { ref: 'dialog', role: 'button', tag: 'dialog', name: `OK (${d.type}): ${d.message}`.slice(0, 300), inDialog: true };
+    await this.act('click', undefined, { target }, (s2) => s2.answerDialog!(true, promptText, opts));
+    return d;
+  }
+
+  /** Documents the main frame has loaded (undefined on engines that do not count them). */
+  documentCount(): number | undefined {
+    return this.session?.documentCount?.();
+  }
+
+  /** False once the engine page is gone (browser crashed or closed, page closed itself). */
+  alive(): boolean {
+    return !this.closed && (this.session?.alive?.() ?? true);
   }
 
   private async switchTo(s: Session): Promise<void> {
@@ -456,6 +569,46 @@ export class UndPage {
       escalations: 0,
       attempts: [{ engine: s.engine, outcome: 'ok', ms: Date.now() - started }],
     };
+    this._lastDecision = decision;
+    await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: 'ok', engine: s.engine, url: result.finalUrl, reason: decision.reason, durationMs: Date.now() - started });
+    this.policy.safety.taint.ingestPageUrl(result.finalUrl);
+    report('ok');
+    this.emit('navigate', { ts: new Date().toISOString(), pageId: this.id, url: result.url, finalUrl: result.finalUrl, status: result.status, engine: s.engine, decision });
+    return { ...result, engine: s.engine, decision };
+  }
+
+  /**
+   * Reload the current document (browser engines; a page that came from a POST is fetched
+   * again with GET). Gated like `goto`. Engines without a reload re-load the URL.
+   */
+  async reload(opts: GotoOptions = {}): Promise<NavigationResult> {
+    this.assertOpen();
+    if (this.handoffWait) await this.handoffWait;
+    const s = this.requireSession();
+    const url = this.url();
+    if (!s.reload || !/^https?:/i.test(url)) return this.goto(url, opts);
+    await this.refreshSensitive();
+    const started = Date.now();
+    const report = (outcome: PageActionOutcome, err?: unknown) =>
+      this.emitAction({ kind: 'goto', pageUrl: url, url, engine: s.engine, outcome, error: err ? (err as Error).message : undefined, durationMs: Date.now() - started });
+    try {
+      await this.policy.authorize({ kind: 'goto', sessionId: this.id, pageUrl: url, url, destination: url });
+      await this.policy.assertUrl(url, 'navigation');
+    } catch (err) {
+      await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: 'denied', url, reason: (err as Error).message });
+      report(err instanceof ConfirmationRequiredError ? 'rejected' : 'denied', err);
+      throw err;
+    }
+    let result: GotoResult;
+    try {
+      result = this.scrub(await s.reload({ ...this.lastGoto, ...opts }));
+    } catch (err) {
+      await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: err instanceof PolicyViolationError ? 'blocked' : 'error', url, error: (err as Error).message });
+      report(err instanceof PolicyViolationError ? 'denied' : 'error', err);
+      throw err;
+    }
+    this.refs = {};
+    const decision: RouterDecision = { engine: s.engine, initial: s.engine, reason: `reload in ${s.engine}`, forced: false, fromMemory: false, escalations: 0, attempts: [{ engine: s.engine, outcome: 'ok', ms: Date.now() - started }] };
     this._lastDecision = decision;
     await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: 'ok', engine: s.engine, url: result.finalUrl, reason: decision.reason, durationMs: Date.now() - started });
     this.policy.safety.taint.ingestPageUrl(result.finalUrl);
@@ -756,14 +909,8 @@ export class UndPage {
     return this.policy.status();
   }
 
-  /** Gate + audit wrapper for actions. */
-  private async act<T>(
-    kind: ActionKind,
-    target: ElementTarget | undefined,
-    extra: Partial<GateAction>,
-    fn: (s: Session) => Promise<T>,
-    observed: Pick<PageActionEvent, 'value' | 'values' | 'scroll'> = {},
-  ): Promise<T> {
+  /** The GateAction for an action as the gate sees it (live target, form context, destination). */
+  private async gateAction(kind: ActionKind, target: ElementTarget | undefined, extra: Partial<GateAction>): Promise<{ t: { ref?: string; selector?: string; info?: ActionTarget }; action: GateAction }> {
     if (this.handoffWait) await this.handoffWait;
     this.requireSession();
     // Read-tier engines never act in auto mode: move first, so the gate sees the live target on the acting engine.
@@ -777,6 +924,36 @@ export class UndPage {
     if (kind === 'press' && extra.key && /^(Enter|NumpadEnter)$/.test(extra.key) && action.target?.implicitSubmit) action.target = { ...action.target, submits: true };
     const tt = action.target;
     if (!action.destination && tt) action.destination = tt.submits && tt.form ? tt.form.action : tt.role === 'link' ? tt.href : undefined;
+    return { t, action };
+  }
+
+  /**
+   * Run the policy and gate (and any confirmation they need) for a fill, click or select
+   * without performing it, so a batch (a form fill) can be checked before anything changes.
+   * Throws exactly like the action would. A confirm handler that remembers approvals within
+   * one call (the MCP broker does) then lets the same action through without asking again.
+   */
+  async authorizeOnly(kind: 'fill' | 'click' | 'select', target: ElementTarget, value?: string): Promise<void> {
+    const extra: Partial<GateAction> = {};
+    const secretRef = kind === 'fill' && value !== undefined ? parseSecretRef(value) : undefined;
+    if (secretRef) {
+      extra.secretRef = secretRef;
+      extra.valueLength = this.policy.vault.get(secretRef)?.value.length;
+    } else if (kind === 'fill' && value !== undefined) extra.valueLength = value.length;
+    const { action } = await this.gateAction(kind, target, extra);
+    await this.refreshSensitive();
+    await this.policy.authorize(action, { value: kind === 'fill' ? value : undefined });
+  }
+
+  /** Gate + audit wrapper for actions. */
+  private async act<T>(
+    kind: ActionKind,
+    target: ElementTarget | undefined,
+    extra: Partial<GateAction>,
+    fn: (s: Session) => Promise<T>,
+    observed: Pick<PageActionEvent, 'value' | 'values' | 'scroll'> = {},
+  ): Promise<T> {
+    const { t, action } = await this.gateAction(kind, target, extra);
     const t0 = Date.now();
     // Values are only ever observed for known, non-secret targets.
     const safeValue = t.info && !t.info.secret ? observed.value : undefined;
