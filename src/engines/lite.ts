@@ -84,7 +84,8 @@ export class LiteSession extends BaseSession {
     const isHtml = ct === '' || ct.includes('html') || ct.includes('xml');
     const html = isHtml ? res.body : `<html><head><title></title></head><body><pre>${escapeHtml(res.body)}</pre></body></html>`;
     this.load(res.finalUrl, html);
-    return { url, finalUrl: res.finalUrl, status: res.status, contentType: res.contentType, redirects: res.redirects };
+    const retryAfter = res.headers.get('retry-after') ?? undefined;
+    return { url, finalUrl: res.finalUrl, status: res.status, contentType: res.contentType, redirects: res.redirects, ...(retryAfter ? { retryAfter } : {}) };
   }
 
   private load(url: string, html: string): void {

@@ -1,0 +1,43 @@
+# syntax=docker/dockerfile:1.7
+# und-agentic-browser: `und serve` (CDP endpoint) by default; any und command works.
+#
+#   docker build -t und-agentic-browser .
+#   docker run --rm -p 9222:9222 -e UND_SERVE_TOKEN=$(openssl rand -hex 24) und-agentic-browser
+#
+# No secrets are baked in: the serve token comes from the environment at run time.
+
+ARG NODE_IMAGE=node:22-slim
+
+# ---- build: compile TypeScript, then keep production dependencies only ----
+FROM ${NODE_IMAGE} AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY tsconfig.json tsconfig.build.json ./
+COPY src ./src
+RUN npm run build && npm prune --omit=dev --ignore-scripts
+
+# ---- runtime: Node + Playwright's Chromium and its system libraries, non-root ----
+FROM ${NODE_IMAGE} AS runtime
+ENV NODE_ENV=production \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    UND_SERVE_HOST=0.0.0.0 \
+    UND_SERVE_PORT=9222 \
+    UND_CACHE_DIR=/home/und/.cache/und \
+    UND_IDENTITY_DIR=/home/und/.config/und/identity
+WORKDIR /app
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+COPY package.json LICENSE README.md ./
+# Chromium build matching the bundled playwright-core, plus its apt dependencies (needs root).
+RUN node node_modules/playwright-core/cli.js install --with-deps chromium \
+ && rm -rf /var/lib/apt/lists/* /root/.npm /tmp/* \
+ && groupadd --system und && useradd --system --gid und --create-home --home-dir /home/und und \
+ && chmod -R a+rX /ms-playwright
+COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/und-entrypoint
+COPY docker/healthcheck.mjs /app/docker/healthcheck.mjs
+USER und
+EXPOSE 9222
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["node", "/app/docker/healthcheck.mjs"]
+ENTRYPOINT ["und-entrypoint"]
+CMD ["serve"]
