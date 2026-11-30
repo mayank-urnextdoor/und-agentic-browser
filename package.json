@@ -51,6 +51,7 @@
     "und": "node dist/cli/bin.js"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "ipaddr.js": "^2.5.0",
     "linkedom": "^0.18.15",
     "playwright-core": "^1.65.1",
