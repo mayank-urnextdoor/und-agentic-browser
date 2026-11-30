@@ -204,6 +204,13 @@ export async function filterCommand(msg: CdpMessage, policy: Policy): Promise<Fi
   if (method === 'Target.sendMessageToTarget') {
     return { action: 'reject', reason: 'Target.sendMessageToTarget is not allowed by und serve (use flattened sessions)' };
   }
+  if (method === 'DOM.setFileInputFiles') {
+    return {
+      action: 'reject',
+      reason:
+        'DOM.setFileInputFiles is not allowed by und serve (it would read files from the server\'s disk). Send the file contents instead: Playwright locator.setInputFiles({ name, mimeType, buffer }) works over und serve',
+    };
+  }
   if (!isAllowedMethod(method)) return { action: 'reject', reason: `${method} is not allowed by und serve` };
   let out: Record<string, unknown> | undefined;
   switch (method) {
