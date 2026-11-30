@@ -8,6 +8,7 @@ import { createBrowser } from '../../browser.js';
 import { readEnvConfig } from '../../config.js';
 import type { LiveView } from '../../live/index.js';
 import { createLiveBrowser } from '../../live/index.js';
+import { SAFETY_HELP, SAFETY_OPTIONS, safetyPolicyOptions } from '../safety-flags.js';
 import { parseFlow } from '../../record/flow.js';
 import { formatReport, replayFlow } from '../../record/replay.js';
 import type { CliIO } from '../run.js';
@@ -24,7 +25,12 @@ replay options:
   --port N                            Live view port
   --json                              Print the report as JSON
   --allow-private-network             Permit localhost / private IPs
-`;
+
+Sensitive steps (passwords, payments, uploads...) need a human: without --live they fail
+(fail closed); with --live they are approved in the live view. Use secret:name values
+(UND_SECRET_<NAME> / UND_SECRETS_FILE) for passwords instead of literal --var values.
+
+${SAFETY_HELP}`;
 
 export async function cmdReplay(argv: string[], io: CliIO): Promise<number> {
   const { values: v, positionals } = parseArgs({
@@ -41,6 +47,7 @@ export async function cmdReplay(argv: string[], io: CliIO): Promise<number> {
       port: { type: 'string' },
       json: { type: 'boolean' },
       'allow-private-network': { type: 'boolean' },
+      ...SAFETY_OPTIONS,
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -70,7 +77,7 @@ export async function cmdReplay(argv: string[], io: CliIO): Promise<number> {
   const flow = parseFlow(fs.readFileSync(file, 'utf8'));
   const env = readEnvConfig();
   const engine = v.engine ?? flow.engine ?? 'chromium';
-  const policy = { allowPrivateNetwork: v['allow-private-network'] === true || env.allowPrivateNetwork };
+  const policy = { allowPrivateNetwork: v['allow-private-network'] === true || env.allowPrivateNetwork, ...safetyPolicyOptions(v, env.auditLog) };
   let browser: UndBrowser;
   let live: LiveView | undefined;
   if (v.live) {

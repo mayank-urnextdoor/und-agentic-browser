@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Snapshot, UndBrowser, UndPage } from '../src/index.js';
-import { createBrowser } from '../src/index.js';
+import { allowAll, createBrowser } from '../src/index.js';
 import type { Flow } from '../src/record/index.js';
 import { parseFlow, Recorder, replayFlow } from '../src/record/index.js';
 import { hasChromium } from './helpers.js';
@@ -44,7 +44,7 @@ describe.skipIf(!hasChromium)('record and replay round trip (bench scenarios)', 
 
   beforeAll(async () => {
     corpus = await startCorpus();
-    browser = await createBrowser({ engine: 'chromium', memory: false, policy: { allowPrivateNetwork: true } });
+    browser = await createBrowser({ engine: 'chromium', memory: false, policy: { allowPrivateNetwork: true, confirm: allowAll } }); // not a safety test: approve the default gate's confirmations
   });
   afterAll(async () => {
     await browser?.close();

@@ -6,6 +6,7 @@
 import http from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { UndBrowser, UndPage } from '../src/index.js';
+import type { PlaywrightSession } from '../src/index.js';
 import { sensitiveActionGate } from '../src/index.js';
 import { createLiveBrowser } from '../src/live/index.js';
 import type { LiveView } from '../src/live/index.js';
@@ -106,7 +107,14 @@ describe.skipIf(!hasChromium)('live view with chromium', { timeout: 120_000 }, (
     expect((await post('/api/confirm', { id: pending.id, decision: 'approve' })).status).toBe(200);
     await fill;
     const click = page.click(await refOf(page, 'button', 'Sign in'));
-    // "Sign in" is not risky; it runs without approval.
+    // Submitting a password form asks once, with the safety layer's summary: the default
+    // gate (password form) and the Rule of Two (untrusted page + a secret was entered).
+    const submit = await waitFor(() => live.hub.pendingConfirmations().find((c) => c.summary.action === 'click'));
+    expect(submit.summary.rules).toEqual(expect.arrayContaining(['gate', 'rule-of-two']));
+    expect(submit.summary.fields).toEqual(expect.arrayContaining([expect.objectContaining({ label: 'Safety rules' })]));
+    expect(JSON.stringify(submit.summary)).not.toContain('Hunter2-NEW-pass');
+    expect(live.hub.pendingConfirmations()).toHaveLength(1);
+    expect((await post('/api/confirm', { id: submit.id, decision: 'approve' })).status).toBe(200);
     await click;
     expect(live.hub.state().timeline.filter((t) => t.kind === 'fill').at(-1)).toMatchObject({ verdict: 'confirmed', outcome: 'ok' });
     await new Promise((r) => setTimeout(r, 200));
@@ -120,7 +128,9 @@ describe.skipIf(!hasChromium)('live view with chromium', { timeout: 120_000 }, (
     const rec = new Recorder(page, { name: 'handoff', human: live.hub.events });
     await page.goto(`${srv.url}/dynamic`);
     await page.snapshot();
-    const session = page.activeSession()!;
+    // Test-side reads go to the raw Playwright page: the session's evaluate() is the agent's
+    // (redacted: an OTP-looking value would be masked) and the live view must not change that.
+    const session = (page.activeSession() as PlaywrightSession).playwrightPage();
     const box = (sel: string) =>
       session.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: (r.left + r.width / 2) / innerWidth, y: (r.top + r.height / 2) / innerHeight }; })()`) as Promise<{ x: number; y: number }>;
 
@@ -162,6 +172,14 @@ describe.skipIf(!hasChromium)('live view with chromium', { timeout: 120_000 }, (
     const res = await handoff;
     expect(res.outcome).toBe('done');
     expect(res.snapshot.text).toMatch(/button "Reset" \[ref=e\d+\]/);
+    // The paused agent action runs now. The Policy's Rule-of-Two state is per agent (shared
+    // by every page of this browser): after the secret entry in the previous test, this
+    // evaluate() is an external action and asks the human in the live view.
+    const ask = await waitFor(() => agentDone || live.hub.pendingConfirmations().find((c) => c.pageId === page.id));
+    if (ask !== true) {
+      expect(ask.summary.rules).toContain('rule-of-two');
+      expect((await post('/api/confirm', { id: ask.id, decision: 'approve' })).status).toBe(200);
+    }
     expect(await agentAction).toBe('Count is 1');
     expect(page.handoffActive).toBe(false);
     expect((await post('/api/handoff/done', { id: h.id })).status).toBe(404);

@@ -23,6 +23,7 @@ import type { RouterDecision } from '../router.js';
 import type { SnapshotMode } from '../snapshot/types.js';
 import { VERSION } from '../version.js';
 import { cmdLive } from './commands/live.js';
+import { SAFETY_HELP, SAFETY_OPTIONS, SafetyFlagError, safetyPolicyOptions } from './safety-flags.js';
 import { cmdRecord } from './commands/record.js';
 import { cmdReplay } from './commands/replay.js';
 
@@ -42,17 +43,26 @@ Usage:
   und fetch <url> [options]           Load one page and print it
   und scrape <urls...> [options]      Load many pages politely (robots.txt, per-host rate limit)
   und engines [--json]                List engines and whether they are available here
-  und live <url>                      Open a page in the live view and take control (--help)
+  und doctor                          Check the installation
+  und mcp [options]                   MCP server for AI clients, stdio or --http (see und mcp --help)
+  und serve [options]                 Policy-enforcing CDP endpoint for Puppeteer/Playwright (und serve --help)
+  und identity init|show|directory    Web Bot Auth signing identity (see und identity --help)
+  und audit verify <file>             Verify a hash-chained audit log (UND_AUDIT_KEY for HMAC logs)
+  und live <url> [options]            Open a page in the live view and take control (und live --help)
   und record <url> --out <flow.json>  Record a flow in the live view; record export --to playwright (--help)
   und replay <flow.json> --var k=v    Replay a flow without an LLM, self-healing locators (--help)
-  und doctor                          Check the installation
-  und serve [options]                 CDP endpoint for Puppeteer/Playwright (see und serve --help)
-  und identity init|show|directory    Web Bot Auth signing identity (see und identity --help)
-  und audit verify <file>             Verify a tamper-evident audit log (UND_AUDIT_KEY for HMAC logs)
   und --version | --help
 
+Engines (--engine; auto picks the cheapest that works and escalates when a page needs more):
+  lite        HTTP + HTML parser, no JavaScript (fastest)
+  obscura     managed Obscura process over CDP (fast JS engine; UND_OBSCURA_BIN)
+  lightpanda  managed Lightpanda process over CDP (fast JS engine, no rendering)
+  cdp         any CDP endpoint (--cdp-endpoint / UND_CDP_ENDPOINT)
+  chromium    local Chromium via playwright-core (full compatibility)
+  auto        default
+
 fetch options:
-  --engine auto|lite|cdp|chromium     Engine (default auto: cheapest that works, with escalation)
+  --engine auto|lite|obscura|lightpanda|cdp|chromium   Engine (default auto)
   --dump text|html|markdown|links|snapshot|json   What to print (default markdown)
   --mode full|viewport|interactive    Snapshot mode for --dump snapshot (default full)
   --max-tokens N                      Token budget for --dump snapshot
@@ -78,11 +88,16 @@ scrape options:
   --per-host-concurrency N            Max in-flight requests per host (default 1)
   --max-retries N                     Retries after 429/503, honouring Retry-After (default 2)
   --ignore-robots                     Do NOT check robots.txt (only for sites you own or may crawl)
-  plus --engine, --timeout, --wait-until, --allow-private-network, --output, --no-escalate
+  plus --engine, --timeout, --wait-until, --allow-private-network, --output, --no-escalate, --sign
+
+${SAFETY_HELP}
+Sensitive actions (passwords, payments, uploads, cross-origin posts...) need a human: fetch and
+scrape refuse them; use und live, und mcp or und replay --live to approve them.
 
 Environment: UND_ENGINE, UND_CACHE_DIR, UND_ALLOW_PRIVATE_NETWORK, UND_CDP_ENDPOINT,
-             UND_CHROMIUM_EXECUTABLE, UND_AUDIT_LOG, UND_HEADLESS, UND_AGENT_CONTACT,
-             UND_IDENTITY_DIR, UND_WEB_BOT_AUTH, UND_WEB_BOT_AUTH_HOSTS
+             UND_CHROMIUM_EXECUTABLE, UND_OBSCURA_BIN, UND_LIGHTPANDA_BIN, UND_DISABLE_ENGINES,
+             UND_AUDIT_LOG, UND_AUDIT_KEY, UND_SECRETS_FILE, UND_SECRET_<NAME>, UND_HEADLESS,
+             UND_AGENT_CONTACT, UND_IDENTITY_DIR, UND_WEB_BOT_AUTH, UND_WEB_BOT_AUTH_HOSTS
 `;
 
 const COMMON: ParseArgsConfig['options'] = {
@@ -108,6 +123,7 @@ const COMMON: ParseArgsConfig['options'] = {
   'per-host-concurrency': { type: 'string' },
   'max-retries': { type: 'string' },
   sign: { type: 'boolean' },
+  ...SAFETY_OPTIONS,
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean', short: 'v' },
 };
@@ -138,6 +154,15 @@ export function formatDecision(d: RouterDecision): string {
 
 type Values = Record<string, string | boolean | undefined>;
 
+function safetyFlags(v: Values, envAuditLog: string | undefined) {
+  try {
+    return safetyPolicyOptions(v as Record<string, unknown>, envAuditLog);
+  } catch (err) {
+    if (err instanceof SafetyFlagError) throw new UsageError(err.message);
+    throw err;
+  }
+}
+
 async function makeBrowser(v: Values): Promise<UndBrowser> {
   const env = readEnvConfig();
   setDefaultSigner(v.sign ? signerFromIdentity() : signerFromEnv());
@@ -145,7 +170,7 @@ async function makeBrowser(v: Values): Promise<UndBrowser> {
     engine: (v.engine as string | undefined) ?? env.engine ?? 'auto',
     escalate: !v['no-escalate'],
     cdpEndpoint: (v['cdp-endpoint'] as string | undefined) ?? env.cdpEndpoint,
-    policy: new Policy({ allowPrivateNetwork: v['allow-private-network'] === true || env.allowPrivateNetwork }),
+    policy: new Policy({ allowPrivateNetwork: v['allow-private-network'] === true || env.allowPrivateNetwork, ...safetyFlags(v, env.auditLog) }),
     timeoutMs: num('timeout', v.timeout as string | undefined, 30) * 1000,
   });
 }

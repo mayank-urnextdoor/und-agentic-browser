@@ -248,7 +248,7 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
     {
       title: 'Navigate',
       description: 'Open a URL in the current tab (creates the first tab if needed) and return a page snapshot with element refs. The engine is chosen automatically (cheap HTTP engine first, a real browser when the page needs JavaScript).',
-      inputSchema: { url: z.string().min(1).describe('Absolute http(s) URL') },
+      inputSchema: { url: z.string().min(1).describe('Absolute http(s) URL'), confirm_token: confirmToken },
       annotations: NAV,
     },
     async ({ url }, call) => {
@@ -282,9 +282,9 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
     call.r.page(snap.text);
   };
 
-  register('browser_back', { title: 'Back', description: 'Go back to the previous page in this tab (re-loads it) and return a snapshot.', inputSchema: {}, annotations: NAV }, (_a, call) => historyMove(call, -1));
-  register('browser_forward', { title: 'Forward', description: 'Go forward in this tab\'s history (re-loads the page) and return a snapshot.', inputSchema: {}, annotations: NAV }, (_a, call) => historyMove(call, 1));
-  register('browser_reload', { title: 'Reload', description: 'Reload the current page and return a snapshot. Refs from before the reload are invalid.', inputSchema: {}, annotations: NAV }, (_a, call) => historyMove(call, 0));
+  register('browser_back', { title: 'Back', description: 'Go back to the previous page in this tab (re-loads it) and return a snapshot.', inputSchema: { confirm_token: confirmToken }, annotations: NAV }, (_a, call) => historyMove(call, -1));
+  register('browser_forward', { title: 'Forward', description: 'Go forward in this tab\'s history (re-loads the page) and return a snapshot.', inputSchema: { confirm_token: confirmToken }, annotations: NAV }, (_a, call) => historyMove(call, 1));
+  register('browser_reload', { title: 'Reload', description: 'Reload the current page and return a snapshot. Refs from before the reload are invalid.', inputSchema: { confirm_token: confirmToken }, annotations: NAV }, (_a, call) => historyMove(call, 0));
 
   // ------------------------------------------------------------------ reading
 
@@ -643,6 +643,7 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
         action: z.enum(['list', 'new', 'select', 'close']),
         id: z.number().int().min(1).optional().describe('Tab id (from list) for select / close'),
         url: z.string().optional().describe('For new: URL to open'),
+        confirm_token: confirmToken,
       },
       annotations: NAV,
     },
@@ -745,9 +746,26 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
           return '(unknown)';
         }
       })();
+      if (c.liveEnabled) {
+        // Live view: the human takes over in the live view tab (works headless too). The live
+        // view URL carries an access token, so it is printed for the human (server log), not here.
+        await c.ensureJs(tab, 'handoff');
+        const change = engineChange(tab);
+        if (change) call.r.line(change);
+        const before = tab.page.url();
+        const res = await tab.page.handoff(reason, { timeoutMs: options.elicitationTimeoutMs });
+        if (res.outcome !== 'done') {
+          call.r.isError = true;
+          call.r.line(res.outcome === 'timeout' ? 'The user did not finish the hand-off in time.' : 'The user cancelled the hand-off.');
+          return;
+        }
+        call.r.line('The user finished the hand-off in the live view.');
+        await after(call, tab, before);
+        return;
+      }
       if (!options.headed) {
         call.r.line(
-          'Hand-off is not possible: the browser is headless, so the user cannot see it. Ask the user to complete this step themselves, or to restart the MCP server with --headed (add --profile <dir> to keep the login between runs), then try again.',
+          'Hand-off is not possible: the browser is headless, so the user cannot see it. Ask the user to complete this step themselves, or to restart the MCP server with --live (live view in their browser) or --headed (add --profile <dir> to keep the login between runs), then try again.',
         );
         return;
       }
@@ -823,7 +841,7 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
         title: 'Evaluate JavaScript',
         description:
           'Run JavaScript in the page and return its JSON result. function: a function source such as "() => document.title" or "(el) => el.textContent" (with ref). Bypasses the action gate\'s semantic checks; use only when other tools cannot do the job.',
-        inputSchema: { function: z.string().min(1).max(20_000), ref: ref.optional(), element },
+        inputSchema: { function: z.string().min(1).max(20_000), ref: ref.optional(), element, confirm_token: confirmToken },
         annotations: ACT,
       },
       async ({ function: fn, ref: target }, call) => {

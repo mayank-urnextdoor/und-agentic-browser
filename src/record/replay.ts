@@ -99,7 +99,9 @@ async function probeCss(page: UndPage, selector: string): Promise<ElementTarget 
     const ref = (${PAGE_AGENT_SOURCE})(document, { cmd: 'refOf' }, undefined, m[0]);
     return { ref };
   })()`;
-  const r = (await s.evaluate(expr).catch(() => null)) as { ref: string | null } | null;
+  // Map to a snapshot ref in the agent's own world, so the action is gated with full
+  // element context (a bare selector would reach the gate without role/name/form info).
+  const r = (await (s.evaluateAgentWorld ? s.evaluateAgentWorld(expr) : s.evaluate(expr)).catch(() => null)) as { ref: string | null } | null;
   if (!r) return null;
   return r.ref ?? { selector };
 }

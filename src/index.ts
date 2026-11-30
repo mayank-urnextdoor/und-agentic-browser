@@ -19,7 +19,12 @@ export type { EngineInfo } from './engines/registry.js';
 export { BaseSession } from './engines/base-session.js';
 export { LiteEngine, LiteSession, liteFactory, LITE_CAPABILITIES } from './engines/lite.js';
 export { PlaywrightEngine, PlaywrightSession, chromiumFactory, CHROMIUM_CAPABILITIES } from './engines/chromium.js';
+export type { PlaywrightQuirks, PlaywrightSessionExtras } from './engines/chromium.js';
 export { cdpFactory, CDP_CAPABILITIES } from './engines/cdp.js';
+export { ManagedCdpEngine, DEFAULT_POOL, resolvePool } from './engines/managed.js';
+export type { ManagedEngineSpec, LaunchPlan, NetworkMode, PoolStats } from './engines/managed.js';
+export { obscuraFactory, obscuraSpec, OBSCURA_CAPABILITIES, OBSCURA_KNOWN_GAPS } from './engines/obscura.js';
+export { lightpandaFactory, lightpandaSpec, LIGHTPANDA_CAPABILITIES } from './engines/lightpanda.js';
 
 export * from './snapshot/types.js';
 export { buildSnapshot, collectRefs } from './snapshot/render.js';
@@ -33,7 +38,16 @@ export * from './policy/index.js';
 export { safeFetch, policyAgent } from './net/http.js';
 export type { SafeFetchOptions, SafeFetchResult } from './net/http.js';
 export { RobotsTxt, RobotsCache } from './net/robots.js';
-export { HostRateLimiter } from './net/rate-limit.js';
+export { HostRateLimiter, HostScheduler, parseRetryAfter } from './net/rate-limit.js';
+export type { HostSchedulerOptions } from './net/rate-limit.js';
+export { PinningProxy } from './net/pinning-proxy.js';
+export type { PinningProxyOptions, ProxyBlock } from './net/pinning-proxy.js';
+
+// Web Bot Auth identity (also `und-agentic-browser/identity`) and the CDP endpoint
+// (`und-agentic-browser/serve`). The MCP server is a separate entry point
+// (`und-agentic-browser/mcp`) so library users do not load the MCP SDK.
+export * from './identity/index.js';
+export * from './serve/index.js';
 
 export * from './errors.js';
 export { readEnvConfig, defaultCacheDir } from './config.js';

@@ -730,6 +730,12 @@ export class PlaywrightSession extends BaseSession {
     });
   }
 
+  async evaluateAgentWorld(expression: string): Promise<unknown> {
+    if (this.cdp) return (await this.evalIn(await this.getMainFrameId(), expression, true)).value;
+    // Main-world fallback: the agent's table lives under this session's random key.
+    return this.page.evaluate(expression.replaceAll('__undAgentState', this.agentKey));
+  }
+
   async evaluateOn<T = unknown>(target: ElementTarget, fn: string, arg?: unknown): Promise<T> {
     return this.inAction('evaluate', async () => {
       const out = await this.withTarget(target, (l) => l.evaluate(functionFromSource(fn), arg));

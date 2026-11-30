@@ -11,8 +11,8 @@ import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { HandoffHandler, HandoffRequest, HandoffResult, PageActionEvent, PageHandoffEvent, PageNavigateEvent, UndBrowser, UndPage } from '../browser.js';
 import type { AuditEntry, AuditSink } from '../policy/audit.js';
-import { redactAuditEntry, redactUrl } from '../policy/audit.js';
-import type { ConfirmHandler, GateAction } from '../policy/gate.js';
+import { chainHash, GENESIS_HASH, redactAuditEntry, redactUrl } from '../policy/audit.js';
+import type { ConfirmationSummary, ConfirmHandler, GateAction } from '../policy/gate.js';
 import type { PolicyOptions } from '../policy/policy.js';
 import { redact } from '../policy/redact.js';
 import type { RouterDecision } from '../router.js';
@@ -163,21 +163,35 @@ export class LiveHub {
     },
   };
 
+  private memPrev = GENESIS_HASH;
+  private memSeq = 0;
+
   /**
    * Policy options with the live view's confirmation handler and audit tail wired in.
-   * An existing `audit` sink keeps receiving every entry.
+   * An existing `audit` sink keeps receiving every entry; when it is a hash-chained log
+   * (JsonlAuditLog) the tail shows the chained entries exactly as written (seq, prev, hash),
+   * otherwise the hub chains the entries in memory the same way.
    */
   policyOptions(base: PolicyOptions = {}): PolicyOptions {
     const own = base.audit;
-    const tee: AuditSink = own
-      ? {
-          write: async (e) => {
-            this.auditSink.write(e);
-            await own.write(e);
-          },
-          close: own.close ? () => own.close!() : undefined,
+    const tee: AuditSink = {
+      write: async (e) => {
+        const chained = own ? await own.write(e) : undefined;
+        if (chained) {
+          this.auditSink.write(chained);
+          return chained;
         }
-      : this.auditSink;
+        const clean = redactAuditEntry(e);
+        delete clean.hash;
+        const body = { ...clean, seq: this.memSeq, prev: this.memPrev };
+        const hash = chainHash(this.memPrev, body);
+        this.memPrev = hash;
+        this.memSeq++;
+        this.auditSink.write({ ...body, hash });
+        return undefined;
+      },
+      close: own?.close ? () => own.close!() : undefined,
+    };
     return { ...base, confirm: this.confirm, audit: tee };
   }
 
@@ -315,12 +329,12 @@ export class LiveHub {
   // ---------------------------------------------------------------- confirmations
 
   /** ConfirmHandler for the policy: asks the human in the live view; timeout denies. */
-  readonly confirm: ConfirmHandler = (action: GateAction, reason: string) =>
+  readonly confirm: ConfirmHandler = (action: GateAction, reason: string, safety?: ConfirmationSummary) =>
     new Promise<boolean>((resolve) => {
       if (this.closed) return resolve(false);
       const id = randomBytes(12).toString('hex');
       const now = Date.now();
-      const summary = summarizeAction(action, reason);
+      const summary = summarizeAction(action, reason, safety);
       const timer = setTimeout(() => this.decide(id, false, 'timeout'), this.opts.confirmTimeoutMs);
       timer.unref();
       this.confirmations.set(id, { id, pageId: action.sessionId, summary, createdAt: now, expiresAt: now + this.opts.confirmTimeoutMs, resolve, timer });

@@ -10,7 +10,7 @@ export function liveClient(): void {
   type Field = { label: string; value: string; fromPage?: boolean };
   type Conf = { id: string; summary: { headline: string; reason: string; fields: Field[]; engine?: string }; createdAt: number; expiresAt: number };
   type Ho = { id: string; reason: string; url: string; expiresAt: number; input: boolean };
-  type Audit = { ts: string; action: string; outcome: string; url?: string; ref?: string; target?: { role: string; name?: string }; reason?: string; error?: string; engine?: string };
+  type Audit = { ts: string; action: string; outcome: string; url?: string; ref?: string; target?: { role: string; name?: string }; reason?: string; error?: string; engine?: string; rules?: string[]; destination?: string; seq?: number; hash?: string };
   type State = {
     page: null | { url: string; title: string; engine?: string; decision?: { engine: string; initial: string; reason: string; escalations: number }; mirror: { mode: string; input: boolean; detail: string } };
     timeline: Tl[];
@@ -151,9 +151,11 @@ export function liveClient(): void {
       const li = h('li');
       const out = h('span', 'a-outcome', e.outcome);
       out.dataset.v = e.outcome;
-      const parts = [time(e.ts), e.action, ''].join('  ');
+      // Hash-chained entries: sequence number and the first characters of the entry hash.
+      const chain = typeof e.seq === 'number' && e.hash ? `#${e.seq} ${e.hash.slice(0, 8)}` : '';
+      const parts = [chain, time(e.ts), e.action, ''].filter((x, i) => i === 3 || x).join('  ');
       li.append(document.createTextNode(parts), out);
-      const extra = [e.target ? `${e.target.role}${e.target.name ? ' "' + e.target.name + '"' : ''}` : e.ref, e.url, e.reason, e.error].filter(Boolean).join('  ');
+      const extra = [e.target ? `${e.target.role}${e.target.name ? ' "' + e.target.name + '"' : ''}` : e.ref, e.url, e.destination ? `-> ${e.destination}` : '', e.rules?.length ? `[${e.rules.join(', ')}]` : '', e.reason, e.error].filter(Boolean).join('  ');
       if (extra) li.append(document.createTextNode('  ' + extra));
       list.append(li);
     }

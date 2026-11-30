@@ -5,6 +5,7 @@
 import { parseArgs } from 'node:util';
 import { readEnvConfig } from '../../config.js';
 import { createLiveBrowser } from '../../live/index.js';
+import { SAFETY_HELP, SAFETY_OPTIONS, safetyPolicyOptions } from '../safety-flags.js';
 import type { CliIO } from '../run.js';
 
 export const LIVE_HELP = `und live <url> [options]          Open a page in the live view and take control (Done to finish)
@@ -16,7 +17,8 @@ live options:
   --timeout <seconds>                 Hand-off timeout (default 900)
   --allow-private-network             Permit localhost / private IPs for the page
   --no-snapshot                       Do not print the final snapshot
-`;
+
+${SAFETY_HELP}`;
 
 export async function cmdLive(argv: string[], io: CliIO): Promise<number> {
   const { values: v, positionals } = parseArgs({
@@ -30,6 +32,7 @@ export async function cmdLive(argv: string[], io: CliIO): Promise<number> {
       timeout: { type: 'string' },
       'allow-private-network': { type: 'boolean' },
       'no-snapshot': { type: 'boolean' },
+      ...SAFETY_OPTIONS,
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -46,7 +49,7 @@ export async function cmdLive(argv: string[], io: CliIO): Promise<number> {
   const { browser, live } = await createLiveBrowser({
     engine: v.engine ?? 'chromium',
     memory: false,
-    policy: { allowPrivateNetwork: v['allow-private-network'] === true || env.allowPrivateNetwork },
+    policy: { allowPrivateNetwork: v['allow-private-network'] === true || env.allowPrivateNetwork, ...safetyPolicyOptions(v, env.auditLog) },
     live: { port: v.port ? Number(v.port) : 0 },
   });
   try {

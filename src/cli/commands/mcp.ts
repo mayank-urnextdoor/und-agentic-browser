@@ -125,6 +125,15 @@ function int(name: string, v: unknown, dflt: number): number {
   return n;
 }
 
+/** Placeholder until runMcpCommand binds it to the command's stderr. */
+let liveLog: (url: string) => void = () => undefined;
+
+/** Print the live view URL (it carries an access token) for the human on stderr, never to the model. */
+function withLiveUrl<T extends { controller: { onLiveUrl: ((url: string) => void) | undefined } }>(m: T): T {
+  m.controller.onLiveUrl = (url) => liveLog(url);
+  return m;
+}
+
 /** Parse `und mcp` flags into server options + transport settings. Exported for tests. */
 export function parseMcpArgs(argv: string[]): { options: McpServerOptions; http?: { host: string; port: number; token?: string; allowedOrigins: string[] }; help: boolean } {
   let parsed;
@@ -200,6 +209,7 @@ function waitForSignal(): Promise<void> {
 }
 
 export async function runMcpCommand(argv: string[], io: McpIO): Promise<number> {
+  liveLog = (url) => io.stderr.write(`live view (watch, audit tail, hand-off; contains an access token, open it only on this machine): ${url}\n`);
   let cfg;
   try {
     cfg = parseMcpArgs(argv);
@@ -222,7 +232,7 @@ export async function runMcpCommand(argv: string[], io: McpIO): Promise<number> 
       io.stderr.write('und mcp: --token must be at least 16 characters\n');
       return 2;
     }
-    const running = await startHttpServer(() => createMcpServer(cfg.options), { host: cfg.http.host, port: cfg.http.port, token, allowedOrigins: cfg.http.allowedOrigins });
+    const running = await startHttpServer(() => withLiveUrl(createMcpServer(cfg.options)), { host: cfg.http.host, port: cfg.http.port, token, allowedOrigins: cfg.http.allowedOrigins });
     io.stderr.write(`und mcp ${VERSION}: Streamable HTTP on ${running.url}\n`);
     if (generated) io.stderr.write(`bearer token (set UND_MCP_TOKEN or --token to fix it): ${token}\n`);
     if (!['127.0.0.1', 'localhost', '::1'].includes(cfg.http.host)) io.stderr.write(`warning: bound to ${cfg.http.host}; the endpoint is reachable from the network (token still required)\n`);
@@ -231,7 +241,7 @@ export async function runMcpCommand(argv: string[], io: McpIO): Promise<number> 
     return 0;
   }
 
-  const mcp = createMcpServer(cfg.options);
+  const mcp = withLiveUrl(createMcpServer(cfg.options));
   const transport = new StdioServerTransport();
   const closed = new Promise<void>((resolve) => {
     transport.onclose = () => resolve();

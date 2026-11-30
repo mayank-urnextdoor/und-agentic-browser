@@ -10,6 +10,7 @@
  */
 import type { CDPSession, Page } from 'playwright-core';
 import type { UndPage } from '../browser.js';
+import { PlaywrightSession } from '../engines/chromium.js';
 import type { Session } from '../engines/types.js';
 import type { DescribedElement } from '../record/describe.js';
 import { describeFocusedExpression, describePointExpression } from '../record/describe.js';
@@ -40,14 +41,12 @@ export type HumanInput =
   | { type: 'scroll'; dy: number; x?: number; y?: number };
 
 /**
- * The Playwright page behind an engine session, if the session is Playwright-backed.
- * Sessions keep it private; the live view reads it structurally (it only uses it to open a
- * CDP session) so the engine contract stays unchanged.
+ * The Playwright page behind an engine session, if the session is Playwright-backed
+ * (chromium, cdp and the managed obscura / lightpanda engines), via the session's public
+ * `playwrightPage()` accessor. Used only to open a CDP session for screencast and input.
  */
 export function playwrightPageOf(session: Session | undefined): Page | undefined {
-  const p = (session as unknown as { page?: unknown } | undefined)?.page;
-  if (p && typeof p === 'object' && typeof (p as Page).context === 'function' && typeof (p as Page).mainFrame === 'function') return p as Page;
-  return undefined;
+  return session instanceof PlaywrightSession ? session.playwrightPage() : undefined;
 }
 
 const KEYS: Record<string, { code: string; keyCode: number; text?: string }> = {
@@ -183,13 +182,21 @@ export class PageMirror {
     const s = this.session;
     if (!s?.capabilities.js) return null;
     const p = this.point(x, y);
-    return ((await s.evaluate(describePointExpression(p.x, p.y)).catch(() => null)) as DescribedElement | null) ?? null;
+    return ((await this.describe(s, describePointExpression(p.x, p.y))) as DescribedElement | null) ?? null;
   }
 
   async describeFocused(): Promise<DescribedElement | null> {
     const s = this.session;
     if (!s?.capabilities.js) return null;
-    return ((await s.evaluate(describeFocusedExpression()).catch(() => null)) as DescribedElement | null) ?? null;
+    return ((await this.describe(s, describeFocusedExpression())) as DescribedElement | null) ?? null;
+  }
+
+  /**
+   * Describe for the human side: in the snapshot agent's world (so refs resolve), unredacted
+   * and outside the agent's action window (the human's input is not an agent action).
+   */
+  private describe(s: Session, expr: string): Promise<unknown> {
+    return (s.evaluateAgentWorld ? s.evaluateAgentWorld(expr) : s.evaluate(expr)).catch(() => null);
   }
 
   /** Forward one human input event to the page via CDP. */

@@ -77,7 +77,10 @@ export class Recorder {
         if (ctx.session.capabilities.js) {
           try {
             if (ctx.ref && /^e\d+$/.test(ctx.ref)) {
-              d = ((await ctx.session.evaluate(describeRefExpression(ctx.ref))) as DescribedElement | null)?.descriptor ?? null;
+              // The ref table lives with the snapshot agent (isolated world on Chromium).
+              const expr = describeRefExpression(ctx.ref);
+              const out = ctx.session.evaluateAgentWorld ? await ctx.session.evaluateAgentWorld(expr) : await ctx.session.evaluate(expr);
+              d = (out as DescribedElement | null)?.descriptor ?? null;
             }
           } catch {
             d = null;

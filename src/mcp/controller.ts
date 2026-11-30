@@ -14,6 +14,8 @@ import { sensitiveActionGate } from '../policy/gate.js';
 import { Policy } from '../policy/policy.js';
 import type { CallContext, Elicit, TabApprovals } from './confirm.js';
 import { ConfirmBroker, mcpGate } from './confirm.js';
+import { LiveHub } from '../live/hub.js';
+import { LiveServer } from '../live/server.js';
 import type { ResolvedOptions } from './options.js';
 import type { RefInfo } from '../snapshot/types.js';
 
@@ -43,6 +45,11 @@ export class BrowserController {
   private nextTabId = 1;
   private readonly contexts = new Map<string, CallContext>();
   private readonly policy: Policy;
+  /** Live view (`--live`): watch the pages, audit tail, human hand-off. Confirmations stay in MCP. */
+  readonly liveHub: LiveHub | undefined;
+  private liveServer: LiveServer | undefined;
+  /** Called once with the live view URL (contains its access token: for the human, never the model). */
+  onLiveUrl: ((url: string) => void) | undefined;
   /** Set by the tool layer for the duration of a call. */
   elicit: Elicit | null = null;
   private lock: Promise<void> = Promise.resolve();
@@ -50,12 +57,16 @@ export class BrowserController {
   constructor(options: ResolvedOptions) {
     this.options = options;
     this.broker = new ConfirmBroker(options.confirmTokenTtlMs);
+    this.liveHub = options.live ? new LiveHub({}) : undefined;
+    const fileAudit = options.auditLog ? new JsonlAuditLog(options.auditLog) : undefined;
+    // With a live view, the audit tail there shows the same (hash-chained) entries.
+    const audit = this.liveHub ? this.liveHub.policyOptions({ audit: fileAudit }).audit : fileAudit;
     this.policy = new Policy({
       allowPrivateNetwork: options.allowPrivateNetwork,
       allowedOrigins: options.allowedOrigins.length ? options.allowedOrigins : undefined,
       allowedWriteOrigins: options.allowedWriteOrigins.length ? options.allowedWriteOrigins : undefined,
       blockedHosts: options.blockedHosts.length ? options.blockedHosts : undefined,
-      audit: options.auditLog ? new JsonlAuditLog(options.auditLog) : undefined,
+      audit,
       scope: options.scope,
       sensitive: options.sensitive || undefined,
       sensitiveOrigins: options.sensitiveOrigins.length ? options.sensitiveOrigins : undefined,
@@ -105,7 +116,18 @@ export class BrowserController {
         memory: o.memory,
         cacheDir: o.cacheDir,
       }).then(
-        (b) => {
+        async (b) => {
+          if (this.liveHub) {
+            try {
+              this.liveServer ??= new LiveServer(this.liveHub, { port: this.options.live?.port ?? 0 });
+              await this.liveServer.start();
+              this.liveHub.attach(b);
+              this.onLiveUrl?.(this.liveServer.url);
+            } catch (err) {
+              await b.close().catch(() => undefined);
+              throw err;
+            }
+          }
           this.browser = b;
           this.launching = undefined;
           return b;
@@ -305,5 +327,14 @@ export class BrowserController {
     const b = this.browser ?? (this.launching ? await this.launching.catch(() => undefined) : undefined);
     this.browser = undefined;
     if (b) await b.close();
+    if (this.liveServer) {
+      await this.liveServer.close().catch(() => undefined);
+      this.liveServer = undefined;
+    }
+  }
+
+  /** True when hand-offs go to the live view (`--live`). */
+  get liveEnabled(): boolean {
+    return this.liveHub !== undefined;
   }
 }

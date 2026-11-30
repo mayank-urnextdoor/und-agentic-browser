@@ -48,7 +48,9 @@ export interface AuditEntry {
 }
 
 export interface AuditSink {
-  write(entry: AuditEntry): void | Promise<void>;
+  /** Write one entry. Chaining sinks may return the entry as written (with seq/prev/hash). */
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- existing sinks return nothing
+  write(entry: AuditEntry): void | AuditEntry | Promise<void | AuditEntry>;
   close?(): void | Promise<void>;
 }
 
@@ -139,15 +141,17 @@ export class JsonlAuditLog implements AuditSink {
     }
   }
 
-  write(entry: AuditEntry): void {
+  write(entry: AuditEntry): AuditEntry {
     const clean = redactAuditEntry(entry);
     delete clean.hash;
     let body: Omit<AuditEntry, 'hash'> = { ...clean, seq: this.seq, prev: this.prev };
     if (this.scrub) body = JSON.parse(this.scrub(JSON.stringify(body))) as Omit<AuditEntry, 'hash'>;
     const hash = chainHash(this.prev, body, this.key);
-    fs.appendFileSync(this.file, JSON.stringify({ ...body, hash }) + '\n', 'utf8');
+    const written = { ...body, hash } as AuditEntry;
+    fs.appendFileSync(this.file, JSON.stringify(written) + '\n', 'utf8');
     this.prev = hash;
     this.seq++;
+    return written;
   }
 
   /** Hash of the newest entry (publish it elsewhere to detect truncation). */

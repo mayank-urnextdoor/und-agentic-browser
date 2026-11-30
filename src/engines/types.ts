@@ -146,6 +146,12 @@ export interface Session {
    * Throws StaleRefError if the ref is gone.
    */
   evaluateOn?<T = unknown>(target: ElementTarget, fn: string, arg?: unknown): Promise<T>;
+  /**
+   * @internal In-process integrations only (recorder, live view): evaluate an expression in
+   * the world where the snapshot agent's ref table lives (the isolated world for Chromium),
+   * main frame, unredacted and outside any action window. Never expose this to a model.
+   */
+  evaluateAgentWorld?(expression: string): Promise<unknown>;
 
   snapshot(opts?: SnapshotOptions): Promise<Snapshot>;
   markdown(): Promise<string>;

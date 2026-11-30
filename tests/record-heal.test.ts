@@ -6,7 +6,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { UndBrowser } from '../src/index.js';
-import { createBrowser } from '../src/index.js';
+import { allowAll, createBrowser } from '../src/index.js';
 import type { Flow } from '../src/record/index.js';
 import { formatReport, fuzzyMatch, Recorder, replayFlow, similarity } from '../src/record/index.js';
 import { hasChromium } from './helpers.js';
@@ -62,7 +62,7 @@ describe.skipIf(!hasChromium)('self-healing replay', () => {
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    browser = await createBrowser({ engine: 'chromium', memory: false, policy: { allowPrivateNetwork: true } });
+    browser = await createBrowser({ engine: 'chromium', memory: false, policy: { allowPrivateNetwork: true, confirm: allowAll } }); // not a safety test: approve the default gate's confirmations
 
     const p = await browser.newPage();
     const rec = new Recorder(p, { name: 'settings' });

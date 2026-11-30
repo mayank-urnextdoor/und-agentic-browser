@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createBrowser } from '../src/index.js';
+import { allowAll, createBrowser } from '../src/index.js';
 import type { Flow } from '../src/record/index.js';
 import { exportPlaywright, parseFlow, Recorder } from '../src/record/index.js';
 import { runCli } from '../src/cli/run.js';
@@ -88,7 +88,7 @@ describe.skipIf(!hasChromium)('playwright export (runs with @playwright/test)', 
 
   beforeAll(async () => {
     corpus = await startCorpus();
-    const browser = await createBrowser({ engine: 'chromium', memory: false, policy: { allowPrivateNetwork: true } });
+    const browser = await createBrowser({ engine: 'chromium', memory: false, policy: { allowPrivateNetwork: true, confirm: allowAll } }); // not a safety test: approve the default gate's confirmations
     try {
       const page = await browser.newPage();
       const rec = new Recorder(page, { name: 'login-otp export' });
