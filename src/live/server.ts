@@ -73,6 +73,8 @@ export class LiveServer {
   private readonly offs: (() => void)[] = [];
   private frameTimer: NodeJS.Timeout | undefined;
   private heartbeat: NodeJS.Timeout | undefined;
+  /** Last authenticated state / frame poll (clients without EventSource poll instead). */
+  private lastPoll = 0;
 
   constructor(hub: LiveHub, opts: LiveServerOptions = {}) {
     const host = opts.host ?? '127.0.0.1';
@@ -91,6 +93,11 @@ export class LiveServer {
   /** URL to open in a browser (carries the token once). */
   get url(): string {
     return `${this.origin}/?token=${this.token}`;
+  }
+
+  /** True while someone has the live view open (an event stream, or a poll in the last 10 s). */
+  get watching(): boolean {
+    return this.clients.size > 0 || Date.now() - this.lastPoll < 10_000;
   }
 
   private get cookieName(): string {
@@ -202,7 +209,14 @@ export class LiveServer {
         case '/assets/app.css':
           return this.send(res, 200, LIVE_CSS, 'text/css; charset=utf-8');
         case '/api/state':
+          this.lastPoll = Date.now();
           return this.send(res, 200, JSON.stringify(this.hub.state()), 'application/json; charset=utf-8');
+        case '/api/frame': {
+          // Polling fallback for browsers without EventSource (or when the stream fails).
+          this.lastPoll = Date.now();
+          const f = this.hub.frame;
+          return this.send(res, 200, f ? JSON.stringify({ data: f.data, width: f.width, height: f.height }) : 'null', 'application/json; charset=utf-8');
+        }
         case '/api/events':
           return this.openEvents(res);
         default:

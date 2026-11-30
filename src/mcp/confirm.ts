@@ -46,7 +46,7 @@ export type ConfirmCategory =
 
 export const CATEGORY_LABEL: Record<ConfirmCategory, string> = {
   'secret-input': 'enter data into a secret field (password / one-time code / card)',
-  'login-submit': 'submit a login form containing a password',
+  'login-submit': 'submit a login form (password or one-time code)',
   payment: 'payment or purchase',
   irreversible: 'irreversible account or money action',
   'send-message': 'send or publish a message',
@@ -65,7 +65,7 @@ export const CATEGORY_LABEL: Record<ConfirmCategory, string> = {
  */
 export const CATEGORY_WHY: Record<ConfirmCategory, string> = {
   'secret-input': 'the target is a password, one-time code or card field',
-  'login-submit': 'the form contains a filled password or secret field',
+  'login-submit': 'the form being submitted has a password or one-time code field',
   payment: 'the target label looks like a payment or purchase',
   irreversible: 'the target label looks like an irreversible account or money action',
   'send-message': 'the target label looks like it sends or publishes a message',
@@ -138,7 +138,18 @@ interface StoredToken {
   secretOrigins: string[];
 }
 
-export type Elicit = (message: string) => Promise<'approved' | 'declined' | 'unsupported' | 'no-answer'>;
+/** What is being confirmed (for channels that build their own summary, e.g. the live view). */
+export interface ElicitDetail {
+  action: GateAction;
+  reason: string;
+  safety?: ConfirmationSummary;
+}
+
+/**
+ * Ask a human. `unsupported` falls back to a confirm token; `deferred` means the channel exists
+ * but nobody is there to answer right now (the action is refused, no token is issued).
+ */
+export type Elicit = (message: string, detail?: ElicitDetail) => Promise<'approved' | 'declined' | 'unsupported' | 'no-answer' | 'deferred'>;
 
 export function sha(s: string): string {
   return createHash('sha256').update(s).digest('hex');
@@ -249,6 +260,8 @@ export function mcpGate(deps: GateDeps): Gate {
         if (a.target?.submits && f && (f.hasPassword || f.hasOtp) && (approvals?.secretOrigins.has(origin) || ctx?.secretOrigins.has(origin))) return { decision: 'allow' };
         // Secret entry is the MCP gate's job (it classifies it as secret-input first).
         if ((a.kind === 'fill' || a.kind === 'type') && a.target?.secret) return { decision: 'allow' };
+        // Submitting a login form (password / one-time code field, even an empty one) is a login submit.
+        if (a.target?.submits && f && (f.hasPassword || f.hasOtp)) return { decision: 'needsConfirmation', reason: `login-submit: submitting a login form (${f.hasPassword ? 'password' : 'one-time code'} field)` };
         return { decision: 'needsConfirmation', reason: `sensitive: ${v.reason}` };
       });
     },
@@ -389,8 +402,10 @@ export class ConfirmBroker {
     if (elicit) {
       const answer = await elicit(
         `The AI agent wants to perform an action that needs your approval.\n\n${summary}\n\nApprove only if you asked for this.`,
+        { action: a, reason, safety },
       );
       if (answer === 'approved') return grant();
+      if (answer === 'deferred') return false;
       if (answer === 'declined' || answer === 'no-answer') {
         ctx.declined = answer === 'declined' ? 'The user declined this action.' : 'No answer from the user before the confirmation timed out.';
         return false;
