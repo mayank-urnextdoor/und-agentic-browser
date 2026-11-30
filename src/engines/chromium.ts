@@ -233,7 +233,7 @@ export class PlaywrightSession extends BaseSession {
         const d = await policy.checkUrl(url, topLevel ? 'navigation' : 'request');
         if (!d.allowed) {
           this.noteBlocked(url, d.rule, d.reason, surface);
-          await route.abort('blockedbyclient');
+          await this.refuse(route, topLevel);
           return;
         }
         const n = await policy.authorizeRequest({
@@ -250,7 +250,7 @@ export class PlaywrightSession extends BaseSession {
         });
         if (!n.allowed) {
           this.noteBlocked(url, n.rule, n.reason, surface);
-          await route.abort('blockedbyclient');
+          await this.refuse(route, topLevel);
           return;
         }
         const strictSub = policy.scope?.subresources === 'read';
@@ -280,7 +280,7 @@ export class PlaywrightSession extends BaseSession {
             : d2;
           if (!n2.allowed) {
             this.noteBlocked(next, n2.rule, n2.reason, surface);
-            await route.abort('blockedbyclient');
+            await this.refuse(route, topLevel);
             return;
           }
           if (topLevel && frame === this.page.mainFrame()) this.hops.push(url);
@@ -298,6 +298,16 @@ export class PlaywrightSession extends BaseSession {
       }
     };
     await this.context.route('**/*', handler);
+  }
+
+  /**
+   * Refuse a request. A blocked top-level navigation that the page started itself (script,
+   * link, form) is answered with 204 No Content, so the browser stays on the current page
+   * instead of committing an error page (the agent keeps its page and refs).
+   */
+  private async refuse(route: Route, topLevel: boolean): Promise<void> {
+    if (topLevel && !this.inGoto) await route.fulfill({ status: 204, body: '' });
+    else await route.abort('blockedbyclient');
   }
 
   private async onDownload(d: Download, dir: string): Promise<void> {
@@ -351,6 +361,7 @@ export class PlaywrightSession extends BaseSession {
     return u === 'about:blank' && !this.navigated ? '' : u;
   }
   private navigated = false;
+  private inGoto = false;
 
   async goto(url: string, opts: GotoOptions = {}): Promise<GotoResult> {
     await this.policy.assertUrl(url, 'navigation');
@@ -359,11 +370,14 @@ export class PlaywrightSession extends BaseSession {
     this.pageErrors = 0;
     let resp;
     try {
+      this.inGoto = true;
       resp = await this.page.goto(url, { waitUntil: opts.waitUntil ?? 'load', timeout: opts.timeoutMs ?? this.timeoutMs });
     } catch (err) {
       const b = this.blocked[0];
       if (b) throw new PolicyViolationError(b.rule, b.url, b.reason);
       throw new NavigationError(url, `navigation to ${url} failed: ${(err as Error).message.split('\n')[0]}`, { cause: err });
+    } finally {
+      this.inGoto = false;
     }
     this.navigated = true;
     this.onNavigated();
@@ -435,10 +449,10 @@ export class PlaywrightSession extends BaseSession {
           result: { value?: unknown; objectId?: string; subtype?: string };
           exceptionDetails?: { text: string; exception?: { description?: string } };
         };
-        if (r.exceptionDetails) throw new Error(`page agent failed: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
+        if (r.exceptionDetails) throw Object.assign(new Error(`page agent failed: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`), { agentError: true });
         return { value: r.result.value, objectId: r.result.subtype === 'null' ? undefined : r.result.objectId, session: w.session };
       } catch (err) {
-        if (attempt === 0 && /context|destroyed|detached|target closed|No frame/i.test((err as Error).message)) {
+        if (attempt === 0 && !(err as { agentError?: boolean }).agentError && /Cannot find context|context was destroyed|detached|No frame/i.test((err as Error).message)) {
           this.worlds.delete(frameId);
           continue;
         }
