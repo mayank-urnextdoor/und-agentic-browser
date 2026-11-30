@@ -189,8 +189,12 @@ describe.skipIf(!OBSCURA)('real Obscura engine', { timeout: 120_000 }, () => {
     try {
       const s = await e.newSession({ policy: new Policy({ allowPrivateNetwork: true }) });
       const port = e.stats().instances[0]!.port;
-      const anon = await fetch(`http://127.0.0.1:${port}/json/version`);
-      expect(anon.status).toBe(401);
+      // Obscura refuses unauthenticated requests with 401, or by resetting the connection.
+      const anon = await fetch(`http://127.0.0.1:${port}/json/version`).then(
+        (r) => r.status,
+        (err: Error & { cause?: { code?: string } }) => err.cause?.code ?? err.message,
+      );
+      expect([401, 'ECONNRESET']).toContain(anon);
       await s.goto(`${srv.url}/ua`);
       const ua = await s.text();
       expect(ua).toContain(BROWSER_UA_SUFFIX);

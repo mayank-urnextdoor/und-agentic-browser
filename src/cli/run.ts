@@ -271,7 +271,7 @@ async function cmdEngines(v: Values, io: CliIO): Promise<number> {
       .filter(([, on]) => on)
       .map(([k]) => k)
       .join(',') || '-';
-    io.stdout.write(`${e.available ? '✓' : '✗'} ${e.name.padEnd(9)} cost=${String(e.cost).padEnd(3)} caps=${caps.padEnd(28)} ${e.detail}\n`);
+    io.stdout.write(`${e.available ? '✓' : '✗'} ${e.name.padEnd(10)} cost=${String(e.cost).padEnd(3)} caps=${caps.padEnd(28)} ${e.detail}\n`);
   }
   return 0;
 }
@@ -289,6 +289,9 @@ async function cmdDoctor(io: CliIO): Promise<number> {
   if (env.auditLog) w(`  audit log ${env.auditLog}`);
   const engines = await detectEngines({ cdpEndpoint: env.cdpEndpoint, chromiumExecutable: env.chromiumExecutable });
   for (const e of engines) w(`${e.available ? '✓' : '·'} engine ${e.name}: ${e.detail}`);
+  if (!engines.some((e) => (e.name === 'obscura' || e.name === 'lightpanda') && e.available)) {
+    w('  hint: install Obscura (UND_OBSCURA_BIN) or Lightpanda (UND_LIGHTPANDA_BIN) for a fast JS engine between lite and chromium');
+  }
   const chromium = engines.find((e) => e.name === 'chromium');
   if (chromium?.available) {
     const t0 = Date.now();
