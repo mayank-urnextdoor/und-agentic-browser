@@ -146,8 +146,12 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for every contract, how the router decide
 | engine | what | JS | cost |
 |---|---|---|---|
 | `lite` | undici fetch + linkedom parser; fetches iframes itself | no | 0 |
-| `cdp` | any CDP endpoint (`UND_CDP_ENDPOINT`): Obscura, Lightpanda, remote Chrome | yes | 10 |
+| `obscura` | managed Obscura process (when installed); read tier in auto mode: actions move to chromium | yes | 5 |
+| `lightpanda` | managed Lightpanda process (Linux/macOS/WSL2; untested live); read tier like Obscura | yes | 6 |
+| `cdp` | any CDP endpoint (`UND_CDP_ENDPOINT`): a remote Chrome or another CDP browser | yes | 10 |
 | `chromium` | local Chromium via playwright-core | yes | 20 |
+
+Details, declared engine gaps and measurements: [docs/engines.md](docs/engines.md).
 
 ## Measurements
 
