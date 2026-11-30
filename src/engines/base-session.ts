@@ -39,7 +39,7 @@ export abstract class BaseSession implements Session {
   protected readonly policy: Policy;
   protected readonly timeoutMs: number;
   private history: SnapshotHistory | undefined;
-  /** Highest ref number handed out per frame prefix (refs never repeat across documents). */
+  /** Highest ref number handed out per frame prefix in the current document (reset on navigation). */
   private readonly refSeeds = new Map<string, number>();
 
   constructor(opts: SessionOptions) {
@@ -62,6 +62,10 @@ export abstract class BaseSession implements Session {
   /** Engines call this after every successful navigation. */
   protected onNavigated(): void {
     this.history = undefined;
+    // Ref numbering restarts per document (e1, e2... on every page; f1e3 in frames), so refs
+    // stay short instead of growing for the life of the tab. A ref from the previous page is
+    // gone from the new document's ref table until a snapshot hands out that number again.
+    this.refSeeds.clear();
   }
 
   abstract url(): string;
@@ -142,7 +146,7 @@ export abstract class BaseSession implements Session {
   }
 
   async adoptRefs(refs: RefInfo[]): Promise<{ adopted: string[]; missing: string[] }> {
-    const res = await this.runAgent<{ adopted: string[]; missing: string[] }>({ cmd: 'adopt', refs });
+    const res = await this.runAgent<{ adopted: string[]; missing: string[] }>({ cmd: 'adopt', refs, baseUrl: this.url() });
     for (const r of res.adopted) this.noteRef(r);
     return res;
   }

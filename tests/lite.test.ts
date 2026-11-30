@@ -45,11 +45,10 @@ describe('lite engine: reading', () => {
     const a = await s.snapshot();
     const b = await s.snapshot({ mode: 'interactive' });
     expect(Object.keys(b.refs)).toEqual(Object.keys(a.refs));
-    // ...and never reuses numbers after navigating to a new document
+    // ...and numbering restarts with each new document (refs stay short on long sessions)
     await s.goto(`${srv.url}/login`);
     const c = await s.snapshot();
-    const maxA = Math.max(...Object.keys(a.refs).map((r) => Number(r.slice(1))));
-    expect(Math.min(...Object.keys(c.refs).map((r) => Number(r.slice(1))))).toBeGreaterThan(maxA);
+    expect(Math.min(...Object.keys(c.refs).map((r) => Number(r.slice(1))))).toBe(1);
   });
 
   it('interactive mode keeps only actionable elements with landmark context', async () => {

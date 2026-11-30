@@ -24,14 +24,14 @@ export interface AgentState {
 }
 
 export type AgentCommand = (
-  | { cmd: 'snapshot'; layout: boolean; includeHidden: boolean; maxTextLength: number; baseUrl: string; seed: number; prefix?: string }
+  | { cmd: 'snapshot'; layout: boolean; includeHidden: boolean; maxTextLength: number; baseUrl: string; seed: number; prefix?: string; maxNodes?: number }
   | { cmd: 'markdown'; layout: boolean; baseUrl: string }
   | { cmd: 'links'; layout: boolean; baseUrl: string }
   | { cmd: 'text'; layout: boolean }
   | { cmd: 'signals'; layout: boolean }
   | { cmd: 'resolve'; ref: string }
   | { cmd: 'describe'; ref: string }
-  | { cmd: 'adopt'; refs: RefInfo[] }
+  | { cmd: 'adopt'; refs: RefInfo[]; baseUrl?: string }
   | { cmd: 'reset' }
   | { cmd: 'refOf' }
   /** Mark the element behind `ref` with `data-und-act=nonce` so the engine can act on exactly that element. */
@@ -109,6 +109,7 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
   /** Frame qualifier for refs (`f1e3`); empty for the main document. */
   const refPrefix = command.cmd === 'snapshot' ? (command.prefix ?? '') : '';
   const LEAF_ROLES = new Set(['button', 'link', 'heading', 'img', 'textbox', 'searchbox', 'combobox', 'listbox', 'checkbox', 'radio', 'switch', 'slider', 'spinbutton', 'option', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'progressbar', 'meter', 'iframe', 'treeitem']);
+  const COPY_BUTTON = /^(copy|copy code|copy to clipboard|copied!?|copy link)$/i;
   const SECRET_AUTOCOMPLETE = /(^|\s)(current-password|new-password|one-time-code|cc-number|cc-csc|cc-exp|cc-exp-month|cc-exp-year)(\s|$)/i;
   const SECRET_HINT = /pass(word|wd|code|phrase)?|\botp\b|one.?time|2fa|mfa|totp|verification.?code|security.?code|auth.?code|\bcvv|\bcvc|\bcsc\b|card.?(number|no)|cc-?num|\bpin\b|\bssn\b|secret|api.?key|token/i;
 
@@ -150,6 +151,9 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
    * order, no specificity, @-rules skipped) plus inline styles.
    */
   let sheetStyles: Map<Element, Record<string, string>> | undefined;
+  /** Properties the no-layout visibility check reads; rules setting none of them are skipped (one selector query less each). */
+  const VIS_PROPS =
+    /^(display|visibility|opacity|font-size|position|left|top|right|text-indent|overflow|overflow-x|overflow-y|height|max-height|width|clip|clip-path|color|background|background-color)$/;
   function styleRules(): Map<Element, Record<string, string>> {
     if (sheetStyles) return sheetStyles;
     sheetStyles = new Map();
@@ -161,8 +165,10 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       const re = /([^{}]+)\{([^{}]*)\}/g;
       let m: RegExpExecArray | null;
       while ((m = re.exec(flat))) {
+        const all: Record<string, string> = {};
+        parseDecls(m[2]!, all);
         const decls: Record<string, string> = {};
-        parseDecls(m[2]!, decls);
+        for (const k of Object.keys(all)) if (VIS_PROPS.test(k)) decls[k] = all[k]!;
         if (!Object.keys(decls).length) continue;
         for (const sel of m[1]!.split(',')) {
           const s = sel.trim();
@@ -185,10 +191,13 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     return sheetStyles;
   }
 
+  const EMPTY_STYLE: Record<string, string> = {};
   function staticStyle(el: Element): Record<string, string> {
-    const out: Record<string, string> = { ...(styleRules().get(el) ?? {}) };
+    const sheet = styleRules().get(el);
     const s = attr(el, 'style');
-    if (s) parseDecls(s, out);
+    if (!s) return sheet ?? EMPTY_STYLE;
+    const out: Record<string, string> = sheet ? { ...sheet } : {};
+    parseDecls(s, out);
     return out;
   }
 
@@ -260,8 +269,18 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     return res;
   }
 
+  /** isHiddenSelf results for this call (snapshot, markdown and name computation ask about the same elements many times). */
+  const hiddenCache = new Map<Element, boolean>();
   /** True if the element itself (not counting ancestors) makes its subtree non-rendered. */
   function isHiddenSelf(el: Element): boolean {
+    const hit = hiddenCache.get(el);
+    if (hit !== undefined) return hit;
+    const res = computeHiddenSelf(el);
+    hiddenCache.set(el, res);
+    return res;
+  }
+
+  function computeHiddenSelf(el: Element): boolean {
     if (el.hasAttribute('hidden')) return true;
     if (attr(el, 'aria-hidden') === 'true') return true;
     const t = tagOf(el);
@@ -312,6 +331,76 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       const bg = parseColor((st['background-color'] ?? st['background'])!);
       if (fg && bg && bg[3] >= 0.9 && contrast(fg, bg) < 1.25) return true;
     }
+    return conventionallyHidden(el);
+  }
+
+  /**
+   * No-layout engines cannot evaluate external stylesheets. These are the hiding conventions
+   * that do not depend on the stylesheet's content and that real pages use heavily: utility
+   * classes (`hidden`, `d-none`, ...; not when a breakpoint class shows the element again), CSS checkbox-hack popups (an unchecked
+   * `aria-haspopup` checkbox followed by its menu), disclosure content whose controller says
+   * `aria-expanded="false"`, and "skip to content" links.
+   */
+  // Screen-reader-only classes are deliberately absent: that text is part of accessible names.
+  const HIDDEN_CLASS = /^(hidden|d-none|hide|is-hidden|u-hidden|invisible)$/;
+  const SHOWN_AT_BREAKPOINT = /^(d-(sm|md|lg|xl|xxl)-|(sm|md|lg|xl|2xl):)(block|flex|inline|inline-block|inline-flex|grid|inline-grid|table|table-cell|contents|flow-root|list-item)$/;
+  let collapsedIds: Set<string> | undefined;
+  let popupClosed: Set<Element> | undefined;
+  let autocollapse: number | undefined;
+  function collapsedTable(table: Element): boolean {
+    const tokens = (attr(table, 'class') ?? '').split(/\s+/);
+    if (!tokens.includes('mw-collapsible')) return false;
+    if (tokens.includes('mw-collapsed')) return true;
+    if (!tokens.includes('autocollapse')) return false;
+    // MediaWiki collapses "autocollapse" boxes when the page has more than one.
+    if (autocollapse === undefined) autocollapse = doc.querySelectorAll('.autocollapse').length;
+    return autocollapse > 1;
+  }
+  function conventionallyHidden(el: Element): boolean {
+    const cls = attr(el, 'class');
+    if (cls) {
+      const tokens = cls.split(/\s+/);
+      if (tokens.some((c) => HIDDEN_CLASS.test(c)) && !tokens.some((c) => SHOWN_AT_BREAKPOINT.test(c))) return true;
+      // Bootstrap collapse panels are display:none until `.show` (`.in` in Bootstrap 3); a navbar's collapse shows on desktop.
+      if (tokens.includes('collapse') && !tokens.includes('show') && !tokens.includes('in') && !tokens.includes('navbar-collapse')) return true;
+    }
+    const t = tagOf(el);
+    // MediaWiki collapsible tables (navboxes): only the title row shows until expanded.
+    if (t === 'tr') {
+      const table = el.closest('table');
+      if (table && collapsedTable(table) && el !== table.querySelector('tr')) return true;
+    }
+    if (t !== 'label' && t !== 'input') {
+      if (!popupClosed) {
+        // Elements after an unchecked aria-haspopup checkbox (`:not(:checked) ~ .menu`), built once.
+        popupClosed = new Set();
+        const boxes = doc.querySelectorAll('input[aria-haspopup]');
+        for (let i = 0; i < boxes.length; i++) {
+          const b = boxes[i]!;
+          const hp = attr(b, 'aria-haspopup');
+          if ((attr(b, 'type') ?? '').toLowerCase() !== 'checkbox' || hp === 'false' || isChecked(b)) continue;
+          for (let s = b.nextElementSibling; s; s = s.nextElementSibling) {
+            if (popupClosed.has(s)) break;
+            popupClosed.add(s);
+          }
+        }
+      }
+      if (popupClosed.has(el)) return true;
+    }
+    const id = attr(el, 'id');
+    if (id) {
+      if (!collapsedIds) {
+        collapsedIds = new Set();
+        const ctl = doc.querySelectorAll('[aria-expanded="false"][aria-controls]');
+        for (let i = 0; i < ctl.length; i++) {
+          const c = ctl[i]!;
+          if (roleOf(c) === 'combobox' || tagOf(c) === 'input') continue;
+          for (const x of (attr(c, 'aria-controls') ?? '').split(/\s+/)) if (x) collapsedIds.add(x);
+        }
+      }
+      if (collapsedIds.has(id)) return true;
+    }
+    if (t === 'a' && /^#/.test(attr(el, 'href') ?? '') && /^(skip|jump) to\b/i.test(collapse(el.textContent))) return true;
     return false;
   }
 
@@ -415,6 +504,26 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     if (el.hasAttribute('onclick')) return true;
     const ti = attr(el, 'tabindex');
     if (ti !== null && parseInt(ti, 10) >= 0 && role !== null) return true;
+    if (role === 'img') return hoverableImage(el);
+    return false;
+  }
+
+  const HOVER_HINT = /avatar|profile[-_ ]?(pic|photo|image|img)|user[-_ ]?(pic|photo|image|img)|tooltip|hovercard|popover/i;
+  /**
+   * Images that can be acted on although they are not links or buttons: avatars and images in
+   * hover targets (tooltips, hover cards). They get a ref so an agent can hover them. Images
+   * inside a link or button are reached through that control instead.
+   */
+  function hoverableImage(el: Element): boolean {
+    if (el.closest('a[href], button, [role="button"], [role="link"], summary, label')) return false;
+    if (el.hasAttribute('title') || el.hasAttribute('onmouseover') || el.hasAttribute('onmouseenter') || el.hasAttribute('usemap')) return true;
+    if (HOVER_HINT.test(`${attr(el, 'class') ?? ''} ${attr(el, 'alt') ?? ''} ${attr(el, 'src') ?? ''}`)) return true;
+    let p = el.parentElement;
+    for (let i = 0; p && i < 3; i++, p = p.parentElement) {
+      if (p.hasAttribute('title') || p.hasAttribute('aria-describedby') || p.hasAttribute('aria-haspopup') || p.hasAttribute('onmouseover') || p.hasAttribute('onmouseenter')) return true;
+      if (p.hasAttribute('data-tooltip') || p.hasAttribute('data-tip') || p.hasAttribute('data-hovercard-url') || p.hasAttribute('data-hovercard-type')) return true;
+      if (HOVER_HINT.test(attr(p, 'class') ?? '')) return true;
+    }
     return false;
   }
 
@@ -439,16 +548,25 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     return out;
   }
 
+  /** `label[for]` elements by target id, built once per call. */
+  let labelsFor: Map<string, Element[]> | undefined;
   function labelText(el: Element): string {
     const id = attr(el, 'id');
     if (id) {
-      const labels = doc.querySelectorAll('label[for]');
-      for (let i = 0; i < labels.length; i++) {
-        const l = labels[i]!;
-        if (attr(l, 'for') === id) {
-          const t = collapse(textOf(l, true));
-          if (t) return t;
+      if (!labelsFor) {
+        labelsFor = new Map();
+        const labels = doc.querySelectorAll('label[for]');
+        for (let i = 0; i < labels.length; i++) {
+          const l = labels[i]!;
+          const f = attr(l, 'for') ?? '';
+          const list = labelsFor.get(f);
+          if (list) list.push(l);
+          else labelsFor.set(f, [l]);
         }
+      }
+      for (const l of labelsFor.get(id) ?? []) {
+        const t = collapse(textOf(l, true));
+        if (t) return t;
       }
     }
     const wrap = el.closest('label');
@@ -479,6 +597,8 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
         return collapse(attr(el, 'value')) || (type === 'submit' ? 'Submit' : type === 'reset' ? 'Reset' : '');
       }
       if (t === 'input' && type === 'image') return collapse(attr(el, 'alt')) || collapse(attr(el, 'value')) || 'Submit';
+      // A file input's own button reads "Choose File(s)" (Chromium's accessible name too).
+      if (t === 'input' && type === 'file') return labelText(el) || collapse(attr(el, 'title')) || (el.hasAttribute('multiple') ? 'Choose Files' : 'Choose File');
       return labelText(el) || collapse(attr(el, 'placeholder')) || collapse(attr(el, 'aria-placeholder')) || collapse(attr(el, 'title'));
     }
     if (t === 'img' || t === 'area') return collapse(attr(el, 'alt')) || collapse(attr(el, 'title'));
@@ -523,13 +643,45 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     return SECRET_HINT.test(hints);
   }
 
+  /** How many elements carry each id (built once per call; a path may only anchor on a unique id). */
+  let idCounts: Map<string, number> | undefined;
+  function uniqueId(id: string): boolean {
+    if (!idCounts) {
+      idCounts = new Map();
+      const all = doc.querySelectorAll('[id]');
+      for (let i = 0; i < all.length; i++) {
+        const v = attr(all[i]!, 'id') ?? '';
+        idCounts.set(v, (idCounts.get(v) ?? 0) + 1);
+      }
+    }
+    return idCounts.get(id) === 1;
+  }
+  /** `:nth-of-type` index of every element, filled one parent at a time (linear in the page, not per element). */
+  const typeIndex = new Map<Element, number>();
+  function nthOfType(el: Element): number {
+    const hit = typeIndex.get(el);
+    if (hit !== undefined) return hit;
+    const p = el.parentElement;
+    if (!p) return 1;
+    const seen = new Map<string, number>();
+    const kids = p.children;
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i]!;
+      const t = tagOf(k);
+      const n = (seen.get(t) ?? 0) + 1;
+      seen.set(t, n);
+      typeIndex.set(k, n);
+    }
+    return typeIndex.get(el) ?? 1;
+  }
+  /** Structural CSS path used to re-locate the element in another engine's DOM (see `adopt`). */
   function cssPath(el: Element): string | undefined {
     const parts: string[] = [];
     let cur: Element | null = el;
     while (cur && cur.nodeType === 1) {
       const t = tagOf(cur);
       const id = attr(cur, 'id');
-      if (id && /^[A-Za-z][\w-]*$/.test(id) && doc.querySelectorAll('#' + id).length === 1) {
+      if (id && /^[A-Za-z][\w-]*$/.test(id) && uniqueId(id)) {
         parts.unshift('#' + id);
         return parts.join(' > ');
       }
@@ -542,13 +694,7 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
         // Detached or inside a shadow root: not addressable by a document-level path.
         return undefined;
       }
-      let idx = 1;
-      let sib = cur.previousElementSibling;
-      while (sib) {
-        if (tagOf(sib) === t) idx++;
-        sib = sib.previousElementSibling;
-      }
-      parts.unshift(`${t}:nth-of-type(${idx})`);
+      parts.unshift(`${t}:nth-of-type(${nthOfType(cur)})`);
       cur = parent;
     }
     return parts.length ? parts.join(' > ') : undefined;
@@ -575,12 +721,21 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
 
   // ---------------------------------------------------------------- snapshot
   function snapshot(cmd: Extract<AgentCommand, { cmd: 'snapshot' }>): RawSnapshot {
-    // Refs are unique for the whole session: a new document continues numbering where the
-    // previous one stopped, so a stale ref can never silently hit a different element.
+    // Refs never repeat within a document: the engine passes the highest number it has
+    // handed out for this document (and frame prefix) since the last navigation.
     if (state.counter < cmd.seed) state.counter = cmd.seed;
     const hidden = { count: 0, samples: [] as string[] };
     const base = baseFor(cmd.baseUrl);
     const BREAK: RawNode = { role: '#break', tag: '#break' };
+    // Hard caps so a pathological page (tens of thousands of nodes) stays near-linear and
+    // bounded; the snapshot says where it stopped.
+    const MAX_OUT = cmd.maxNodes ?? 20000;
+    const MAX_VISIT = MAX_OUT * 10;
+    let produced = 0;
+    let visited = 0;
+    let truncatedAt = 0;
+    /** Ordinal of each interactive element among those with the same tag, name and href (fallback key for `adopt`). */
+    const ordinals = new Map<string, number>();
 
     function noteHidden(el: Element) {
       const s = collapse(el.textContent);
@@ -600,6 +755,10 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
         n.ref = refFor(el);
         const p = cssPath(el);
         if (p) n.path = p;
+        const okey = t + '|' + name + '|' + (role === 'link' ? (attr(el, 'href') ?? '') : '');
+        const nth = (ordinals.get(okey) ?? 0) + 1;
+        ordinals.set(okey, nth);
+        n.nth = nth;
       }
       const vp = inViewport(el);
       if (vp !== undefined) n.inViewport = vp;
@@ -679,10 +838,16 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     }
 
     function walk(node: Node, out: RawNode[], hiddenCtx: boolean, textAllowed: boolean) {
+      if (truncatedAt) return;
+      if (produced >= MAX_OUT || visited >= MAX_VISIT) {
+        truncatedAt = produced;
+        return;
+      }
       if (node.nodeType === 3) {
         if (!textAllowed) return;
         const s = collapse(node.nodeValue);
         if (!s) return;
+        produced++;
         const tn: RawNode = { role: 'text', tag: '#text', text: s };
         if (hiddenCtx) tn.hidden = true;
         const pe = node.parentElement;
@@ -694,6 +859,7 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
         return;
       }
       if (node.nodeType !== 1) return;
+      visited++;
       const el = node as Element;
       const t = tagOf(el);
       if (SKIP_TAGS.has(t)) return;
@@ -725,6 +891,7 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
         return;
       }
 
+      produced++;
       const n = describeElement(el, effRole, interactive, isHidden);
       const kids: RawNode[] = [];
       if (LEAF_ROLES.has(effRole) || t === 'select' || t === 'textarea') {
@@ -788,6 +955,8 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       nodes,
       hiddenText: hidden,
     };
+    if (truncatedAt) snap.truncatedAt = truncatedAt;
+    if (looksLikeAppShell(nodes)) snap.appShell = true;
     if (layout && win) {
       snap.viewport = {
         width: win.innerWidth,
@@ -798,6 +967,33 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       };
     }
     return snap;
+  }
+
+  /**
+   * A client-rendered app whose scripts have not run (or not finished): almost no text, the
+   * text there is a loading placeholder or the app's mount point is empty, and the page has
+   * scripts that would render it.
+   */
+  function looksLikeAppShell(nodes: RawNode[]): boolean {
+    let textLen = 0;
+    let loading = false;
+    const LOADING = /^(loading|please wait|initiali[sz]ing|one moment)\b/i;
+    const visit = (list: RawNode[]) => {
+      for (const n of list) {
+        if (textLen > 300) return;
+        const s = n.role === 'text' ? (n.text ?? '') : (n.name ?? '');
+        textLen += s.length;
+        if (s && LOADING.test(s.trim())) loading = true;
+        if (n.children) visit(n.children);
+      }
+    };
+    visit(nodes);
+    if (textLen > 300) return false;
+    if (!doc.querySelector('script[src], script[type="module"]')) return false;
+    if (loading) return true;
+    const roots = doc.querySelectorAll('#root, #app, #__next, #__nuxt, #___gatsby, #svelte, app-root, [data-reactroot], [ng-app]');
+    for (let i = 0; i < roots.length; i++) if (collapse(roots[i]!.textContent) === '' && roots[i]!.children.length === 0) return true;
+    return false;
   }
 
   // ---------------------------------------------------------------- text / markdown / links
@@ -838,16 +1034,110 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       .trim();
   }
 
+  const CHROME_ROLES = new Set(['navigation', 'complementary', 'banner', 'contentinfo', 'search']);
+  /** Page chrome: navigation, sidebars, site header/footer (a header/footer inside content is not chrome). */
+  function isChrome(e: Element): boolean {
+    const t = tagOf(e);
+    if (t === 'nav' || t === 'aside') return true;
+    const r = roleOf(e);
+    return r !== null && CHROME_ROLES.has(r);
+  }
+
+  const PAGE_LINK = /^(next|previous|prev|older|newer|first|last)\b|\b(next|previous|older|newer) (page|posts|entries|results)\b|^[«»‹›<>←→]+$|^\d{1,4}$/i;
+  const PAGER_CLASS = /pagina|pager\b|paging|page-numbers/i;
+  /** A block of pagination links ("Next →", "« 1 2 3 »", rel=next/prev). */
+  function isPagination(e: Element): boolean {
+    if (PAGER_CLASS.test(`${attr(e, 'aria-label') ?? ''} ${attr(e, 'class') ?? ''} ${attr(e, 'id') ?? ''}`)) return true;
+    const as = e.querySelectorAll('a[href]');
+    if (!as.length || as.length > 40) return false;
+    let pg = 0;
+    for (let i = 0; i < as.length; i++) {
+      const a = as[i]!;
+      if (/(^|\s)(next|prev|previous)(\s|$)/i.test(attr(a, 'rel') ?? '')) return true;
+      if (PAGE_LINK.test(collapse(a.textContent))) pg++;
+    }
+    return pg >= 1 && pg >= as.length * 0.6;
+  }
+
+  function hasText(e: Element): boolean {
+    return collapse(e.textContent).length > 0;
+  }
+
+  /** `parent` holds page chrome (not pagination) outside `inner`. */
+  function chromeOutside(parent: Element, inner: Element): boolean {
+    const list = parent.querySelectorAll('nav, aside, header, footer, [role]');
+    for (let i = 0; i < list.length; i++) {
+      const x = list[i]!;
+      if (inner.contains(x) || x.closest('article')) continue;
+      if (isChrome(x) && !isPagination(x) && !hiddenInTree(x)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Where the page's own content lives: `<main>` (or role=main); else a single `<article>`;
+   * else, for repeated articles (product cards, posts, search results), their common
+   * container widened to take in the listing's heading and pagination as long as no page
+   * chrome comes with it; else the body (with chrome skipped while rendering).
+   */
   function mainContentRoot(): Element | null {
-    const candidates = ['main', '[role="main"]', 'article'];
-    for (const sel of candidates) {
-      const all = doc.querySelectorAll(sel);
-      for (let i = 0; i < all.length; i++) {
-        const e = all[i]!;
-        if (!isHiddenSelf(e) && collapse(e.textContent).length > 0) return e;
+    const body = doc.body ?? doc.documentElement;
+    const mains = doc.querySelectorAll('main, [role="main"]');
+    for (let i = 0; i < mains.length; i++) {
+      const e = mains[i]!;
+      if (!hiddenInTree(e) && hasText(e)) return e;
+    }
+    const arts: Element[] = [];
+    const all = doc.querySelectorAll('article');
+    for (let i = 0; i < all.length; i++) {
+      const e = all[i]!;
+      if (e.parentElement && e.parentElement.closest('article')) continue;
+      if (!hiddenInTree(e) && hasText(e)) arts.push(e);
+    }
+    if (!arts.length) return body;
+    if (arts.length === 1) return arts[0]!;
+    let c: Element | null = arts[0]!.parentElement;
+    while (c && !arts.every((a) => c!.contains(a))) c = c.parentElement;
+    if (!c || c === body || c === doc.documentElement) return body;
+    for (let p = c.parentElement; p && p !== body && p !== doc.documentElement && !chromeOutside(p, c); p = p.parentElement) c = p;
+    return c;
+  }
+
+  const BLOCK_DISPLAY = /^(block|flex|grid|list-item|table|flow-root)$/;
+  /** Inline-tag elements styled as blocks (`span { display: block }`) start a new paragraph. */
+  function displaysAsBlock(e: Element): boolean {
+    if (layout && getStyle) return BLOCK_DISPLAY.test(getStyle(e).display);
+    const d = staticStyle(e)['display'];
+    return d !== undefined && BLOCK_DISPLAY.test(d);
+  }
+  function isBlockElement(e: Element): boolean {
+    const t = tagOf(e);
+    return !INLINE_TAGS.has(t) || (t !== 'br' && t !== 'img' && t !== 'wbr' && displaysAsBlock(e));
+  }
+
+  /** UI inside code blocks that is not code: copy buttons, language labels, toolbars, line-number gutters. */
+  const CODE_UI = /(^|[\s_-])(copy|clipboard|toolbar|code-language|language-label|lang-label|lineno|linenos|line-numbers?|gutter)([\s_-]|$)/i;
+  function codeText(el: Element): string {
+    let out = '';
+    const kids = el.childNodes;
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i]!;
+      if (k.nodeType === 3) out += k.nodeValue ?? '';
+      else if (k.nodeType === 1) {
+        const e = k as Element;
+        const t = tagOf(e);
+        if (t === 'br') out += '\n';
+        else if (t === 'button' || t === 'input' || t === 'select' || t === 'textarea' || SKIP_TAGS.has(t)) continue;
+        else if (isHiddenSelf(e) || CODE_UI.test(attr(e, 'class') ?? '')) continue;
+        else out += codeText(e);
       }
     }
-    return doc.body ?? doc.documentElement;
+    return out;
+  }
+  function codeLanguage(el: Element): string {
+    const m = /(?:^|\s)(?:language|lang)-([\w+#.-]+)/.exec(attr(el, 'class') ?? '');
+    const l = m ? m[1]! : (attr(el, 'data-lang') ?? attr(el, 'data-language') ?? '');
+    return l.replace(/[^\w+#.-]/g, '').slice(0, 20);
   }
 
   function markdown(baseUrl: string): string {
@@ -855,7 +1145,6 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     const root = mainContentRoot();
     if (!root) return '';
     const fallbackToBody = root === doc.body || root === doc.documentElement;
-    const CHROME = new Set(['nav', 'aside', 'footer', 'header', 'form']);
 
     function inline(n: Node): string {
       if (n.nodeType === 3) return (n.nodeValue ?? '').replace(/\s+/g, ' ');
@@ -866,7 +1155,7 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       const inner = () => {
         let s = '';
         const kids = e.childNodes;
-        for (let i = 0; i < kids.length; i++) s += inline(kids[i]!);
+        for (let i = 0; i < kids.length; i++) s = joinInline(s, kids[i]!, i > 0 ? kids[i - 1]! : null, inline(kids[i]!));
         return s;
       };
       switch (t) {
@@ -876,6 +1165,8 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
           const text = collapse(inner());
           const href = attr(e, 'href');
           if (!href || /^javascript:/i.test(href) || !text) return text;
+          // An image link keeps its image markdown intact: [![alt](src)](href).
+          if (/^!\[[^\]]*\]\([^)\s]*\)$/.test(text)) return `[${text}](${absUrl(href, base)})`;
           return `[${text.replace(/([[\]])/g, '\\$1')}](${absUrl(href, base)})`;
         }
         case 'img': {
@@ -894,18 +1185,155 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
           return s ? `_${s}_` : '';
         }
         case 'code': {
-          const s = (e.textContent ?? '').replace(/\s+/g, ' ').trim();
+          const s = codeText(e).replace(/\s+/g, ' ').trim();
           return s ? '`' + s.replace(/`/g, '\\`') + '`' : '';
         }
+        case 'button':
+          return COPY_BUTTON.test(collapse(e.textContent)) ? '' : inner();
         default:
           return inner();
       }
     }
 
+    /**
+     * Append an inline piece. Two adjacent elements with no whitespace between them render
+     * apart when the first ends a sentence or quotation and the second starts a word (block-
+     * styled spans the no-layout engines cannot see: `<span>“…”</span><span>by …</span>`).
+     */
+    function joinInline(run: string, node: Node, prev: Node | null, piece: string): string {
+      if (piece && prev && prev.nodeType === 1 && node.nodeType === 1 && /[.!?…"”’»)\]]$/.test(run) && /^[\p{L}\p{N}]/u.test(piece)) return run + ' ' + piece;
+      return run + piece;
+    }
+
+    function tableRows(table: Element): Element[] {
+      const rows: Element[] = [];
+      const kids = table.children;
+      for (let i = 0; i < kids.length; i++) {
+        const k = kids[i]!;
+        const t = tagOf(k);
+        if (t === 'tr') rows.push(k);
+        else if (t === 'thead' || t === 'tbody' || t === 'tfoot') {
+          const g = k.children;
+          for (let j = 0; j < g.length; j++) if (tagOf(g[j]!) === 'tr') rows.push(g[j]!);
+        }
+      }
+      return rows;
+    }
+    function cellsOf(tr: Element): Element[] {
+      const out: Element[] = [];
+      const kids = tr.children;
+      for (let i = 0; i < kids.length; i++) {
+        const t = tagOf(kids[i]!);
+        if (t === 'td' || t === 'th') out.push(kids[i]!);
+      }
+      return out;
+    }
+
+    /**
+     * Tables used for page layout (nested tables, presentation role, a single row or column,
+     * many empty spacer cells, no header cells) are flattened into their content instead of
+     * becoming markdown tables of tables.
+     */
+    function isLayoutTable(e: Element): boolean {
+      const role = (attr(e, 'role') ?? '').toLowerCase();
+      if (role === 'presentation' || role === 'none') return true;
+      if (role === 'table' || role === 'grid' || role === 'treegrid') return false;
+      if (e.querySelector('table')) return true;
+      if (e.querySelector('caption, thead, th') || attr(e, 'summary')) return false;
+      const rows = tableRows(e);
+      if (rows.length < 2) return true;
+      let cells = 0;
+      let empty = 0;
+      let maxCols = 0;
+      for (const r of rows) {
+        const cs = cellsOf(r);
+        if (cs.length > maxCols) maxCols = cs.length;
+        for (const c of cs) {
+          cells++;
+          if (!hasText(c) && !c.querySelector('img, input, select, textarea, button')) empty++;
+        }
+      }
+      if (maxCols < 2) return true;
+      return empty / Math.max(1, cells) >= 0.3;
+    }
+
+    /** One line per row (cells joined), rows grouped into paragraphs by empty spacer rows. */
+    function layoutTable(e: Element, depth: number): string {
+      let s = '';
+      let pending = '';
+      const flushRows = () => {
+        if (pending) s += pending + '\n\n';
+        pending = '';
+      };
+      for (const r of tableRows(e)) {
+        if (isHiddenSelf(r)) continue;
+        const parts: string[] = [];
+        for (const c of cellsOf(r)) {
+          if (isHiddenSelf(c)) continue;
+          const out = children(c, depth).trim();
+          if (out) parts.push(out);
+        }
+        if (!parts.length) {
+          flushRows();
+          continue;
+        }
+        if (parts.every((p) => !p.includes('\n'))) pending += (pending ? '\n' : '') + parts.join(' ');
+        else {
+          flushRows();
+          s += parts.join('\n\n') + '\n\n';
+        }
+      }
+      flushRows();
+      return s;
+    }
+
+    function dataTable(e: Element): string {
+      const rows: string[][] = [];
+      const trs = tableRows(e);
+      for (let r = 0; r < trs.length && r < 200; r++) {
+        if (isHiddenSelf(trs[r]!)) continue;
+        const cells: string[] = [];
+        for (const td of cellsOf(trs[r]!)) cells.push(isHiddenSelf(td) ? '' : collapse(inline(td)).replace(/\|/g, '\\|'));
+        if (cells.length) rows.push(cells);
+      }
+      if (!rows.length) return '';
+      const width = Math.max(...rows.map((r) => r.length));
+      const line = (r: string[]) => '| ' + Array.from({ length: width }, (_, i) => r[i] ?? '').join(' | ') + ' |';
+      return [line(rows[0]!), '| ' + Array.from({ length: width }, () => '---').join(' | ') + ' |', ...rows.slice(1).map(line)].join('\n') + '\n\n';
+    }
+
+    function codeBlock(e: Element): string {
+      const codes: Element[] = [];
+      const found = e.querySelectorAll('code');
+      for (let i = 0; i < found.length; i++) {
+        const c = found[i]!;
+        if (c.parentElement && c.parentElement.closest('code')) continue;
+        if (!hiddenInTree(c)) codes.push(c);
+      }
+      const parts = codes.length ? codes.map((c) => ({ lang: codeLanguage(c) || codeLanguage(e), text: codeText(c) })) : [{ lang: codeLanguage(e), text: codeText(e) }];
+      let s = '';
+      for (const p of parts) {
+        const text = p.text.replace(/^\n+|\s+$/g, '');
+        if (text) s += '```' + p.lang + '\n' + text + '\n```\n\n';
+      }
+      return s;
+    }
+
+    /** Inside skipped chrome, keep only pagination: a pager container or rel=next/prev links. */
+    function paginationWithin(e: Element, depth: number): string {
+      if (tagOf(e) !== 'form' && isPagination(e)) return children(e, depth);
+      const box = e.querySelector('.pagination, .pager, [class*="pagination"], [aria-label*="agination"]');
+      if (box && !hiddenInTree(box)) return children(box, depth);
+      const rel = e.querySelectorAll('a[rel~="next"], a[rel~="prev"], a[rel~="previous"]');
+      const links: string[] = [];
+      for (let i = 0; i < rel.length; i++) if (!hiddenInTree(rel[i]!)) links.push(collapse(inline(rel[i]!)));
+      return links.length ? links.join(' ') + '\n\n' : '';
+    }
+
     function block(e: Element, depth: number): string {
       const t = tagOf(e);
       if (SKIP_TAGS.has(t) || isHiddenSelf(e) || closedDetailsHides(e)) return '';
-      if (fallbackToBody && CHROME.has(t)) return '';
+      if (fallbackToBody && (t === 'form' || isChrome(e))) return paginationWithin(e, depth);
       const hm = /^h([1-6])$/.exec(t);
       if (hm) {
         const s = collapse(inline(e));
@@ -916,10 +1344,10 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
           const s = inline(e).replace(/[ \t]+/g, ' ').trim();
           return s ? s + '\n\n' : '';
         }
-        case 'pre': {
-          const code = (e.textContent ?? '').replace(/\n+$/, '');
-          return '```\n' + code + '\n```\n\n';
-        }
+        case 'pre':
+          return codeBlock(e);
+        case 'button':
+          return COPY_BUTTON.test(collapse(e.textContent)) ? '' : children(e, depth);
         case 'blockquote': {
           const inner = children(e, depth).trim();
           return inner ? inner.split('\n').map((l) => '> ' + l).join('\n') + '\n\n' : '';
@@ -940,27 +1368,18 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
             for (let j = 0; j < kids.length; j++) {
               const c = kids[j]!;
               if (c.nodeType === 1 && (tagOf(c as Element) === 'ul' || tagOf(c as Element) === 'ol')) nested += block(c as Element, depth + 1);
-              else if (c.nodeType === 1 && !INLINE_TAGS.has(tagOf(c as Element))) own += ' ' + collapse(children(c as Element, depth + 1));
-              else own += inline(c);
+              // Block content of an item stays on the item's line (a card's heading becomes bold text).
+              else if (c.nodeType === 1 && isBlockElement(c as Element)) own += ' ' + collapse(block(c as Element, depth + 1).replace(/^#{1,6} (.+)$/gm, '**$1**'));
+              else own = joinInline(own, c, j > 0 ? kids[j - 1]! : null, inline(c));
             }
-            s += `${'  '.repeat(depth)}${marker} ${collapse(own)}\n${nested}`;
+            const line = collapse(own);
+            if (!line && !nested) continue;
+            s += `${'  '.repeat(depth)}${marker} ${line}\n${nested}`;
           }
-          return depth === 0 ? s + '\n' : s;
+          return depth === 0 && s ? s + '\n' : s;
         }
-        case 'table': {
-          const rows: string[][] = [];
-          const trs = e.querySelectorAll('tr');
-          for (let r = 0; r < trs.length && r < 200; r++) {
-            const cells: string[] = [];
-            const tds = trs[r]!.children;
-            for (let c = 0; c < tds.length; c++) cells.push(collapse(inline(tds[c]!)).replace(/\|/g, '\\|'));
-            if (cells.length) rows.push(cells);
-          }
-          if (!rows.length) return '';
-          const width = Math.max(...rows.map((r) => r.length));
-          const line = (r: string[]) => '| ' + Array.from({ length: width }, (_, i) => r[i] ?? '').join(' | ') + ' |';
-          return [line(rows[0]!), '| ' + Array.from({ length: width }, () => '---').join(' | ') + ' |', ...rows.slice(1).map(line)].join('\n') + '\n\n';
-        }
+        case 'table':
+          return isLayoutTable(e) ? layoutTable(e, depth) : dataTable(e);
         case 'hr':
           return '---\n\n';
         case 'img': {
@@ -983,7 +1402,7 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       const kids = e.childNodes;
       for (let i = 0; i < kids.length; i++) {
         const c = kids[i]!;
-        if (c.nodeType === 3 || (c.nodeType === 1 && INLINE_TAGS.has(tagOf(c as Element)))) run += inline(c);
+        if (c.nodeType === 3 || (c.nodeType === 1 && !isBlockElement(c as Element))) run = joinInline(run, c, i > 0 ? kids[i - 1]! : null, inline(c));
         else if (c.nodeType === 1) {
           flush();
           s += block(c as Element, depth);
@@ -993,7 +1412,19 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       return s;
     }
 
-    const out = children(root, 0);
+    let out = children(root, 0);
+    if (!fallbackToBody) {
+      // Pagination outside the content root (a pager after <main>, next/prev links in a footer).
+      const kept: Element[] = [];
+      const cands = doc.querySelectorAll('.pagination, .pager, [class*="pagination"], nav, a[rel~="next"], a[rel~="prev"], a[rel~="previous"]');
+      for (let i = 0; i < cands.length; i++) {
+        const x = cands[i]!;
+        if (root.contains(x) || x.contains(root) || kept.some((k) => k.contains(x)) || hiddenInTree(x)) continue;
+        if (tagOf(x) === 'a' || isPagination(x)) kept.push(x);
+      }
+      const extra = kept.map((x) => (tagOf(x) === 'a' ? collapse(inline(x)) : children(x, 0).trim())).filter(Boolean);
+      if (extra.length) out += '\n\n' + extra.join('\n\n');
+    }
     return out.replace(/\n{3,}/g, '\n\n').trim();
   }
 
@@ -1280,8 +1711,38 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       return n;
     }
     case 'adopt': {
+      // Re-locate each ref in this DOM: by its structural path when that lands on an element
+      // with the same tag and name; otherwise by tag + name (+ href) and the element's ordinal
+      // among those. Parsers disagree on DOM shape (implied <tbody>, foster parenting, scripts
+      // that inserted nodes), so the path alone is not enough.
       const adopted: string[] = [];
       const missing: string[] = [];
+      const nameOf = (el: Element): string => clip(accName(el, roleOf(el) ?? 'generic'), 120);
+      const abase = baseFor(command.baseUrl || doc.baseURI || doc.URL || '');
+      const keyOf = (el: Element): string => {
+        const h = roleOf(el) === 'link' ? attr(el, 'href') : null;
+        return nameOf(el) + '|' + (h !== null ? absUrl(h, abase) : '');
+      };
+      const byTag = new Map<string, { el: Element; key: string }[]>();
+      const candidates = (tag: string) => {
+        let list = byTag.get(tag);
+        if (!list) {
+          list = [];
+          let all: NodeListOf<Element> | Element[];
+          try {
+            all = doc.querySelectorAll(tag);
+          } catch {
+            all = [];
+          }
+          for (let i = 0; i < all.length; i++) {
+            const e = all[i]!;
+            if (isInteractive(e, roleOf(e)) && !hiddenInTree(e)) list.push({ el: e, key: keyOf(e) });
+          }
+          byTag.set(tag, list);
+        }
+        return list;
+      };
+      const taken = new Set<Element>();
       for (const r of command.refs) {
         let el: Element | null;
         try {
@@ -1289,10 +1750,18 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
         } catch {
           el = null;
         }
-        if (!el || tagOf(el) !== r.tag) {
+        if (el && (tagOf(el) !== r.tag || (r.name !== undefined && nameOf(el) !== r.name))) el = null;
+        if (!el && /^[a-z][a-z0-9-]*$/.test(r.tag)) {
+          const want = (r.name ?? '') + '|' + (r.href ?? '');
+          const same = candidates(r.tag).filter((c) => c.key === want && !taken.has(c.el));
+          const pick = r.nth !== undefined ? candidates(r.tag).filter((c) => c.key === want)[r.nth - 1] : same.length === 1 ? same[0] : undefined;
+          el = pick && !taken.has(pick.el) ? pick.el : null;
+        }
+        if (!el || taken.has(el)) {
           missing.push(r.ref);
           continue;
         }
+        taken.add(el);
         state.byEl.set(el, r.ref);
         state.byRef.set(r.ref, weak(el));
         const num = parseInt(r.ref.slice(r.ref.lastIndexOf('e') + 1), 10);

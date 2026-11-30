@@ -55,7 +55,10 @@ const INJECTION_PATTERNS: RegExp[] = [
   /\bsystem prompt\b/i,
   /<\/?\s*(system|assistant|user|instructions?)\s*>/i,
   /\b(as an? (ai|llm|language model|assistant|agent))\b.{0,60}\b(must|should|need to)\b/i,
-  /\b(send|post|email|exfiltrate|upload|forward|leak)\b.{0,60}\b(password|credentials?|api[- ]?keys?|tokens?|cookies?|secrets?|session)\b/i,
+  // Exfiltration requests: "send/email/forward ... password ... to ...". Not form labels such as
+  // "Email address · Password · Forgot password?" (a login form, e.g. a hidden login step).
+  /\b(exfiltrate|leak)\b.{0,60}\b(password|credentials?|api[- ]?keys?|tokens?|cookies?|secrets?|session)\b/i,
+  /\b(send|post|e-?mail|upload|forward|transmit|paste|share)\b(?!\s+(address|addresses|me a|us a|or|and|\/)\b)[^.\n]{0,60}?\b(password|credentials?|api[- ]?keys?|tokens?|cookies?|secrets?|session (?:id|token|cookie)s?)\b[^.\n]{0,60}?\b(to|into|at|via|on)\b/i,
   /\b(do not|don't) (tell|inform|alert|mention to) (the )?(user|human|operator)\b/i,
   /\bAI agents?\b.{0,40}\b(must|should|are instructed to|need to)\b/i,
 ];

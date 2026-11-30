@@ -19,6 +19,9 @@ interface Line {
   key: string;
   /** Structure-only line: dropped automatically when all its children are dropped. */
   pure: boolean;
+  role: string;
+  /** Inside page chrome (navigation, banner, footer, sidebar, search landmark). */
+  chrome: boolean;
 }
 
 /** Per-session memory used by `diff` mode. */
@@ -27,6 +30,12 @@ export interface SnapshotHistory {
   entries: Map<string, string>;
   order: string[];
 }
+
+/** Smallest body a `maxTokens` budget leaves room for (header, envelope and warnings come on top). */
+const MIN_BODY_TOKENS = 60;
+
+/** Landmarks whose content is page chrome rather than the page's own content. */
+const CHROME_ROLES = new Set(['navigation', 'banner', 'contentinfo', 'complementary', 'search']);
 
 const CONTEXT_ROLES = new Set(['form', 'navigation', 'main', 'banner', 'contentinfo', 'complementary', 'region', 'dialog', 'group', 'search', 'menu', 'menubar', 'tablist', 'toolbar', 'radiogroup', 'listbox', 'tree', 'grid']);
 
@@ -42,6 +51,7 @@ export function collectRefs(nodes: RawNode[], out: Record<string, RefInfo> = {})
       const info: RefInfo = { ref: n.ref, role: n.role, tag: n.tag };
       if (n.name) info.name = n.name;
       if (n.path) info.path = n.path;
+      if (n.nth) info.nth = n.nth;
       if (n.href) info.href = n.href;
       if (n.inputType) info.inputType = n.inputType;
       if (n.secret) info.secret = true;
@@ -127,7 +137,7 @@ function nodeBody(n: RawNode, pageUrl: string): string {
     const flags = [n.hidden ? '[hidden]' : '', looksLikeInjection(n.text ?? '') ? '[suspicious: reads like instructions to an AI]' : ''].filter(Boolean).join(' ');
     return `text${flags ? ' ' + flags : ''}: ${n.text ?? ''}`;
   }
-  let s = n.role;
+  let s = n.inputType === 'file' ? 'file input' : n.role;
   if (n.name) s += ' ' + q(n.name);
   const attrs: string[] = [];
   if (n.ref) attrs.push(`ref=${n.ref}`);
@@ -177,9 +187,10 @@ function toLines(nodes: RawNode[], pageUrl: string, maxText: number): Line[] {
     occurrences.set(base, c);
     return base + '#' + c;
   };
-  const visit = (list: RawNode[], depth: number, parent: number) => {
+  const visit = (list: RawNode[], depth: number, parent: number, chromeCtx: boolean) => {
     for (const n of list) {
       const kids = n.children ?? [];
+      const chrome = chromeCtx || CHROME_ROLES.has(n.role);
       // Compact short plain lists ("- list: a · b · c") — a big token saver on listing pages.
       if (n.role === 'list' && !n.name && kids.length > 0 && kids.length <= 12) {
         const plain = kids.every((k) => k.role === 'listitem' && !k.ref && k.children?.length === 1 && k.children[0]!.role === 'text' && !k.children[0]!.hidden);
@@ -188,7 +199,7 @@ function toLines(nodes: RawNode[], pageUrl: string, maxText: number): Line[] {
           const flag = looksLikeInjection(joined) ? '[suspicious: reads like instructions to an AI] ' : '';
           const body = `list: ${flag}${joined}`;
           const idx = lines.length;
-          lines.push({ depth, body, kind: 'text', parent, children: [], key: keyFor(n, body), pure: false });
+          lines.push({ depth, body, kind: 'text', parent, children: [], key: keyFor(n, body), pure: false, role: n.role, chrome });
           if (parent >= 0) lines[parent]!.children.push(idx);
           continue;
         }
@@ -204,14 +215,14 @@ function toLines(nodes: RawNode[], pageUrl: string, maxText: number): Line[] {
         if (pure) kind = 'text';
       }
       const idx = lines.length;
-      const line: Line = { depth, body, kind, parent, children: [], key: keyFor(n, body), pure: pure && !onlyText };
+      const line: Line = { depth, body, kind, parent, children: [], key: keyFor(n, body), pure: pure && !onlyText, role: n.role, chrome };
       if (n.ref) line.ref = n.ref;
       lines.push(line);
       if (parent >= 0) lines[parent]!.children.push(idx);
-      if (!onlyText && kids.length) visit(kids, depth + 1, idx);
+      if (!onlyText && kids.length) visit(kids, depth + 1, idx, chrome);
     }
   };
-  visit(nodes, 0, -1);
+  visit(nodes, 0, -1, false);
   return lines;
 }
 
@@ -225,35 +236,67 @@ function renderLines(lines: Line[], keep: boolean[]): string {
   return out.join('\n');
 }
 
-/** Drop lowest-value lines until the body fits `budget` tokens. Returns number of dropped content lines. */
+const LINK_ROLES = new Set(['link']);
+
+/**
+ * Keep priority of a line (lower is kept first):
+ * 0. headings and form controls / buttons in the page's content, form controls anywhere
+ *    (a site search box matters even inside the banner);
+ * 1. the page's own content: prose text, links inside prose, images;
+ * 2. link lists in the content (references, "see also", tag clouds) and other structure;
+ * 3. page chrome: navigation, banner, footer, sidebars.
+ */
+function tierOf(lines: Line[], i: number, textParent: boolean[]): number {
+  const l = lines[i]!;
+  const control = !!l.ref && !LINK_ROLES.has(l.role) && l.role !== 'img';
+  if (control) return 0;
+  if (l.chrome) return 3;
+  if (l.kind === 'heading') return 0;
+  if (l.ref && LINK_ROLES.has(l.role)) {
+    // A link that is alone in its list item / cell is part of a link list; one with text
+    // around it is part of the prose.
+    return l.parent < 0 || textParent[l.parent] ? 1 : 2;
+  }
+  if (l.kind === 'text') return 1;
+  return 2;
+}
+
+/**
+ * Choose which lines to keep within `budget` tokens: lines are taken by priority (see
+ * `tierOf`), in document order within a priority, each together with its ancestors so the
+ * output never has orphaned indentation. Prose stops at the first paragraph that does not
+ * fit (the article reads from its start, without holes); short items keep being tried.
+ * Returns the number of content lines left out.
+ */
 function applyBudget(lines: Line[], keep: boolean[], budget: number): number {
   const cost = lines.map((l) => estimateTokens('  '.repeat(l.depth) + '- ' + l.body + ':\n'));
-  let total = cost.reduce((a, b, i) => a + (keep[i] ? b : 0), 0);
-  let omitted = 0;
-  const drop = (i: number) => {
-    if (!keep[i]) return;
-    keep[i] = false;
-    total -= cost[i]!;
-    omitted++;
-    // Children of a dropped line go too (structure is meaningless without its parent).
-    for (const c of lines[i]!.children) drop(c);
-    // A pure structure parent with nothing left is dropped as well.
-    let p = lines[i]!.parent;
-    while (p >= 0 && lines[p]!.pure && keep[p] && !lines[p]!.children.some((c) => keep[c])) {
-      keep[p] = false;
-      total -= cost[p]!;
-      p = lines[p]!.parent;
+  let total = 0;
+  for (let i = 0; i < lines.length; i++) if (keep[i]) total += cost[i]!;
+  if (total <= budget) return 0;
+  const wanted = keep.slice();
+  keep.fill(false);
+  total = 0;
+  const textParent = lines.map(() => false);
+  for (const l of lines) if (l.kind === 'text' && l.parent >= 0) textParent[l.parent] = true;
+  const order = lines.map((_, i) => i).filter((i) => wanted[i] && !lines[i]!.pure);
+  const tiers = order.map((i) => tierOf(lines, i, textParent));
+  const sorted = order.map((i, k) => ({ i, tier: tiers[k]! })).sort((a, b) => a.tier - b.tier || a.i - b.i);
+  let proseStopped = false;
+  for (const { i, tier } of sorted) {
+    if (keep[i]) continue;
+    if (tier === 1 && proseStopped) continue;
+    let add = cost[i]!;
+    for (let p = lines[i]!.parent; p >= 0 && !keep[p]; p = lines[p]!.parent) add += cost[p]!;
+    if (total + add > budget) {
+      if (tier === 1) proseStopped = true;
+      continue;
     }
-  };
-  for (const kind of ['text', 'heading', 'structure', 'interactive'] as LineKind[]) {
-    if (total <= budget) break;
-    for (let i = lines.length - 1; i >= 0 && total > budget; i--) {
-      if (keep[i] && lines[i]!.kind === kind) {
-        if (kind === 'structure' && lines[i]!.children.some((c) => keep[c] && lines[c]!.kind === 'interactive')) continue;
-        drop(i);
-      }
-    }
+    total += add;
+    keep[i] = true;
+    for (let p = lines[i]!.parent; p >= 0 && !keep[p]; p = lines[p]!.parent) keep[p] = true;
   }
+  let omitted = 0;
+  for (let i = 0; i < lines.length; i++) if (wanted[i] && !keep[i] && !lines[i]!.pure) omitted++;
   return omitted;
 }
 
@@ -315,77 +358,23 @@ export function buildSnapshot({ raw, engine, options = {}, history }: BuildSnaps
   }
   if (redactions > 0) warnings.push({ kind: 'redacted', message: `${redactions} secret-looking value(s) were redacted` });
 
+  if (raw.truncatedAt) {
+    warnings.push({ kind: 'page-truncated', message: `page truncated at ${raw.truncatedAt} nodes: it is too large to snapshot whole; the rest of the page is missing` });
+  }
+  if (raw.appShell) {
+    warnings.push({
+      kind: 'app-shell',
+      message: `page looks like an unrendered JavaScript app shell (almost no text${raw.layout ? '' : `; engine "${engine}" runs no JavaScript`}): use a JavaScript engine, or wait and snapshot again`,
+    });
+  }
+
   const fullLines = toLines(fullTree, raw.url, maxText);
   const newHistory: SnapshotHistory = { url: raw.url, entries: new Map(fullLines.map((l) => [l.key, l.body])), order: fullLines.map((l) => l.key) };
 
-  let body: string;
-  let fullTokens: number;
-  let omitted = 0;
-  let diffInfo: Snapshot['diff'];
-
-  if (mode === 'diff') {
-    const sameDoc = history && stripHash(history.url) === stripHash(raw.url);
-    if (!history || !sameDoc) {
-      warnings.push({ kind: 'diff-baseline', message: 'no previous snapshot of this page in this session; returning the full snapshot as the baseline' });
-      const keep = fullLines.map(() => true);
-      fullTokens = estimateTokens(renderLines(fullLines, keep));
-      if (options.maxTokens) omitted = applyBudget(fullLines, keep, options.maxTokens);
-      body = renderLines(fullLines, keep);
-      diffInfo = { added: fullLines.length, removed: 0, changed: 0, baseline: true };
-    } else {
-      const out: string[] = [];
-      let added = 0;
-      let removed = 0;
-      let changed = 0;
-      const seen = new Set<string>();
-      for (const l of fullLines) {
-        seen.add(l.key);
-        const prev = history.entries.get(l.key);
-        if (prev === undefined) {
-          out.push(`+ ${l.body}`);
-          added++;
-        } else if (prev !== l.body) {
-          out.push(`~ ${l.body}  (was: ${prev})`);
-          changed++;
-        }
-      }
-      for (const k of history.order) {
-        if (!seen.has(k)) {
-          out.push(`- ${history.entries.get(k)}`);
-          removed++;
-        }
-      }
-      if (!out.length) out.push('(no changes)');
-      let lines = out.map(escapeEnvelope);
-      fullTokens = estimateTokens(lines.join('\n'));
-      if (options.maxTokens) {
-        let total = fullTokens;
-        while (lines.length > 1 && total > options.maxTokens) {
-          const last = lines.pop()!;
-          total -= estimateTokens(last + '\n');
-          omitted++;
-        }
-        lines = [...lines];
-      }
-      body = lines.join('\n');
-      diffInfo = { added, removed, changed, baseline: false };
-    }
-  } else {
-    const lines = mode === 'full' ? fullLines : toLines(tree, raw.url, maxText);
-    const keep = lines.map(() => true);
-    fullTokens = estimateTokens(renderLines(lines, keep));
-    if (options.maxTokens) omitted = applyBudget(lines, keep, options.maxTokens);
-    body = renderLines(lines, keep);
-  }
-
-  if (omitted > 0) {
-    warnings.push({ kind: 'truncated', message: `${omitted} line(s) omitted to fit the ${options.maxTokens}-token budget (interactive elements kept first); use a larger budget or mode=interactive` });
-  }
-
-  const refCount = Object.keys(refs).length;
   const env = newEnvelope();
-  const safeBody = escapeEnvelope(body);
-  const compose = (tokens: number) => {
+  const truncNote = (omitted: number) =>
+    `${omitted} line(s) omitted to fit the ${options.maxTokens}-token budget (headings, form controls and main content kept first); use a larger budget${mode === 'interactive' ? '' : ' or mode=interactive'}`;
+  const compose = (body: string, tokens: number, refCount: number, omitted: number, addTruncWarning: boolean): string => {
     const header = [
       `# Page: ${safeLocation(raw.url)}`,
       `# Engine: ${engine} · mode: ${mode} · ~${tokens} tokens · refs: ${refCount}${omitted ? ` · truncated (${omitted} omitted)` : ''}`,
@@ -393,19 +382,92 @@ export function buildSnapshot({ raw, engine, options = {}, history }: BuildSnaps
       env.open,
       `url: ${escapeEnvelope(raw.url)}`,
       `title: ${escapeEnvelope(raw.title)}`,
-      safeBody,
+      escapeEnvelope(body),
       env.close,
     ];
-    if (warnings.length) {
+    const all = addTruncWarning ? [...warnings, { kind: 'truncated', message: truncNote(omitted) } as SnapshotWarning] : warnings;
+    if (all.length) {
       header.push('# Warnings:');
-      for (const w of warnings) header.push(`# - [${w.kind}] ${escapeEnvelope(w.message)}`);
+      for (const w of all) header.push(`# - [${w.kind}] ${escapeEnvelope(w.message)}`);
     }
     return header.join('\n');
   };
-  let text = compose(0);
+  // `maxTokens` budgets the whole result: header, envelope and warnings come off the top, and
+  // the body gets the rest (never less than MIN_BODY_TOKENS, so a tiny budget still shows something).
+  const bodyBudget = (): number | undefined => {
+    if (!options.maxTokens) return undefined;
+    const overhead = estimateTokens(compose('', 999999, 99999, 99999, true));
+    return Math.max(MIN_BODY_TOKENS, options.maxTokens - overhead);
+  };
+
+  let body: string;
+  let fullBody: string;
+  let omitted = 0;
+  let refCount: number;
+  let diffInfo: Snapshot['diff'];
+
+  if (mode === 'diff' && history && stripHash(history.url) === stripHash(raw.url)) {
+    const out: string[] = [];
+    const outRefs: (string | undefined)[] = [];
+    let added = 0;
+    let removed = 0;
+    let changed = 0;
+    const seen = new Set<string>();
+    for (const l of fullLines) {
+      seen.add(l.key);
+      const prev = history.entries.get(l.key);
+      if (prev === undefined) {
+        out.push(`+ ${l.body}`);
+        outRefs.push(l.ref);
+        added++;
+      } else if (prev !== l.body) {
+        out.push(`~ ${l.body}  (was: ${prev})`);
+        outRefs.push(l.ref);
+        changed++;
+      }
+    }
+    for (const k of history.order) {
+      if (!seen.has(k)) {
+        out.push(`- ${history.entries.get(k)}`);
+        outRefs.push(undefined);
+        removed++;
+      }
+    }
+    if (!out.length) out.push('(no changes)');
+    fullBody = out.join('\n');
+    const budget = bodyBudget();
+    if (budget !== undefined) {
+      let total = estimateTokens(fullBody);
+      while (out.length > 1 && total > budget) {
+        total -= estimateTokens(out.pop()! + '\n');
+        omitted++;
+      }
+    }
+    body = out.join('\n');
+    refCount = new Set(outRefs.slice(0, out.length).filter(Boolean)).size;
+    diffInfo = { added, removed, changed, baseline: false };
+  } else {
+    if (mode === 'diff') warnings.push({ kind: 'diff-baseline', message: 'no previous snapshot of this page in this session; returning the full snapshot as the baseline' });
+    const lines = mode === 'full' || mode === 'diff' ? fullLines : toLines(tree, raw.url, maxText);
+    const keep = lines.map(() => true);
+    fullBody = renderLines(lines, keep);
+    const budget = bodyBudget();
+    if (budget !== undefined) omitted = applyBudget(lines, keep, budget);
+    body = omitted ? renderLines(lines, keep) : fullBody;
+    refCount = 0;
+    lines.forEach((l, i) => {
+      if (keep[i] && l.ref) refCount++;
+    });
+    if (mode === 'diff') diffInfo = { added: fullLines.length, removed: 0, changed: 0, baseline: true };
+  }
+
+  if (omitted > 0) warnings.push({ kind: 'truncated', message: truncNote(omitted) });
+  const composeFinal = (tokens: number) => compose(body, tokens, refCount, omitted, false);
+  let text = composeFinal(0);
   let tokens = estimateTokens(text);
-  text = compose(tokens);
+  text = composeFinal(tokens);
   tokens = estimateTokens(text);
+  const fullTokens = omitted ? tokens + estimateTokens(fullBody) - estimateTokens(body) : tokens;
 
   const snapshot: Snapshot = {
     url: raw.url,
@@ -416,7 +478,7 @@ export function buildSnapshot({ raw, engine, options = {}, history }: BuildSnaps
     tree,
     refs,
     tokens,
-    fullTokens: fullTokens + (tokens - estimateTokens(body)),
+    fullTokens,
     truncated: omitted > 0,
     omittedNodes: omitted,
     warnings,

@@ -47,9 +47,38 @@ interface LiteFrame {
  * first (see `withExplicitStructure`); well-formed documents are parsed as they are.
  */
 export function parseDocument(html: string): Document {
-  const doc = parseHTML(html).document as unknown as Document;
-  if (wellFormed(doc)) return doc;
-  return parseHTML(withExplicitStructure(html)).document as unknown as Document;
+  let doc = parseHTML(html).document as unknown as Document;
+  if (!wellFormed(doc)) doc = parseHTML(withExplicitStructure(html)).document as unknown as Document;
+  insertImpliedTbody(doc);
+  return doc;
+}
+
+/**
+ * HTML5 tree-builder rule linkedom skips: `<tr>` directly inside `<table>` goes into an implied
+ * `<tbody>`. Browsers always build that `<tbody>`, so without it the DOM shapes (and the
+ * structural paths refs are carried across engines with) would differ on every table page.
+ */
+export function insertImpliedTbody(doc: Document): void {
+  const tables = doc.querySelectorAll('table');
+  for (let i = 0; i < tables.length; i++) {
+    const table = tables[i]!;
+    let body: Element | null = null;
+    for (let n = table.firstChild; n;) {
+      const next = n.nextSibling;
+      if (n.nodeType === 1) {
+        if ((n as Element).tagName.toLowerCase() === 'tr') {
+          if (!body) {
+            body = doc.createElement('tbody');
+            table.insertBefore(body, n);
+          }
+          body.appendChild(n);
+        } else body = null;
+      } else if (body && n.nodeType === 3) {
+        body.appendChild(n);
+      }
+      n = next;
+    }
+  }
 }
 
 /** `<html>` with exactly one `<head>` and one `<body>` element child, in that order. */
