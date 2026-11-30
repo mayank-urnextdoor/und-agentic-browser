@@ -105,6 +105,7 @@ export async function startServer(): Promise<FixtureServer> {
       res.writeHead(200, { 'content-type': 'text/html' });
       return res.end(`<html><body><p id="c">cookie=${req.headers.cookie ?? ''}</p></body></html>`);
     }
+    if (u.pathname === '/hang') return; // never answers (cut by close())
     if (u.pathname === '/ua') {
       res.writeHead(200, { 'content-type': 'text/plain' });
       return res.end(req.headers['user-agent'] ?? '');
@@ -124,6 +125,10 @@ export async function startServer(): Promise<FixtureServer> {
     url: `http://127.0.0.1:${port}`,
     port,
     hits,
-    close: () => new Promise<void>((r) => server.close(() => r())),
+    close: () =>
+      new Promise<void>((r) => {
+        server.close(() => r());
+        server.closeAllConnections();
+      }),
   };
 }

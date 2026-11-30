@@ -27,6 +27,50 @@ describe.skipIf(!hasChromium)('chromium engine', () => {
     await srv.close();
   });
 
+  it('closes a session fast while a navigation still waits on a server that never answers', async () => {
+    const s = await open();
+    await s.goto(`${srv.url}/static`);
+    const pending = s.goto(`${srv.url}/hang`, { timeoutMs: 20_000 }).catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 500)); // the document request is now held in the route handler
+    const t0 = Date.now();
+    await s.close();
+    expect(Date.now() - t0).toBeLessThan(3500);
+    await pending;
+  });
+
+  it('engine close kills a launched browser that does not exit in time', async () => {
+    const e = chromiumFactory.create({});
+    await e.launch();
+    const pid = (e as unknown as { pid?: number }).pid;
+    expect(pid).toBeGreaterThan(0);
+    const browser = (e as unknown as { browser: Browser }).browser;
+    // Simulate a browser whose graceful shutdown hangs.
+    browser.close = () => new Promise<void>(() => undefined);
+    const t0 = Date.now();
+    await e.close();
+    expect(Date.now() - t0).toBeLessThan(6000);
+    const alive = () => {
+      try {
+        process.kill(pid!, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let i = 0; i < 40 && alive(); i++) await new Promise((r) => setTimeout(r, 100));
+    expect(alive()).toBe(false);
+  });
+
+  it('closes a launched browser in a few seconds', async () => {
+    const e = chromiumFactory.create({});
+    const s = await e.newSession({ policy });
+    await s.goto(`${srv.url}/static`);
+    const t0 = Date.now();
+    await s.close();
+    await e.close();
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
+
   it('produces the same snapshot format as lite for a static page', async () => {
     const s = await open();
     await s.goto(`${srv.url}/static`);

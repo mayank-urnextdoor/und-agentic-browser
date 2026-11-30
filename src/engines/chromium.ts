@@ -49,6 +49,7 @@ import type { AgentCommand } from '../snapshot/page-agent.js';
 import { agentElementFunction, agentExpression, PAGE_AGENT_SOURCE } from '../snapshot/page-agent.js';
 import type { RawNode, RawSnapshot, RefInfo } from '../snapshot/types.js';
 import { BaseSession } from './base-session.js';
+import { killPid } from './process.js';
 import type {
   ActionOptions,
   Cookie,
@@ -141,6 +142,23 @@ export interface PlaywrightSessionExtras extends PlaywrightQuirks {
    * we did not launch (remote CDP endpoints, managed non-Chromium engines).
    */
   pinDns?: boolean;
+}
+
+/** How long a context may take to close before we stop waiting for it. */
+const CONTEXT_CLOSE_MS = 2500;
+/** How long a launched browser may take to exit gracefully before its process tree is killed. */
+const BROWSER_CLOSE_MS = 3000;
+
+/** Wait for `p` at most `ms`; resolves `onTimeout` (and leaves `p` running) when it takes longer. */
+export function bounded<T>(p: Promise<T>, ms: number, onTimeout: T): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    p.finally(() => clearTimeout(timer)),
+    new Promise<T>((resolve) => {
+      timer = setTimeout(() => resolve(onTimeout), ms);
+      timer.unref();
+    }),
+  ]);
 }
 
 function nonce(): string {
@@ -885,13 +903,24 @@ export class PlaywrightSession extends BaseSession {
     return this.page;
   }
 
-  async close(): Promise<void> {
-    // A crashed/disconnected browser never answers: do not wait on it.
-    if (this.context.browser()?.isConnected() !== false) {
-      await Promise.race([this.context.close().catch(() => undefined), new Promise((r) => setTimeout(r, 5000).unref())]);
-    }
-    await this.proxy?.close().catch(() => undefined);
-    await this.quirks.onClose?.().catch(() => undefined);
+  private closing: Promise<void> | undefined;
+
+  /**
+   * Close the context (bounded). Route handlers still waiting on the network (a document
+   * fetched hop by hop from a slow server) are dropped first so they cannot hold the close;
+   * the pinning proxy then cuts any remaining upstream sockets. Idempotent.
+   */
+  close(): Promise<void> {
+    this.closing ??= (async () => {
+      // A crashed/disconnected browser never answers: do not wait on it.
+      if (this.context.browser()?.isConnected() !== false) {
+        await bounded(this.context.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined), 1000, undefined);
+        await bounded(this.context.close().catch(() => undefined), CONTEXT_CLOSE_MS, undefined);
+      }
+      await this.proxy?.close().catch(() => undefined);
+      await this.quirks.onClose?.().catch(() => undefined);
+    })();
+    return this.closing;
   }
 }
 
@@ -916,6 +945,8 @@ export class PlaywrightEngine implements Engine {
   private browser: Browser | undefined;
   private launching: Promise<void> | undefined;
   private ua = '';
+  /** OS process id of a browser we launched (for the kill fallback on close). */
+  private pid: number | undefined;
 
   constructor(name: string, mode: 'launch' | 'connect', cost: number, caps: EngineCapabilities, config: EngineConfig = {}) {
     this.name = name;
@@ -950,6 +981,7 @@ export class PlaywrightEngine implements Engine {
       if (err instanceof EngineUnavailableError) throw err;
       throw new EngineUnavailableError(this.name, `could not start ${this.name}: ${(err as Error).message.split('\n')[0]}`, { cause: err });
     }
+    if (this.mode === 'launch') this.pid = await browserPid(this.browser);
     this.ua = await honestUserAgent(this.browser);
   }
 
@@ -960,10 +992,43 @@ export class PlaywrightEngine implements Engine {
     return PlaywrightSession.create(this.name, this.capabilities, this.browser!, this.ua, opts, { pinDns: this.mode === 'launch' });
   }
 
+  /**
+   * Close the browser. A launched Chromium normally exits within a few hundred ms, but on a
+   * loaded Windows machine its graceful shutdown (helper processes, profile flush, temp profile
+   * removal) has taken many seconds. After BROWSER_CLOSE_MS we stop waiting and kill the process
+   * tree, so close() is fast and always leaves no browser behind. A `cdp` connection is only
+   * disconnected (the remote browser is not ours to kill).
+   */
   async close(): Promise<void> {
     const b = this.browser;
+    const pid = this.pid;
     this.browser = undefined;
-    await b?.close().catch(() => undefined);
+    this.pid = undefined;
+    if (!b) return;
+    const exited = await bounded(
+      b.close().then(
+        () => true,
+        () => true,
+      ),
+      BROWSER_CLOSE_MS,
+      false,
+    );
+    if (!exited && pid !== undefined) await killPid(pid);
+  }
+}
+
+/** PID of the browser process (CDP SystemInfo), or undefined if the browser does not say. */
+async function browserPid(browser: Browser): Promise<number | undefined> {
+  try {
+    const s = await browser.newBrowserCDPSession();
+    try {
+      const info = (await s.send('SystemInfo.getProcessInfo')) as { processInfo?: { type: string; id: number }[] };
+      return info.processInfo?.find((p) => p.type === 'browser')?.id;
+    } finally {
+      await s.detach().catch(() => undefined);
+    }
+  } catch {
+    return undefined;
   }
 }
 
