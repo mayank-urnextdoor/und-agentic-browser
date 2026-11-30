@@ -74,8 +74,8 @@ und mcp --http [--port 8931] [options]   Streamable HTTP on http://127.0.0.1:<po
 | `--engine auto\|lite\|obscura\|lightpanda\|cdp\|chromium` | `auto` | Engine; `auto` starts cheap and escalates |
 | `--no-escalate` | | Never switch engines automatically |
 | `--headed` / `--headless` | headless | Visible window (one way to make `browser_handoff` work; see `--live`) |
-| `--live`, `--live-port N` | off | Loopback live view: watch the pages, hash-chained audit tail, `browser_handoff` in the browser tab (works headless). The URL carries an access token and is printed on stderr only |
-| `--isolated` / `--profile <dir>` | isolated | Persistent profile keeps cookies in `<dir>/storage-state.json` (mode 0600) |
+| `--live`, `--live-port N` | off | Loopback live view: watch the pages, hash-chained audit tail, `browser_handoff` in the browser tab (works headless). The URL carries an access token and is printed on stderr only. With `--http` there is one live view for all MCP sessions (it lists every session's pages), so a fixed `--live-port` works with any number of sessions |
+| `--isolated` / `--profile <dir>` | isolated | Persistent profile keeps the full storage state (cookies and localStorage) in `<dir>/storage-state.json`, written owner-only (file 0600, directory 0700 on POSIX; on Windows it inherits the directory's ACL, so put it in your user profile) |
 | `--output-dir <dir>` | `<tmp>/und-mcp-output` | Where screenshots and PDFs are written |
 | `--allowed-origins <list>` | any | Navigation allowlist (`example.com`, `*.example.org`, `https://a.com:8443`) |
 | `--allowed-write-origins <list>` | any | Clicks, typing and so on only on pages from these origins |
@@ -87,7 +87,7 @@ und mcp --http [--port 8931] [options]   Streamable HTTP on http://127.0.0.1:<po
 | `--action-snapshot diff\|interactive\|full\|none` | `diff` | What actions return |
 | `--caps pdf,evaluate,upload\|all` | none | Optional tool groups |
 | `--upload-root <dir>` | none | Directories `browser_file_upload` may read (repeatable) |
-| `--audit <file>` (alias `--audit-log`) | | Redacted, hash-chained JSONL audit log (`und audit verify <file>`) |
+| `--audit <file>` (alias `--audit-log`) | | Redacted, hash-chained JSONL audit log (`und audit verify <file>`). The head hash is printed on stderr at exit; keep it and check later with `und audit verify <file> --expect-head <hash>` to detect deleted newest entries |
 | `--scope-read <list>` | none | Task read scope: origins pages may load from (also enforced when page JS navigates) |
 | `--scope-write <list>` | none | Task write scope: state changes elsewhere need confirmation (needs `--scope-read`) |
 | `--strict-scope` | off | Sub-resources must also be in the read scope |
@@ -104,7 +104,7 @@ Refs come from the latest snapshot: `e12` in the main document, `f1e3` inside an
 | Tool | Arguments | Notes |
 |---|---|---|
 | `browser_navigate` | `url` | Returns status and a snapshot |
-| `browser_back`, `browser_forward`, `browser_reload` | | Uses a per-tab history and re-loads the page |
+| `browser_back`, `browser_forward`, `browser_reload` | | On a browser engine: the browser's own history (bfcache, form and scroll state). On lite, or for pages from before an engine switch: the tab's own list, re-loading the URL |
 | `browser_snapshot` | `mode?` (`full\|interactive\|viewport\|diff`), `max_tokens?` | |
 | `browser_click` | `ref`, `element?`, `confirm_token?` | |
 | `browser_type` | `ref`, `text`, `submit?`, `element?`, `confirm_token?` | Types key by key; `submit` presses Enter |
@@ -112,7 +112,7 @@ Refs come from the latest snapshot: `e12` in the main document, `f1e3` inside an
 | `browser_fill_form` | `fields[{ref, value, type?, name?}]`, `confirm_token?` | `type`: `textbox`, `checkbox`, `radio`, `select`, `combobox` |
 | `browser_select_option` | `ref`, `values[]`, `element?`, `confirm_token?` | Native `<select>`; label or value |
 | `browser_press_key` | `key`, `ref?`, `confirm_token?` | `Enter`, `Escape`, `ArrowDown`, `Control+A` and so on |
-| `browser_hover` | `ref`, `element?` | Synthetic pointer and mouse events |
+| `browser_hover` | `ref`, `element?` | Real pointer input (Playwright hover): JS handlers run and CSS `:hover` applies; works inside iframes |
 | `browser_scroll` | `direction?`, `amount?`, `ref?` | |
 | `browser_wait_for` | `text?`, `text_gone?`, `time?`, `timeout?` | |
 | `browser_tabs` | `action` (`list\|new\|select\|close`), `id?`, `url?` | |
@@ -181,11 +181,10 @@ und mcp --http --port 8931
 
 ## Caveats
 
-- Back and forward replay the URL from the server's per-tab history (a fresh load), not the browser's bfcache. POST results are not resubmitted.
-- Tabs are separate browser contexts. A new tab starts with a copy of the current tab's cookies; after that, cookie jars are not shared. Popups opened by pages are not driven.
-- The persistent profile stores cookies only. localStorage is not carried.
-- `browser_hover` fires synthetic events. JavaScript hover handlers run; CSS `:hover` does not apply. Hover and upload work on main-document refs only.
+- Back and forward use the browser's own history only while the tab stays on one browser engine. In auto mode a navigation to a page lite can serve moves the tab back to lite (a new session), so they then replay the URL from the tab's own list (a fresh load; POST results are not resubmitted). Use `--engine chromium` when you need real history throughout.
+- Tabs of one MCP session share one browser context per engine (cookies, localStorage, cache), like tabs of one window. Engines do not share with each other: lite tabs share one cookie jar, chromium tabs one context; a new tab starts with the current tab's state, and an engine switch carries cookies and localStorage over (cookies already in the shared context win). Popups opened by pages are policy-checked but not driven.
+- Requests refused at the proxy (connection level) carry no page, so with several tabs they are reported to the action of whichever tab is acting.
+- Hover and upload use Playwright on the acting engine (real pointer input, `setInputFiles`), main document and iframes alike. In auto mode they, like every action, never run on the Obscura / Lightpanda read tier: the tab moves to chromium first and the engine change is reported.
 - The confirmation probe runs in the page's main world. A hostile page can lie about its own form (for example hide a cross-origin action). Name-based checks (pay, delete, send) and secret-field checks come from the snapshot and still apply. Like the rest of the gate, this is a heuristic and not a guarantee; see [SECURITY.md](../SECURITY.md).
 - In token mode the model sees the token. The server cannot prove the user approved; it guarantees that only an action the server itself described can run, and only once. Use a client with elicitation support for a hard human-in-the-loop.
 - `browser_evaluate` can do anything the page can, including submitting forms, without the semantic checks. Keep it off unless needed.
-- The library's Chromium engine can take several seconds to shut down on Windows, so `browser_close` and server exit may be slow.

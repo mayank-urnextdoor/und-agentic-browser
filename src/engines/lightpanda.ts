@@ -18,9 +18,12 @@ import { BROWSER_UA_SUFFIX } from '../version.js';
 import type { ManagedEngineSpec } from './managed.js';
 import { ManagedCdpEngine } from './managed.js';
 import { binaryVersion, commonInstallDirs, freePort, locateBinary, waitForCdpHttp } from './process.js';
-import type { EngineCapabilities, EngineConfig, EngineFactory } from './types.js';
+import type { EngineCapabilities, EngineConfig, EngineFactory, EngineGap } from './types.js';
 
 export const LIGHTPANDA_CAPABILITIES: EngineCapabilities = { js: true, layout: false, screenshot: false, pdf: false, cdp: true };
+
+/** Declared gaps: a read tier like Obscura (actions are untested live), no frames, no uploads, no CSS hover. */
+export const LIGHTPANDA_GAPS: readonly EngineGap[] = ['iframes', 'actions', 'file-upload', 'css-hover'];
 
 export function lightpandaBinary(config: EngineConfig = {}, env: NodeJS.ProcessEnv = process.env) {
   const explicit = config.lightpandaBinary ?? readEnvConfig(env).lightpandaBinary;
@@ -50,7 +53,7 @@ export const lightpandaSpec: ManagedEngineSpec = {
   // Lightpanda serves one browser context per CDP connection.
   connectionPerSession: true,
   // Redirect-hop interception is not documented; use the conservative navigation mode.
-  quirks: { navigation: 'continue' },
+  quirks: { navigation: 'continue', gaps: LIGHTPANDA_GAPS },
   spawnAttempts: 3,
 };
 
@@ -59,9 +62,10 @@ export const lightpandaFactory: EngineFactory = {
   cost: 6,
   capabilities: LIGHTPANDA_CAPABILITIES,
   description: 'Managed Lightpanda process (CDP, no layout/screenshots). Untested live. UND_LIGHTPANDA_BIN.',
-  gaps: ['iframes'],
+  gaps: LIGHTPANDA_GAPS,
   knownGaps: [
-    'untested live in this project (implemented against the documented CLI)',
+    'untested live in this project (implemented against the documented CLI; Linux, macOS and WSL2 only, no native Windows build)',
+    'read tier in auto mode: actions move to chromium',
     'no layout engine: no screenshots, PDF or layout-based visibility checks',
     'Web API coverage is partial; many sites need chromium',
     'no CDP auth token: bound to 127.0.0.1 on a random port',

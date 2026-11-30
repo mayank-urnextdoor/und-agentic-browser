@@ -134,7 +134,7 @@ describe('detection with fake and missing binaries', () => {
     expect(names.indexOf('obscura')).toBeLessThan(names.indexOf('lightpanda'));
     expect(names.indexOf('lightpanda')).toBeLessThan(names.indexOf('chromium'));
     const ob = list.find((e) => e.name === 'obscura')!;
-    expect(ob).toMatchObject({ available: true, gaps: ['iframes'] });
+    expect(ob).toMatchObject({ available: true, gaps: ['iframes', 'actions', 'file-upload', 'css-hover'] });
     expect(ob.knownGaps?.length).toBeGreaterThan(0);
     expect(list.find((e) => e.name === 'lightpanda')).toMatchObject({ available: false, capabilities: { layout: false, screenshot: false } });
   });

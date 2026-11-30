@@ -6,6 +6,7 @@
  * hostname that resolves to a public IP during the check and a private IP when
  * connecting (DNS rebinding) is still refused.
  */
+import { effectiveTimeout } from '../config.js';
 import dns from 'node:dns';
 import type { LookupAddress } from 'node:dns';
 import { Agent, fetch } from 'undici';
@@ -93,7 +94,7 @@ export async function safeFetch(url: string, opts: SafeFetchOptions): Promise<Sa
   const { policy } = opts;
   const maxRedirects = opts.maxRedirects ?? 10;
   const maxBytes = opts.maxBytes ?? 15 * 1024 * 1024;
-  const timeoutMs = opts.timeoutMs ?? 30_000;
+  const timeoutMs = effectiveTimeout(opts.timeoutMs);
   const redirects: string[] = [];
   const dispatcher = policyAgent(policy);
   let current: string;

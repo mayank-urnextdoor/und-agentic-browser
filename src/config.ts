@@ -58,3 +58,17 @@ export function readEnvConfig(env: NodeJS.ProcessEnv = process.env): EnvConfig {
     disabledEngines: (env.UND_DISABLE_ENGINES ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean),
   };
 }
+
+/** Largest delay Node timers accept (~24.8 days): stands in for "no limit". */
+export const NO_TIMEOUT_MS = 2_147_483_647;
+
+/**
+ * Timeouts: `0` (and Infinity) mean "no limit", as on the CLI (`--timeout 0`). Returns the
+ * largest timer value for them, so code that does `Math.min(timeout, 5000)` or
+ * `AbortSignal.timeout(timeout)` keeps working instead of aborting at once.
+ */
+export function effectiveTimeout(ms: number | undefined, dflt = 30_000): number {
+  if (ms === undefined || Number.isNaN(ms)) return dflt;
+  if (ms <= 0 || ms > NO_TIMEOUT_MS) return NO_TIMEOUT_MS;
+  return ms;
+}

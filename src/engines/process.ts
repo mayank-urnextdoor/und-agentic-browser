@@ -3,7 +3,7 @@
  * pick a free loopback port, spawn a CDP server, wait until it answers, and kill the whole
  * process tree on close, on crash and when Node exits. Windows-safe (taskkill /T).
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -149,6 +149,26 @@ export function killTree(child: ChildProcess): void {
   } catch {
     /* already gone */
   }
+}
+
+/**
+ * Kill a process we did not spawn ourselves (e.g. the Chromium that Playwright launched) and,
+ * on Windows, its descendants. Elsewhere Chromium's helpers exit with their browser process.
+ * Asynchronous and best effort: resolves once the kill was issued.
+ */
+export function killPid(pid: number): Promise<void> {
+  return new Promise((resolve) => {
+    if (process.platform === 'win32') {
+      execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, timeout: 10_000 }, () => resolve());
+      return;
+    }
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      /* already gone */
+    }
+    resolve();
+  });
 }
 
 function killAll(): void {

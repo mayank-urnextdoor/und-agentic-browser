@@ -107,63 +107,6 @@ export function checkedExpression(ref: string): InPage {
   );
 }
 
-/**
- * Synthetic hover: pointer/mouse over/enter/move events at the element's centre.
- * Triggers JS hover handlers (menus, tooltips); CSS :hover does not apply.
- */
-export function hoverExpression(ref: string): InPage {
-  return withRef(
-    ref,
-    null,
-    `if (!el) return false;
-  if (el.scrollIntoView) el.scrollIntoView({ block: 'center', inline: 'center' });
-  const r = el.getBoundingClientRect();
-  const o = { bubbles: true, cancelable: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, view: window };
-  const P = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
-  el.dispatchEvent(new P('pointerover', o));
-  el.dispatchEvent(new P('pointerenter', { ...o, bubbles: false }));
-  el.dispatchEvent(new MouseEvent('mouseover', o));
-  el.dispatchEvent(new MouseEvent('mouseenter', { ...o, bubbles: false }));
-  el.dispatchEvent(new P('pointermove', o));
-  el.dispatchEvent(new MouseEvent('mousemove', o));
-  return true;`,
-  );
-}
-
-export interface UploadFile {
-  name: string;
-  type: string;
-  b64: string;
-}
-
-/** Find the file input for `ref` (the input itself, a label for it, or a container) and set its files. */
-export function uploadExpression(ref: string, files: UploadFile[]): InPage {
-  return withRef(
-    ref,
-    { files },
-    `if (!el) return { error: 'stale' };
-  const isFile = (x) => x && x.tagName === 'INPUT' && (x.getAttribute('type') || '').toLowerCase() === 'file';
-  let input = isFile(el) ? el : null;
-  if (!input && el.tagName === 'LABEL' && isFile(el.control)) input = el.control;
-  if (!input && el.querySelector) { const c = el.querySelector('input[type=file]'); if (isFile(c)) input = c; }
-  if (!input && el.closest) { const lbl = el.closest('label'); if (lbl && isFile(lbl.control)) input = lbl.control; }
-  if (!input) return { error: 'not-file-input' };
-  if (input.disabled) return { error: 'disabled' };
-  if (!input.multiple && arg.files.length > 1) return { error: 'single' };
-  const dt = new DataTransfer();
-  for (const f of arg.files) {
-    const bin = atob(f.b64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    dt.items.add(new File([bytes], f.name, { type: f.type }));
-  }
-  input.files = dt.files;
-  input.dispatchEvent(new Event('input', { bubbles: true }));
-  input.dispatchEvent(new Event('change', { bubbles: true }));
-  return { ok: true, count: input.files.length };`,
-  );
-}
-
 /** Run a model-supplied function (source text) with the element for `ref` (or no args). */
 export function userFunctionExpression(fnSource: string, ref?: string): InPage {
   return withRef(

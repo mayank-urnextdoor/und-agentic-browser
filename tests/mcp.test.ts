@@ -13,6 +13,7 @@ import type { CallToolResult, ElicitRequest, ElicitResult } from '@modelcontextp
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createMcpServer } from '../src/mcp/server.js';
+import { startSharedLive } from '../src/cli/commands/mcp.js';
 import type { McpServerOptions } from '../src/mcp/options.js';
 import { REMINDER } from '../src/mcp/format.js';
 import { hasChromium, tmpDir } from './helpers.js';
@@ -153,7 +154,11 @@ describe('MCP server: tools and reading (lite)', () => {
       }
       const click = tools.find((t) => t.name === 'browser_click')!;
       expect(Object.keys(click.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(['ref', 'confirm_token']));
-      expect(s.client.getInstructions()).toContain('untrusted_page_content');
+      const instructions = s.client.getInstructions() ?? '';
+      expect(instructions).toContain('untrusted_page_content');
+      // Confirmations are explained once, concisely: tokens, navigation, Rule of Two, scope, hard blocks.
+      for (const k of ['confirm_token', 'browser_navigate', 'Rule of Two', 'write scope', 'Blocked by policy', 'do not retry']) expect(instructions).toContain(k);
+      expect(instructions.length).toBeLessThan(2600);
     } finally {
       await s.close();
     }
@@ -265,6 +270,37 @@ describe('MCP server: tools and reading (lite)', () => {
       expect((await s.call('browser_tabs', { action: 'select', id: 9 })).isError).toBe(true);
     } finally {
       await s.close();
+    }
+  });
+});
+
+describe('MCP over HTTP with a live view: one shared live view for all sessions', () => {
+  it('serves several sessions on one fixed live port and lists their pages', { timeout: 120_000 }, async () => {
+    const port = await new Promise<number>((resolve) => {
+      const s = http.createServer().listen(0, '127.0.0.1', () => {
+        const p = (s.address() as AddressInfo).port;
+        s.close(() => resolve(p));
+      });
+    });
+    const shared = await startSharedLive(port);
+    try {
+      expect(shared.server.url).toContain(`:${port}/`);
+      const a = await connect({ liveShared: shared });
+      const b = await connect({ liveShared: shared });
+      await a.call('browser_navigate', { url: `${srv.url}/static` });
+      await b.call('browser_navigate', { url: `${srv.url}/dynamic` });
+      const urls = () => shared.hub.state().pages.map((p) => p.url);
+      expect(urls()).toEqual(expect.arrayContaining([`${srv.url}/static`, `${srv.url}/dynamic`]));
+      await a.close();
+      expect(urls()).toEqual([`${srv.url}/dynamic`]);
+      // The shared server outlives a session.
+      const res = await fetch(new URL('/', shared.server.url).href);
+      expect(res.status).toBeLessThan(500);
+      await b.close();
+      expect(urls()).toEqual([]);
+    } finally {
+      await shared.server.close();
+      await shared.hub.close();
     }
   });
 });
@@ -481,6 +517,77 @@ describe.skipIf(!hasChromium)('MCP server: interaction (chromium)', () => {
       expect(bad.text).toContain('Unknown engine');
     } finally {
       await s.close();
+    }
+  });
+
+  it('hover is real pointer input (CSS :hover menus open) and hover and upload work inside iframes', { timeout: 180_000 }, async () => {
+    const root = tmpDir('und-mcp-upload-');
+    const file = path.join(root, 'note.txt');
+    fs.writeFileSync(file, 'hello');
+    const s = await connect({ caps: ['upload'], uploadRoots: [root] }, approve);
+    try {
+      const nav = await s.call('browser_navigate', { url: `${srv.url}/hover-menu` });
+      expect(nav.text).not.toContain('HOVER-MENU-ITEM');
+      const hv = await s.call('browser_hover', { ref: refOf(nav.text, 'button', 'Products menu') });
+      expect(hv.isError).toBe(false);
+      expect(hv.text).toContain('HOVER-MENU-ITEM');
+      const snap = await s.call('browser_snapshot', {});
+      const frameBtn = refOf(snap.text, 'button', 'Frame menu');
+      expect(frameBtn).toMatch(/^f\d+e\d+$/);
+      const fh = await s.call('browser_hover', { ref: frameBtn });
+      expect(fh.isError).toBe(false);
+      expect(fh.text).toContain('FRAME-HOVER-ITEM');
+      const input = refOf(snap.text, 'button', 'Frame file');
+      const up = await s.call('browser_file_upload', { ref: input, paths: [file] });
+      expect(up.isError).toBe(false);
+      expect(up.text).toContain('Attached 1 file(s)');
+      expect((await s.call('browser_snapshot', {})).text).toContain('FRAME-FILES-1-note.txt');
+    } finally {
+      await s.close();
+    }
+  });
+
+  it('tabs share one context; back uses real history; --profile keeps cookies and localStorage owner-only', { timeout: 180_000 }, async () => {
+    const profileDir = tmpDir('und-mcp-profile-');
+    const s = await connect({ profileDir, caps: ['evaluate'] });
+    try {
+      await s.call('browser_navigate', { url: `${srv.url}/set-cookie` });
+      const t2 = await s.call('browser_tabs', { action: 'new', url: `${srv.url}/echo-cookie` });
+      expect(t2.text).toContain('sid=abc123');
+      // A cookie set later in one tab is visible in the other (shared context, not a copy).
+      await s.call('browser_engine', { engine: 'chromium' });
+      await s.call('browser_evaluate', { function: "() => { document.cookie = 'late=1; path=/'; localStorage.setItem('pk', 'pv'); return true; }" });
+      await s.call('browser_tabs', { action: 'select', id: 1 });
+      await s.call('browser_engine', { engine: 'chromium' });
+      await s.call('browser_navigate', { url: `${srv.url}/echo-cookie` });
+      const seen = await s.call('browser_navigate', { url: `${srv.url}/echo-cookie` });
+      expect(seen.text).toContain('late=1');
+      // In auto mode a static page goes back to lite: back/forward then use the tab's own list.
+      await s.call('browser_navigate', { url: `${srv.url}/static` });
+      const back = await s.call('browser_back', {});
+      expect(back.text).toContain('Went back');
+    } finally {
+      await s.close();
+    }
+    const file = path.join(profileDir, 'storage-state.json');
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as { cookies: { name: string }[]; origins: { origin: string; localStorage: { name: string; value: string }[] }[] };
+    expect(saved.cookies.map((c) => c.name)).toEqual(expect.arrayContaining(['sid', 'late']));
+    expect(saved.origins.find((o) => o.origin === srv.url)?.localStorage).toEqual(expect.arrayContaining([{ name: 'pk', value: 'pv' }]));
+    if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    // The next session starts from it, localStorage included.
+    const again = await connect({ profileDir, caps: ['evaluate'], engine: 'chromium' });
+    try {
+      await again.call('browser_navigate', { url: `${srv.url}/static` });
+      const ls = await again.call('browser_evaluate', { function: "() => localStorage.getItem('pk')" });
+      expect(ls.text).toContain('pv');
+      // On a browser engine, back goes through the browser's own history.
+      await again.call('browser_navigate', { url: `${srv.url}/dynamic` });
+      const back = await again.call('browser_back', {});
+      expect(back.text).toContain('Went back');
+      expect(again.und.controller.currentTab!.page.lastDecision?.reason).toMatch(/back in chromium's own history/);
+      expect(again.und.controller.currentTab!.page.url()).toBe(`${srv.url}/static`);
+    } finally {
+      await again.close();
     }
   });
 

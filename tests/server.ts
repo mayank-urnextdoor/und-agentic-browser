@@ -5,6 +5,13 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 export const PAGES: Record<string, string> = {
+  '/covered': '<!doctype html><html><head><title>Covered</title></head><body><button id="b">Covered button</button><div style="position:fixed;inset:0;background:#fff">An overlay that never goes away covers the whole page.</div></body></html>',
+  '/frameset': '<!doctype html><html><head><title>Frameset</title></head><frameset rows="50%,50%"><frame name="top" src="/frameset-top"><frame name="bottom" src="/frame-child"></frameset><noframes>Frames are not rendering.</noframes></html>',
+  '/frameset-top': '<html><head><title>Top</title></head><frameset cols="50%,50%"><frame name="left" src="/frameset-left"><frame name="right" src="/frame-child"></frameset></html>',
+  '/frameset-left': '<html><head><title>Left</title></head><body><p>NESTED-FRAME-LEFT</p></body></html>',
+  '/hover-menu': `<!doctype html><html><head><title>Hover menu</title><style>#m{display:none}#h:hover #m{display:block}</style></head><body><main><h1>Hover menu</h1><p>Products open on hover, using CSS only. The rest of this paragraph is static text so the page reads as content.</p><div id="h"><button>Products menu</button><div id="m"><a href="/static">HOVER-MENU-ITEM</a></div></div><iframe title="Inner frame" src="/hover-frame"></iframe></main></body></html>`,
+  '/hover-frame': `<!doctype html><html><head><title>Inner</title><style>#fm{display:none}#fh:hover #fm{display:block}</style></head><body><div id="fh"><button>Frame menu</button><div id="fm"><a href="/static">FRAME-HOVER-ITEM</a></div></div><label for="ff">Frame file</label><input type="file" id="ff"><p id="fo">no files</p><script>document.getElementById('ff').onchange=function(){document.getElementById('fo').textContent='FRAME-FILES-'+this.files.length+'-'+this.files[0].name;};</script></body></html>`,
+  '/omitted-head': `<!doctype html><html lang="en"><meta charset="utf-8"><title>Omitted head fixture</title><script src="/none.js"></script><body><main><h1>Omitted head</h1><p>Valid HTML5 may leave out the head and body tags. The parser has to imply them, or the whole page reads as empty and gets escalated for nothing.</p></main>`,
   '/static': `<!doctype html><html><head><title>Static fixture</title></head><body>
 <header><nav aria-label="Main"><a href="/static">Home</a> <a href="/docs?x=1">Docs</a> <a href="https://other.example/ext">External</a></nav></header>
 <main>
@@ -105,6 +112,7 @@ export async function startServer(): Promise<FixtureServer> {
       res.writeHead(200, { 'content-type': 'text/html' });
       return res.end(`<html><body><p id="c">cookie=${req.headers.cookie ?? ''}</p></body></html>`);
     }
+    if (u.pathname === '/hang') return; // never answers (cut by close())
     if (u.pathname === '/ua') {
       res.writeHead(200, { 'content-type': 'text/plain' });
       return res.end(req.headers['user-agent'] ?? '');
@@ -124,6 +132,10 @@ export async function startServer(): Promise<FixtureServer> {
     url: `http://127.0.0.1:${port}`,
     port,
     hits,
-    close: () => new Promise<void>((r) => server.close(() => r())),
+    close: () =>
+      new Promise<void>((r) => {
+        server.close(() => r());
+        server.closeAllConnections();
+      }),
   };
 }

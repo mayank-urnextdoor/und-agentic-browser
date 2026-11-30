@@ -57,7 +57,8 @@ export class BrowserController {
   constructor(options: ResolvedOptions) {
     this.options = options;
     this.broker = new ConfirmBroker(options.confirmTokenTtlMs);
-    this.liveHub = options.live ? new LiveHub({}) : undefined;
+    this.liveHub = options.liveShared?.hub ?? (options.live ? new LiveHub({}) : undefined);
+    this.liveServer = options.liveShared?.server;
     const fileAudit = options.auditLog ? new JsonlAuditLog(options.auditLog) : undefined;
     // With a live view, the audit tail there shows the same (hash-chained) entries.
     const audit = this.liveHub ? this.liveHub.policyOptions({ audit: fileAudit }).audit : fileAudit;
@@ -119,10 +120,12 @@ export class BrowserController {
         async (b) => {
           if (this.liveHub) {
             try {
-              this.liveServer ??= new LiveServer(this.liveHub, { port: this.options.live?.port ?? 0 });
-              await this.liveServer.start();
+              if (!this.options.liveShared) {
+                this.liveServer ??= new LiveServer(this.liveHub, { port: this.options.live?.port ?? 0 });
+                await this.liveServer.start();
+                this.onLiveUrl?.(this.liveServer.url);
+              }
               this.liveHub.attach(b);
-              this.onLiveUrl?.(this.liveServer.url);
             } catch (err) {
               await b.close().catch(() => undefined);
               throw err;
@@ -168,7 +171,8 @@ export class BrowserController {
   async newTab(seed?: StorageState): Promise<Tab> {
     const browser = await this.getBrowser();
     const storageState = seed ?? this.loadProfile();
-    const page = await browser.newPage(storageState ? { storageState } : {});
+    // All tabs of one MCP session share one browser context per engine (cookies, localStorage).
+    const page = await browser.newPage({ contextGroup: 'mcp-tabs', ...(storageState ? { storageState } : {}) });
     const tab: Tab = { id: this.nextTabId++, page, history: [], index: -1, approvals: { secretOrigins: new Set() }, refs: {} };
     this.tabs.push(tab);
     this.current = tab;
@@ -268,22 +272,18 @@ export class BrowserController {
   }
 
   /**
-   * Make sure the tab is on an engine that runs JavaScript (needed for interaction).
-   * Returns the reason if it switched engines.
+   * Make sure the tab is on an engine that can act: JavaScript, and not a read-tier engine
+   * (Obscura / Lightpanda) in auto mode. Moves the page (re-loading the URL, carrying cookies
+   * and refs) when needed; errors clearly when no such engine exists.
    */
   async ensureJs(tab: Tab, why: string): Promise<void> {
-    if (tab.page.can('js')) return;
-    const browser = await this.getBrowser();
     const current = tab.page.engine;
     if (!current) throw new ToolError('No page is open. Call browser_navigate with a URL first.');
-    const target = browser.router.next(current, 'js');
-    if (!target) {
-      const forced = browser.router.forced ? ` The engine is forced to "${browser.router.forced}" (--engine); restart without it or use browser_engine to switch.` : '';
-      throw new ToolError(
-        `${why} needs a JavaScript engine, but the page is on "${current}" and no JS engine is available.${forced} Install Chromium with: npx playwright-core install chromium`,
-      );
-    }
-    await tab.page.useEngine(target, `${why} requires capability "js" which ${current} lacks`);
+    const browser = await this.getBrowser();
+    await tab.page.prepareToAct(why);
+    if (tab.page.can('js')) return;
+    const forced = browser.router.forced ? ` The engine is forced to "${browser.router.forced}" (--engine); restart without it or use browser_engine to switch.` : '';
+    throw new ToolError(`${why} needs a JavaScript engine, but the page is on "${current}" and no JS engine is available.${forced} Install Chromium with: npx playwright-core install chromium`);
   }
 
   // ---------------------------------------------------------------- profile
@@ -297,27 +297,41 @@ export class BrowserController {
     if (!f || !fs.existsSync(f)) return undefined;
     try {
       const s = JSON.parse(fs.readFileSync(f, 'utf8')) as StorageState;
-      return Array.isArray(s.cookies) ? { cookies: s.cookies, origins: [] } : undefined;
+      if (!Array.isArray(s.cookies)) return undefined;
+      return { cookies: s.cookies, origins: Array.isArray(s.origins) ? s.origins : [] };
     } catch {
       return undefined;
     }
   }
 
-  /** Merge this tab's cookies into the profile file (persistent profiles only). */
+  /**
+   * Merge this tab's storage state (cookies and localStorage) into the profile file
+   * (persistent profiles only). The file holds login state: it is written owner-only (0600,
+   * directory 0700; on Windows it inherits the directory's ACL, see docs/mcp.md).
+   */
   async saveProfile(tab: Tab): Promise<void> {
     const f = this.profileFile;
     if (!f || !tab.page.engine) return;
     const state = await tab.page.storageState();
+    const prev = this.loadProfile();
     const key = (c: Cookie) => `${c.name}\u0000${c.domain}\u0000${c.path}`;
     const merged = new Map<string, Cookie>();
-    for (const c of this.loadProfile()?.cookies ?? []) merged.set(key(c), c);
+    for (const c of prev?.cookies ?? []) merged.set(key(c), c);
     for (const c of state.cookies) merged.set(key(c), c);
     const now = Date.now() / 1000;
     const cookies = [...merged.values()].filter((c) => c.expires === -1 || c.expires > now);
-    fs.mkdirSync(path.dirname(f), { recursive: true });
+    const origins = new Map<string, StorageState['origins'][number]>();
+    for (const o of prev?.origins ?? []) origins.set(o.origin, o);
+    for (const o of state.origins) origins.set(o.origin, o);
+    fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
     const tmp = `${f}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ cookies, origins: [] }, null, 2), { mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify({ cookies, origins: [...origins.values()] }, null, 2), { mode: 0o600 });
     fs.renameSync(tmp, f);
+    try {
+      fs.chmodSync(f, 0o600);
+    } catch {
+      /* not supported on this file system */
+    }
   }
 
   async closeBrowser(): Promise<void> {
@@ -326,8 +340,10 @@ export class BrowserController {
     this.current = undefined;
     const b = this.browser ?? (this.launching ? await this.launching.catch(() => undefined) : undefined);
     this.browser = undefined;
+    if (b && this.options.liveShared) this.liveHub?.detach(b);
     if (b) await b.close();
-    if (this.liveServer) {
+    // A shared live view belongs to its owner (the HTTP server); a session's own one closes here.
+    if (this.liveServer && !this.options.liveShared) {
       await this.liveServer.close().catch(() => undefined);
       this.liveServer = undefined;
     }

@@ -27,6 +27,61 @@ describe.skipIf(!hasChromium)('chromium engine', () => {
     await srv.close();
   });
 
+  it('closes a session fast while a navigation still waits on a server that never answers', async () => {
+    const s = await open();
+    await s.goto(`${srv.url}/static`);
+    const pending = s.goto(`${srv.url}/hang`, { timeoutMs: 20_000 }).catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 500)); // the document request is now held in the route handler
+    const t0 = Date.now();
+    await s.close();
+    expect(Date.now() - t0).toBeLessThan(3500);
+    await pending;
+  });
+
+  it('engine close kills a launched browser that does not exit in time', async () => {
+    const e = chromiumFactory.create({});
+    await e.launch();
+    const pid = (e as unknown as { pid?: number }).pid;
+    expect(pid).toBeGreaterThan(0);
+    const browser = (e as unknown as { browser: Browser }).browser;
+    // Simulate a browser whose graceful shutdown hangs.
+    browser.close = () => new Promise<void>(() => undefined);
+    const t0 = Date.now();
+    await e.close();
+    expect(Date.now() - t0).toBeLessThan(6000);
+    const alive = () => {
+      try {
+        process.kill(pid!, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let i = 0; i < 40 && alive(); i++) await new Promise((r) => setTimeout(r, 100));
+    expect(alive()).toBe(false);
+  });
+
+  it('closes a launched browser in a few seconds', async () => {
+    const e = chromiumFactory.create({});
+    const s = await e.newSession({ policy });
+    await s.goto(`${srv.url}/static`);
+    const t0 = Date.now();
+    await s.close();
+    await e.close();
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
+
+  it('honours the session timeout for actions exactly once', async () => {
+    const s = await engine.newSession({ policy, timeoutMs: 2000 });
+    await s.goto(`${srv.url}/covered`);
+    const snap = await s.snapshot({ mode: 'interactive' });
+    const ref = Object.values(snap.refs).find((r) => r.name === 'Covered button')!.ref;
+    const t0 = Date.now();
+    await expect(s.click(ref)).rejects.toThrow(/Timeout 2000ms/);
+    expect(Date.now() - t0).toBeLessThan(3500);
+    await s.close();
+  });
+
   it('produces the same snapshot format as lite for a static page', async () => {
     const s = await open();
     await s.goto(`${srv.url}/static`);
@@ -159,6 +214,80 @@ async function freePort(): Promise<number> {
   });
 }
 
+describe.skipIf(!hasChromium)('pages: storage state, shared contexts and real history', () => {
+  let srv: FixtureServer;
+  beforeAll(async () => {
+    srv = await startServer();
+  });
+  afterAll(async () => {
+    await srv.close();
+  });
+  const policy = new Policy({ allowPrivateNetwork: true });
+
+  it('restores localStorage from storageState and carries it across an engine switch', { timeout: 120_000 }, async () => {
+    const b = await createBrowser({ memory: false, policy });
+    try {
+      const p = await b.newPage();
+      await p.goto(`${srv.url}/dynamic`);
+      await p.useEngine('chromium');
+      await p.evaluate("localStorage.setItem('k', 'v1')");
+      const state = await p.storageState();
+      expect(state.origins.find((o) => o.origin === srv.url)?.localStorage).toEqual([{ name: 'k', value: 'v1' }]);
+      // A new page from that state, served first by lite, then moved to chromium: localStorage survives.
+      const q = await b.newPage({ storageState: state });
+      expect((await q.goto(`${srv.url}/static`)).engine).toBe('lite');
+      expect((await q.storageState()).origins).toHaveLength(1);
+      await q.useEngine('chromium');
+      expect(await q.evaluate("localStorage.getItem('k')")).toBe('v1');
+    } finally {
+      await b.close();
+    }
+  });
+
+  it('pages in one context group share cookies and localStorage; closing one keeps the others', { timeout: 120_000 }, async () => {
+    const b = await createBrowser({ engine: 'chromium', memory: false, policy });
+    try {
+      const a = await b.newPage({ contextGroup: 'tabs' });
+      const c = await b.newPage({ contextGroup: 'tabs' });
+      const alone = await b.newPage();
+      await a.goto(`${srv.url}/set-cookie`);
+      await a.evaluate("localStorage.setItem('shared', 'yes')");
+      await c.goto(`${srv.url}/echo-cookie`);
+      expect(await c.text()).toContain('sid=abc123');
+      expect(await c.evaluate("localStorage.getItem('shared')")).toBe('yes');
+      await alone.goto(`${srv.url}/echo-cookie`);
+      expect(await alone.text()).not.toContain('sid=abc123');
+      await a.close();
+      await c.goto(`${srv.url}/static`);
+      expect(await c.text()).toContain('Hello fixture');
+      const other = await b.newPage({ contextGroup: 'tabs', policy: { allowPrivateNetwork: true } });
+      await expect(other.goto(`${srv.url}/static`)).rejects.toThrow(/different Policy/);
+    } finally {
+      await b.close();
+    }
+  });
+
+  it('back and forward use the browser history (gated like goto)', { timeout: 120_000 }, async () => {
+    const b = await createBrowser({ engine: 'chromium', memory: false, policy });
+    try {
+      const p = await b.newPage();
+      await p.goto(`${srv.url}/static`);
+      await p.goto(`${srv.url}/dynamic`);
+      const back = await p.goHistory(-1);
+      expect(back?.finalUrl).toBe(`${srv.url}/static`);
+      expect(back?.decision.reason).toMatch(/back in chromium's own history/);
+      expect(p.url()).toBe(`${srv.url}/static`);
+      const fwd = await p.goHistory(1);
+      expect(fwd?.finalUrl).toBe(`${srv.url}/dynamic`);
+      expect(await p.goHistory(1)).toBeUndefined();
+      await p.goHistory(-1);
+      expect(await p.goHistory(-1)).toBeUndefined(); // the entry before is about:blank
+    } finally {
+      await b.close();
+    }
+  });
+});
+
 describe.skipIf(!hasChromium)('cdp engine slot (against a local Chromium with remote debugging)', () => {
   let remote: Browser;
   let endpoint: string;
@@ -184,5 +313,35 @@ describe.skipIf(!hasChromium)('cdp engine slot (against a local Chromium with re
     expect(nav.decision.attempts.map((a) => a.engine)).toEqual(['lite', 'cdp']);
     expect((await p.snapshot()).text).toContain('Rendered by JS');
     await b.close();
+  });
+  it('checks the address each response came from on a remote browser (DNS rebinding after the check)', { timeout: 120_000 }, async () => {
+    // Strict policy whose resolver says rebind.test is public; the response then reports the
+    // address the remote browser really connected to.
+    const policy = new Policy({ trustedHosts: [`127.0.0.1:${srv.port}`], resolve: async (h: string) => (h === 'rebind.test' ? ['93.184.216.34'] : ['127.0.0.1']) });
+    const e = cdpFactory.create({ cdpEndpoint: endpoint });
+    const s = (await e.newSession({ policy })) as unknown as {
+      goto(u: string): Promise<unknown>;
+      close(): Promise<void>;
+      checkServedAddress(r: unknown): Promise<{ rule: string; reason: string } | undefined>;
+      blockedRequests(): { url: string; rule: string; reason: string }[];
+    };
+    try {
+      // A normal page on the remote browser still loads.
+      await s.goto(`${srv.url}/static`);
+      const fake = (ip: string, nav = false) => ({
+        url: () => 'http://rebind.test:8080/data',
+        serverAddr: async () => ({ ipAddress: ip, port: 8080 }),
+        request: () => ({ isNavigationRequest: () => nav }),
+        frame: () => null,
+      });
+      expect(await s.checkServedAddress(fake('93.184.216.34'))).toBeUndefined();
+      const bad = await s.checkServedAddress(fake('127.0.0.1'));
+      expect(bad).toMatchObject({ rule: 'ssrf', reason: expect.stringMatching(/rebind\.test:8080 was served from 127\.0\.0\.1.*DNS rebinding/) });
+      expect(s.blockedRequests()).toEqual(expect.arrayContaining([expect.objectContaining({ rule: 'ssrf', url: 'http://rebind.test:8080/data' })]));
+      expect(await s.checkServedAddress(fake('10.0.0.5', true))).toMatchObject({ rule: 'ssrf' });
+    } finally {
+      await s.close();
+      await e.close();
+    }
   });
 });

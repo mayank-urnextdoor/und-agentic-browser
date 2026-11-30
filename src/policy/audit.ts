@@ -9,8 +9,12 @@
  * SHA-256 (or HMAC-SHA-256 with a key) over `prev` + the canonical JSON of the entry. Editing,
  * deleting, inserting or reordering lines breaks the chain, which `verifyAuditFile` /
  * `und audit verify <file>` detects. Without a key, someone who can rewrite the whole file
- * can recompute the chain; set `UND_AUDIT_KEY` (kept outside the log) to rule that out, and
- * ship the head hash elsewhere if you need to detect truncation.
+ * can recompute the chain; set `UND_AUDIT_KEY` (kept outside the log) to rule that out.
+ *
+ * A chain alone cannot show that its newest entries were cut off (the shorter log is still a
+ * valid chain). Head anchoring closes that gap: record the head hash somewhere the writer of
+ * the log cannot change (`und audit head <file>`, or the `audit head` line `und mcp` prints
+ * at exit), then `und audit verify <file> --expect-head <hash>` fails if that entry is gone.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -119,29 +123,49 @@ export class JsonlAuditLog implements AuditSink {
   private prev = GENESIS_HASH;
   private seq = 0;
 
+  /** File size after our last read/write: if it changed, another writer appended (resync). */
+  private knownSize = -1;
+
   constructor(file: string, opts: JsonlAuditOptions = {}) {
     this.file = path.resolve(file);
     this.key = opts.key ?? (process.env.UND_AUDIT_KEY || undefined);
     this.scrub = opts.scrub;
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    if (fs.existsSync(this.file)) {
-      const lines = fs.readFileSync(this.file, 'utf8').split('\n').filter((l) => l.trim());
-      const last = lines[lines.length - 1];
-      if (last) {
-        try {
-          const e = JSON.parse(last) as AuditEntry;
-          if (typeof e.hash === 'string' && typeof e.seq === 'number') {
-            this.prev = e.hash;
-            this.seq = e.seq + 1;
-          }
-        } catch {
-          /* unchained/corrupt tail: start a new chain segment; verify will report it */
-        }
+    this.syncTail();
+  }
+
+  /**
+   * Continue from the file's current last entry. Runs on open and before every write when the
+   * file grew behind our back (another log instance or process appending to the same file, e.g.
+   * several `und mcp --http` sessions sharing one `--audit` file), so the chain never forks.
+   */
+  private syncTail(): void {
+    let size: number;
+    try {
+      size = fs.statSync(this.file).size;
+    } catch {
+      this.knownSize = 0;
+      return;
+    }
+    if (size === this.knownSize) return;
+    this.knownSize = size;
+    const tail = readTail(this.file, size);
+    const lines = tail.split('\n').filter((l) => l.trim());
+    const last = lines[lines.length - 1];
+    if (!last) return;
+    try {
+      const e = JSON.parse(last) as AuditEntry;
+      if (typeof e.hash === 'string' && typeof e.seq === 'number') {
+        this.prev = e.hash;
+        this.seq = e.seq + 1;
       }
+    } catch {
+      /* unchained/corrupt tail: start a new chain segment; verify will report it */
     }
   }
 
   write(entry: AuditEntry): AuditEntry {
+    this.syncTail();
     const clean = redactAuditEntry(entry);
     delete clean.hash;
     let body: Omit<AuditEntry, 'hash'> = { ...clean, seq: this.seq, prev: this.prev };
@@ -156,8 +180,34 @@ export class JsonlAuditLog implements AuditSink {
 
   /** Hash of the newest entry (publish it elsewhere to detect truncation). */
   head(): string {
+    this.syncTail();
     return this.prev;
   }
+
+  /** Number of entries in the chain (including entries from earlier runs). */
+  get entries(): number {
+    this.syncTail();
+    return this.seq;
+  }
+}
+
+/** Last few KiB of a file (enough for the final JSONL line). */
+function readTail(file: string, size: number): string {
+  const len = Math.min(size, 256 * 1024);
+  const buf = Buffer.alloc(len);
+  const fd = fs.openSync(file, 'r');
+  try {
+    fs.readSync(fd, buf, 0, len, size - len);
+  } finally {
+    fs.closeSync(fd);
+  }
+  return buf.toString('utf8');
+}
+
+/** Head hash and entry count of an audit file, from its last line (no verification). */
+export function readAuditHead(file: string): { head: string; entries: number } {
+  const log = new JsonlAuditLog(file);
+  return { head: log.head(), entries: log.entries };
 }
 
 export interface AuditVerifyResult {
@@ -167,10 +217,38 @@ export interface AuditVerifyResult {
   /** 1-based line number of the first problem. */
   line?: number;
   reason?: string;
+  /**
+   * With `expectHead`: where the anchored entry was found. `entriesAfter` counts entries
+   * appended after it (0 = the anchor is still the head).
+   */
+  anchor?: { seq: number; entriesAfter: number };
 }
 
-/** Verify a hash-chained JSONL audit file. */
-export function verifyAuditFile(file: string, key?: string | Buffer): AuditVerifyResult {
+export interface AuditVerifyOptions {
+  /**
+   * A head hash recorded earlier (`und audit head`, or the hash `und mcp` prints at exit). The
+   * log must still contain that entry; entries appended after it are fine. This detects
+   * deletion of the newest entries (truncation), which the chain alone cannot.
+   */
+  expectHead?: string;
+}
+
+/** Verify a hash-chained JSONL audit file (optionally against a previously recorded head hash). */
+export function verifyAuditFile(file: string, key?: string | Buffer, opts: AuditVerifyOptions = {}): AuditVerifyResult {
+  const hashes: string[] = [];
+  const r = verifyChain(file, key, hashes);
+  const want = opts.expectHead?.trim().toLowerCase();
+  if (!r.ok || want === undefined) return r;
+  if (!/^[0-9a-f]{64}$/.test(want)) return { ...r, ok: false, reason: 'expected head is not a 64-character hex hash' };
+  if (want === GENESIS_HASH) return { ...r, anchor: { seq: -1, entriesAfter: r.entries } };
+  const at = hashes.indexOf(want);
+  if (at < 0) {
+    return { ...r, ok: false, reason: `expected head ${want.slice(0, 16)}... is not in the log: entries were deleted from the end, or the log was rewritten` };
+  }
+  return { ...r, anchor: { seq: at, entriesAfter: hashes.length - 1 - at } };
+}
+
+function verifyChain(file: string, key: string | Buffer | undefined, hashes: string[]): AuditVerifyResult {
   const text = fs.readFileSync(file, 'utf8');
   const lines = text.split('\n');
   let prev = GENESIS_HASH;
@@ -196,6 +274,7 @@ export function verifyAuditFile(file: string, key?: string | Buffer): AuditVerif
     const { hash, ...body } = e;
     const expect = chainHash(prev, body, key);
     if (expect !== hash) return { ok: false, entries: count, head: prev, line: i + 1, reason: key ? 'hash mismatch (entry modified, or wrong key)' : 'hash mismatch (entry modified, or the log was written with a key: set UND_AUDIT_KEY)' };
+    hashes.push(hash);
     prev = hash;
     seq++;
     count++;

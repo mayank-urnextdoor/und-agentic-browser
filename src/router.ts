@@ -52,9 +52,15 @@ export interface RenderThresholds {
   minBodyText: number;
   /** HTML smaller than this (with scripts) counts as a tiny shell. Default 600 bytes. */
   tinyHtmlBytes: number;
+  /**
+   * Body text at least this long is real server-rendered content: empty web components and
+   * empty result containers on such a page are widgets (autocomplete popups, lazy fragments),
+   * not evidence that the page failed to render. Default 1500 characters.
+   */
+  richBodyText?: number;
 }
 
-export const DEFAULT_THRESHOLDS: RenderThresholds = { minBodyText: 80, tinyHtmlBytes: 600 };
+export const DEFAULT_THRESHOLDS: RenderThresholds = { minBodyText: 80, tinyHtmlBytes: 600, richBodyText: 1500 };
 
 /** Pure function: does this page look like it did not render on this engine? */
 export function assessRender(
@@ -70,16 +76,21 @@ export function assessRender(
   if (s.jsRequiredMessage && s.bodyTextLength < 2000) reasons.push('page says JavaScript is required');
   if (s.spaRootEmpty && s.bodyTextLength < 500) reasons.push('SPA mount point (#root/#app/...) is empty');
   if (!caps.js && s.noscriptTextLength > 0 && s.bodyTextLength < 200) reasons.push('only <noscript> content is meaningful');
-  if (s.scriptCount > 0 && s.bodyTextLength < t.minBodyText) reasons.push(`near-empty body text (${s.bodyTextLength} chars) with ${s.scriptCount} script(s)`);
+  // Short text is not evidence on its own when the page clearly rendered its controls (a short
+  // form or a dropdown demo); engines also measure visible text slightly differently.
+  if (s.scriptCount > 0 && s.bodyTextLength < t.minBodyText && s.interactiveCount < 3) reasons.push(`near-empty body text (${s.bodyTextLength} chars) with ${s.scriptCount} script(s)`);
   if (g.status === 200 && s.htmlBytes < t.tinyHtmlBytes && s.scriptCount > 0 && s.bodyTextLength < t.minBodyText) reasons.push(`tiny HTML shell (${s.htmlBytes} bytes) that relies on scripts`);
   if (caps.js && s.jsErrors > 0 && s.bodyTextLength < t.minBodyText) reasons.push(`${s.jsErrors} JavaScript error(s) and an empty page`);
-  if (s.scriptCount > 0 && s.emptyCustomElements > 0) {
+  // Empty widgets only count when the page has little else: a long server-rendered article with
+  // an empty search popup or a lazy fragment (Wikipedia, GitHub) is complete as it is.
+  const thin = s.bodyTextLength < (t.richBodyText ?? DEFAULT_THRESHOLDS.richBodyText!);
+  if (thin && s.scriptCount > 0 && s.emptyCustomElements > 0) {
     if (caps.js) pending.push(`${s.emptyCustomElements} custom element(s) not rendered yet`);
     else reasons.push(`${s.emptyCustomElements} empty custom element(s) (web components need JavaScript)`);
   }
-  if (s.scriptCount > 0 && s.emptyDynamicContainers > 0) {
-    if (caps.js) pending.push(`${s.emptyDynamicContainers} empty live/result container(s)`);
-    else reasons.push(`${s.emptyDynamicContainers} script-populated container(s) are empty (aria-live / listbox / feed)`);
+  if (thin && s.scriptCount > 0 && s.emptyDynamicContainers > 0) {
+    if (caps.js) pending.push(`${s.emptyDynamicContainers} empty result container(s)`);
+    else reasons.push(`${s.emptyDynamicContainers} script-populated container(s) are empty (feed / listbox / grid / busy)`);
   }
   return { broken: reasons.length > 0, reasons: [...new Set(reasons)], pending };
 }
@@ -92,7 +103,15 @@ export type { EngineGap };
 export function gapReasons(engine: string, gaps: readonly EngineGap[] | undefined, s: PageSignals): string[] {
   const out: string[] = [];
   if (gaps?.includes('iframes') && s.iframeCount > 0) out.push(`${engine} cannot read iframe content (${s.iframeCount} iframe(s))`);
+  if (gaps?.includes('frameset') && (s.framesets ?? 0) > 0) out.push(`${engine} cannot read <frameset> pages`);
   return out;
+}
+
+const CAPABILITY_NAMES: ReadonlySet<string> = new Set<Capability>(['js', 'layout', 'screenshot', 'pdf', 'cdp']);
+
+/** True for a capability name (`js`, `pdf`...), false for an engine gap (`actions`, `file-upload`...). */
+export function isCapability(x: Capability | EngineGap): x is Capability {
+  return CAPABILITY_NAMES.has(x);
 }
 
 // ------------------------------------------------------------------ per-route memory
@@ -289,15 +308,24 @@ export class Router {
     return { engine: first.name, reason: `cheapest available engine`, forced: false, fromMemory: false };
   }
 
-  /** Next engine after `current` (optionally one that has `capability`). */
-  next(current: string, capability?: Capability): string | undefined {
+  /**
+   * Next engine after `current`, optionally one that has `need`: a capability (`pdf`), or no
+   * declared gap of that name (`actions`, `file-upload`...).
+   */
+  next(current: string, need?: Capability | EngineGap): string | undefined {
     if (this.forced || !this.escalate) return undefined;
     const idx = this.engines.findIndex((e) => e.name === current);
     for (let i = idx + 1; i < this.engines.length; i++) {
       const e = this.engines[i]!;
-      if (!capability || e.capabilities[capability]) return e.name;
+      if (!need) return e.name;
+      if (isCapability(need) ? e.capabilities[need] : !e.gaps?.includes(need)) return e.name;
     }
     return undefined;
+  }
+
+  /** Declared gaps of an engine (empty for unknown engines). */
+  gapsOf(engine: string): readonly EngineGap[] {
+    return this.engines.find((e) => e.name === engine)?.gaps ?? [];
   }
 
   assess(s: PageSignals & { jsErrors: number }, g: GotoResult, engine: string): RenderAssessment {

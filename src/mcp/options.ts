@@ -4,6 +4,8 @@
  */
 import os from 'node:os';
 import path from 'node:path';
+import type { LiveHub } from '../live/hub.js';
+import type { LiveServer } from '../live/server.js';
 import type { SnapshotMode } from '../snapshot/types.js';
 
 /** Optional tool groups, enabled with `--caps`. */
@@ -70,13 +72,20 @@ export interface McpServerOptions {
   sensitive?: boolean;
   /** Serve a loopback live view (screencast, confirmations, hand-off). */
   live?: boolean | { port?: number; open?: boolean };
+  /**
+   * One live view shared by several MCP sessions (`und mcp --http --live`): the hub lists the
+   * pages of every session and the server runs once, so a fixed `--live-port` works with any
+   * number of sessions. Started and closed by the owner, not by the sessions.
+   */
+  liveShared?: { hub: LiveHub; server: LiveServer };
   /** Router memory: true (default, in the cache dir), false, or a file path. */
   memory?: boolean | string;
   /** Cache directory (router memory). */
   cacheDir?: string;
 }
 
-export interface ResolvedOptions extends Required<Omit<McpServerOptions, 'profileDir' | 'cdpEndpoint' | 'auditLog' | 'cacheDir' | 'allowedOrigins' | 'allowedWriteOrigins' | 'blockedHosts' | 'scope' | 'live'>> {
+export interface ResolvedOptions extends Required<Omit<McpServerOptions, 'profileDir' | 'cdpEndpoint' | 'auditLog' | 'cacheDir' | 'allowedOrigins' | 'allowedWriteOrigins' | 'blockedHosts' | 'scope' | 'live' | 'liveShared'>> {
+  liveShared?: McpServerOptions['liveShared'];
   scope?: McpServerOptions['scope'];
   live?: { port?: number; open?: boolean };
   profileDir?: string;
@@ -116,6 +125,7 @@ export function resolveOptions(o: McpServerOptions = {}): ResolvedOptions {
     scope: o.scope,
     sensitiveOrigins: o.sensitiveOrigins ?? [],
     sensitive: o.sensitive ?? false,
-    live: o.live === true ? {} : o.live || undefined,
+    live: o.live === true ? {} : o.live || (o.liveShared ? {} : undefined),
+    liveShared: o.liveShared,
   };
 }

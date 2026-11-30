@@ -6,7 +6,7 @@ und routes every navigation to the cheapest engine that renders the page correct
 |---|---|---|---|---|---|---|---|
 | `lite` | 0 | no | no | no | no | in-process HTTP + linkedom | built in |
 | `obscura` | 5 | yes | yes | yes | yes | managed `obscura serve` process, CDP | tested live (Obscura 0.2.7) |
-| `lightpanda` | 6 | yes | no | no | no | managed `lightpanda serve` process, CDP | **untested live** (fake binary only) |
+| `lightpanda` | 6 | yes | no | no | no | managed `lightpanda serve` process, CDP | **untested live** (fake binary only; Linux, macOS, Windows via WSL2 only) |
 | `cdp` | 10 | yes | yes | yes | no | any CDP endpoint you run (`UND_CDP_ENDPOINT`) | built in |
 | `chromium` | 20 | yes | yes | yes | yes | Playwright Chromium | built in |
 
@@ -43,14 +43,14 @@ lightpanda serve --host 127.0.0.1 --port <free port> \
   --user-agent-suffix "und-agentic-browser/<v> (+repo)" [--block-private-networks]
 ```
 
-This is built from Lightpanda's documented CLI (`serve --host --port`, `--block-private-networks`, `--user-agent-suffix`). It is tested only with a fake binary that fronts Chromium. Lightpanda has no native Windows build (WSL2 only) and no CDP auth token, so und binds it to loopback on a random port and opens one CDP connection per session. Readiness is detected by polling `/json/version`. It declares no layout, screenshot or PDF support, so the router escalates for those.
+This is built from Lightpanda's documented CLI (`serve --host --port`, `--block-private-networks`, `--user-agent-suffix`). It is tested only with a fake binary that fronts Chromium: launch plan, private-network flag, readiness polling, one CDP connection per session, isolation, and the read-tier routing (it declares the same `actions` / `file-upload` / `css-hover` / `iframes` gaps as Obscura, so in auto mode it only reads). Lightpanda ships builds for Linux and macOS only; on Windows run und and Lightpanda inside WSL2. It has not been run live on this project's Windows development machine for that reason and no CDP auth token, so und binds it to loopback on a random port and opens one CDP connection per session. Readiness is detected by polling `/json/version`. It declares no layout, screenshot or PDF support, so the router escalates for those.
 
 ### Safety
 
 - **No stealth, ever.** Project policy is honest identity. und never passes `--stealth` (fingerprint and TLS impersonation) or `--allow-file-access`, even inside caller-supplied extra args. It strips `OBSCURA_STEALTH`, `OBSCURA_PROFILE`, `OBSCURA_ROTATE_PROFILE`, `OBSCURA_USER_AGENT`, `OBSCURA_ALLOW_PRIVATE_NETWORK` and the CDP token, origin and forwarding variables from the inherited environment (case-insensitively).
 - **Private networks.** Processes are pooled by network mode. A session gets a `--allow-private-network` process only when its Policy has `allowPrivateNetwork: true`. Otherwise it uses a process with the engine's own private-network block on (Obscura's default; Lightpanda `--block-private-networks`). With only `trustedHosts`, the fast engine cannot reach the trusted private host, so the navigation fails and the router moves on to chromium. That is safe, but slower.
 - **Our Policy still applies on top.** Every request goes through Playwright Fetch interception and `Policy.checkUrl`, and blocked requests are aborted.
-- **Redirect hops on Obscura.** Obscura does not re-intercept redirect hops. It also blocks other CDP commands (such as cookie reads) while a navigation is paused, so Playwright's `route.fetch` hop-by-hop mode hangs. Obscura sessions therefore use the `navigation: 'continue'` quirk (`PlaywrightQuirks` in `chromium.ts`). The requested URL is checked before the request is sent and the landed URL after the load; a disallowed landing is replaced with `about:blank` and raises `PolicyViolationError`. On intermediate hops, Obscura's own private-network block covers SSRF in strict mode. **Known gap:** non-SSRF rules (`blockedHosts`, `allowedOrigins`) are not checked on intermediate hops, only on the final URL. Chromium still checks every hop.
+- **Redirect hops on Obscura.** Obscura does not re-intercept redirect hops. It also blocks other CDP commands (such as cookie reads) while a navigation is paused, so Playwright's `route.fetch` hop-by-hop mode hangs. Obscura sessions therefore use the `navigation: 'continue'` quirk (`PlaywrightQuirks` in `chromium.ts`). The requested URL is checked before the request is sent and the landed URL after the load; a disallowed landing is replaced with `about:blank` and raises `PolicyViolationError`. On intermediate hops, Obscura's own private-network block covers SSRF in strict mode. **Known gap:** non-SSRF rules (`blockedHosts`, `allowedOrigins`) are not checked on intermediate hops, only on the final URL. Chromium still checks every hop. Checking hops through CDP events is not possible either: with `Network.enable`, Obscura 0.2.7 reports only `Network.requestWillBeSent` for the first URL and `Network.responseReceived` for the final one, with no `redirectResponse` events for the hops in between (verified against a two-hop 302 chain), and Playwright sees no `redirectedFrom` chain. Where a hop must never be visited, use chromium (`--engine chromium`), or rely on Obscura's own private-network block for SSRF.
 
 ## Pool and warm start
 
@@ -69,15 +69,23 @@ This is built from Lightpanda's documented CLI (`serve --host --port`, `--block-
 ## Routing
 
 - **Cost order and escalation.** As before: lite, then fast JS engines, then chromium. A page escalates when it looks broken, when an operation needs a missing capability, or when an engine fails.
-- **Declared gaps.** `EngineFactory.gaps` lists gaps the router can detect from page signals. Obscura declares `iframes` (its frames are not stitched into snapshots), so a page with iframes counts as broken on Obscura and escalates. `knownGaps` holds the human-readable list.
+- **Declared gaps.** `EngineFactory.gaps` (type `EngineGap`) lists what an engine cannot do; `knownGaps` holds the human-readable list.
+  - *Page gaps* are detected at navigation: `iframes` (Obscura, Lightpanda: frame content is not stitched in) and `frameset` (lite reads iframes one level deep, so `<frameset>` pages, frames of frames, escalate). A page that hits one counts as broken on that engine.
+  - *Operation gaps*: `actions`, `file-upload`, `css-hover`. Obscura and Lightpanda declare all three: in auto mode they are a **read tier**. Snapshots, Markdown, links, text, scrolling, screenshots and PDF stay on them; click, fill, type, press, select, hover, upload, page functions (`evaluate`) and hand-offs first move the page to the cheapest engine that can act (chromium, or `cdp`), re-loading the URL and carrying cookies and refs over, so a ref from the Obscura snapshot keeps working. With `--engine obscura` actions run on Obscura, and its known failures come back as clear errors that name the gap and suggest `--engine chromium` (`DataTransfer is not defined`, `execution terminated`, action timeouts).
+  - Measured on Obscura 0.2.7 (local fixtures and real sites): open shadow roots are read correctly but a click inside one times out; form-submit clicks can time out (the-internet `/login`, httpbin `/forms/post`); `DataTransfer` is missing and `DOM.setFileInputFiles` needs `--allow-file-access`, which und never passes, so there is no upload; Playwright hover fires JS `mouseenter` handlers but CSS `:hover` does not apply; screenshots and PDF work.
+- **Headed browsers.** `--headed` (or `headless: false`) in auto mode leaves the read tier out entirely: those engines have no window to watch or take over. An explicit `--engine obscura` is kept.
 - **Settle.** JS engines poll render signals for up to `settleMs` (default 3000) before calling a page broken. This covers Obscura's load event firing before late hydration (the `hydration-delay` scenario renders at about 1.2 s).
 - **Per-route memory.** Keyed by host plus first path segment (`shop.test/app`), so one SPA route no longer pins the whole site to a heavy engine. The file format is v2; v1 whole-host caches are ignored.
 - **Decay and retry.** An entry is trusted for `retryAfterMs × 2^(strikes−1)` (default 6 h, capped at the 7-day TTL). After that the router retries the cheapest engine. If the retry renders fine, the entry is dropped. If it escalates again, the entry comes back with one more strike, so the back-off is exponential.
 - **Stats.** `router.stats()` returns per-engine `attempts / ok / broken / escalatedTo / successRate`, counted once per navigation attempt (after settling).
 
+### Render heuristics (lite)
+
+A page counts as broken on lite when it shows real evidence of client-side rendering: an empty SPA mount point, a "JavaScript is required" message, only `<noscript>` content, near-empty body text with scripts, a tiny HTML shell, and, **on pages with little server-rendered text (under 1500 characters)**, empty web components or empty script-populated containers. The latter are feeds, logs, listboxes and grids, or anything `aria-busy="true"`, that are rendered and empty. Not counted, because they are empty by design: bare live regions and status announcers (WAI-ARIA wants them present and empty), hidden containers, and the listbox of a collapsed combobox that holds no query yet. Long server-rendered pages with empty widgets (Wikipedia's search suggestions and notification area, GitHub's lazy `include-fragment`s) stay on lite. JS engines use the same rules to decide whether to wait for content that is still arriving. Tests: `router › empty script-populated containers`.
+
 ### Obscura compatibility profile (0.2.7, measured)
 
-- Matches Chromium on 29 of the 30 bench scenarios, including the open shadow root, the hash-router SPA, XHR search, infinite scroll, `<dialog>`, combobox, the red-team hidden-text pages (all 20 results identical to chromium), click and fill, cookies, screenshots and PDF.
+- Matches Chromium on 29 of the 30 bench scenarios for reading, including the open shadow root, the hash-router SPA, XHR search, infinite scroll, `<dialog>`, combobox, the red-team hidden-text pages (all 20 results identical to chromium), cookies, screenshots and PDF. Simple clicks and fills work, but form submits, clicks inside shadow roots, uploads and CSS hover do not reliably, hence the read tier (see *Declared gaps*).
 - **iframes.** Same-origin and cross-origin frame content is missing from snapshots, so it is declared as a gap.
 - **Large DOMs are slow.** On the ~5k-element `large-dom` page, Obscura took 13.8 s against 1.1 s for chromium and 0.6 s for lite. In auto mode, lite serves that page.
 - Upstream notes: long-tail CSS and layout, media and some Web APIs are incomplete, and the load event can fire before late hydration (handled by the settle loop).
@@ -115,7 +123,7 @@ What the numbers say:
 
 - Most of auto's win over chromium-only comes from lite serving 23 of 30 pages. The fast tier then removes chromium from the remaining 7: total time on those 7 drops by about 14–17%, and cold start is about 25–45% faster.
 - Once both are warm, Obscura and Chromium take about the same time per JS page on this corpus. The time is dominated by the router's settle waits (for example the 1.2 s hydration timer and empty live regions), not by engine speed. Obscura is slower on very large DOMs.
-- `combobox` and `date-picker` pass on lite in the forced run, but auto escalates them. Their script-populated listbox containers are empty without JS, which the heuristic treats as broken. Keeping them on lite would need a finer heuristic; this run leaves that conservative behaviour as it is.
+- `combobox` and `date-picker` were escalated in this run although lite renders them: the heuristic then counted every empty live region and listbox as "needs JavaScript". It is now precise (see *Render heuristics* below) and both stay on lite (about 90-170 ms instead of about 2 s), so auto serves 25 of the 30 scenarios on lite. The table above is from before that change.
 
 ## Tests
 

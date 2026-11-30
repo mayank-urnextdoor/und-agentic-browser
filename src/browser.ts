@@ -33,6 +33,7 @@ import type {
   ScrollOptions,
   Session,
   StorageState,
+  UploadFile,
 } from './engines/types.js';
 import type { ActionKind, ActionTarget, GateAction } from './policy/gate.js';
 import { matchesAnyOrigin, originOf } from './policy/origin.js';
@@ -72,7 +73,20 @@ export interface BrowserOptions {
    * to this long (ms) before escalating or returning. Default 3000.
    */
   settleMs?: number;
+  /**
+   * Stop escalating once a navigation has spent this long (ms) and an earlier engine already
+   * loaded the page: its result is kept (the decision says so). Default 20000.
+   */
+  escalationBudgetMs?: number;
+  /** Engines to leave out of routing for this browser (in addition to UND_DISABLE_ENGINES). */
+  disableEngines?: string[];
 }
+
+/**
+ * Operations that act on a page. In auto mode they never run on a read-tier engine (declared
+ * gap `actions`, e.g. Obscura): the page moves to an engine that can act first.
+ */
+const ACTING_KINDS: ReadonlySet<ActionKind> = new Set<ActionKind>(['click', 'fill', 'type', 'press', 'select', 'hover', 'upload', 'evaluate']);
 
 export interface NavigationResult extends GotoResult {
   engine: string;
@@ -82,6 +96,12 @@ export interface NavigationResult extends GotoResult {
 export interface PageOptions {
   policy?: Policy | PolicyOptions;
   storageState?: StorageState;
+  /**
+   * Pages with the same group share one browser context per engine (cookies, localStorage,
+   * cache), like tabs of one browser window. They must use the same Policy. Default: each page
+   * gets its own isolated context.
+   */
+  contextGroup?: string;
 }
 
 // ---------------------------------------------------------------- events and hooks
@@ -230,7 +250,7 @@ export class UndBrowser {
 
   async newPage(opts: PageOptions = {}): Promise<UndPage> {
     const policy = opts.policy ? toPolicy(opts.policy, this.defaultPolicy.options) : this.defaultPolicy;
-    const page = new UndPage(this, policy, opts.storageState);
+    const page = new UndPage(this, policy, opts.storageState, opts.contextGroup);
     this.pages.add(page);
     try {
       this.events.emit('page', page);
@@ -264,7 +284,18 @@ export async function createBrowser(options: BrowserOptions = {}): Promise<UndBr
     chromiumExecutable: options.chromiumExecutable ?? env.chromiumExecutable,
     cdpEndpoint: options.cdpEndpoint ?? env.cdpEndpoint,
   };
-  const available = await detectEngines(engineConfig);
+  const detected = await detectEngines(engineConfig);
+  const engine = options.engine ?? env.engine ?? 'auto';
+  // A visible (headed) browser is for a human to watch and take over: read-tier engines
+  // (gap `actions`, e.g. Obscura) have no window, so auto mode leaves them out.
+  const headedAuto = engineConfig.headless === false && engine === 'auto';
+  const off = new Set(options.disableEngines ?? []);
+  const available = detected.map((e) => {
+    if (!e.available) return e;
+    if (off.has(e.name)) return { ...e, available: false, detail: 'disabled for this browser (disableEngines)' };
+    if (headedAuto && e.gaps?.includes('actions')) return { ...e, available: false, detail: 'headless only: not used for a headed browser in auto mode' };
+    return e;
+  });
   const usable = available.filter((e) => e.available);
   const cacheDir = options.cacheDir ?? env.cacheDir;
   let memory: RouterMemory | undefined;
@@ -272,7 +303,6 @@ export async function createBrowser(options: BrowserOptions = {}): Promise<UndBr
     const file = typeof options.memory === 'string' ? options.memory : path.join(cacheDir, 'router-memory.json');
     memory = new RouterMemory(file, options.memoryTtlMs);
   }
-  const engine = options.engine ?? env.engine ?? 'auto';
   const router = new Router(usable, { engine, escalate: options.escalate, memory });
   const auditFile = options.auditLog ?? env.auditLog;
   const policyDefaults: PolicyOptions = { allowPrivateNetwork: env.allowPrivateNetwork };
@@ -301,10 +331,13 @@ export class UndPage {
   handoffHandler: HandoffHandler | undefined;
 
   /** Use `browser.newPage()`. */
-  constructor(browser: UndBrowser, policy: Policy, storageState?: StorageState) {
+  private readonly contextGroup: string | undefined;
+
+  constructor(browser: UndBrowser, policy: Policy, storageState?: StorageState, contextGroup?: string) {
     this.browser = browser;
     this.policy = policy;
     this.initialStorage = storageState;
+    this.contextGroup = contextGroup;
   }
 
   /** Router decision for the latest navigation (or escalation). */
@@ -334,7 +367,9 @@ export class UndPage {
       timeoutMs: this.timeoutMs,
       viewport: this.browser.options.viewport,
       userAgent: this.browser.options.userAgent,
-      storageState: carried && carried.cookies.length ? { cookies: carried.cookies, origins: [] } : undefined,
+      // Cookies and localStorage both move with the page (escalation, engine switch, first session).
+      storageState: carried && (carried.cookies.length || carried.origins.length) ? carried : undefined,
+      contextGroup: this.contextGroup,
     });
     return s;
   }
@@ -374,6 +409,60 @@ export class UndPage {
     }
   }
 
+  /**
+   * Back (-1) / forward (+1) through the engine's real history, where it has one (browser
+   * engines): bfcache, scroll and form state come back like in a browser. Gated like `goto`
+   * (the target entry is authorised before the move). Resolves undefined when the engine has
+   * no history or no entry in that direction (the caller can fall back to `goto`).
+   */
+  async goHistory(delta: -1 | 1): Promise<NavigationResult | undefined> {
+    this.assertOpen();
+    if (this.handoffWait) await this.handoffWait;
+    const s = this.requireSession();
+    if (!s.historyEntries || !s.goHistory) return undefined;
+    const h = await s.historyEntries().catch(() => undefined);
+    const url = h?.entries[h.index + delta];
+    if (!url || !/^https?:/i.test(url)) return undefined;
+    const pageUrl = this.url();
+    await this.refreshSensitive();
+    const started = Date.now();
+    const report = (outcome: PageActionOutcome, err?: unknown) =>
+      this.emitAction({ kind: 'goto', pageUrl, url, engine: s.engine, outcome, error: err ? (err as Error).message : undefined, durationMs: Date.now() - started });
+    try {
+      await this.policy.authorize({ kind: 'goto', sessionId: this.id, pageUrl, url, destination: url });
+      await this.policy.assertUrl(url, 'navigation');
+    } catch (err) {
+      await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: 'denied', url, reason: (err as Error).message });
+      report(err instanceof ConfirmationRequiredError ? 'rejected' : 'denied', err);
+      throw err;
+    }
+    let result: GotoResult | null;
+    try {
+      result = await s.goHistory(delta, this.lastGoto);
+    } catch (err) {
+      await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: err instanceof PolicyViolationError ? 'blocked' : 'error', url, error: (err as Error).message });
+      report(err instanceof PolicyViolationError ? 'denied' : 'error', err);
+      throw err;
+    }
+    if (!result) return undefined;
+    this.refs = {};
+    const decision: RouterDecision = {
+      engine: s.engine,
+      initial: s.engine,
+      reason: `${delta < 0 ? 'back' : 'forward'} in ${s.engine}'s own history`,
+      forced: false,
+      fromMemory: false,
+      escalations: 0,
+      attempts: [{ engine: s.engine, outcome: 'ok', ms: Date.now() - started }],
+    };
+    this._lastDecision = decision;
+    await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: 'ok', engine: s.engine, url: result.finalUrl, reason: decision.reason, durationMs: Date.now() - started });
+    this.policy.safety.taint.ingestPageUrl(result.finalUrl);
+    report('ok');
+    this.emit('navigate', { ts: new Date().toISOString(), pageId: this.id, url: result.url, finalUrl: result.finalUrl, status: result.status, engine: s.engine, decision });
+    return { ...result, engine: s.engine, decision };
+  }
+
   private async navigate(url: string, opts: GotoOptions): Promise<NavigationResult> {
     const router = this.browser.router;
     const init = router.initial(url);
@@ -384,6 +473,9 @@ export class UndPage {
     let lastErr: unknown;
     let renderEscalation: string | undefined;
     let fallback: { result: GotoResult; engine: string } | undefined;
+    const navStart = Date.now();
+    const budget = this.browser.options.escalationBudgetMs ?? 20_000;
+    let overBudget = false;
 
     while (engineName) {
       const t0 = Date.now();
@@ -432,7 +524,11 @@ export class UndPage {
             a = router.assess(await session.signals(), result, engineName);
           }
         }
-        if (a.broken && next) {
+        if (a.broken && next && Date.now() - navStart >= budget) {
+          // Out of time: keep this engine's result rather than starting yet another engine.
+          overBudget = true;
+          attempt.reason = `${a.reasons.join('; ')} (not escalated: escalation budget of ${budget} ms used up)`;
+        } else if (a.broken && next) {
           attempt.outcome = 'escalated';
           attempt.reason = a.reasons.join('; ');
           attempt.ms = Date.now() - t0;
@@ -445,8 +541,9 @@ export class UndPage {
       }
       attempt.ms = Date.now() - t0;
       decision.engine = engineName;
-      if (renderEscalation && decision.escalations > 0) router.remember(url, engineName, renderEscalation);
+      if (renderEscalation && decision.escalations > 0 && !overBudget) router.remember(url, engineName, renderEscalation);
       if (decision.escalations > 0) decision.reason = `${decision.reason}; escalated to ${engineName}${renderEscalation ? ` (${renderEscalation})` : ''}`;
+      if (overBudget) decision.reason = `${decision.reason}; kept ${engineName} result: escalation budget (${budget} ms) used up`;
       await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: 'ok', engine: engineName, url: result.finalUrl, durationMs: Date.now() - t0 });
       this.policy.safety.taint.ingestPageUrl(result.finalUrl);
       return { ...result, engine: engineName, decision };
@@ -489,6 +586,27 @@ export class UndPage {
       await this.escalateTo(target, `${op} requires capability "${err.capability}" which ${s.engine} lacks`);
       return fn(this.requireSession());
     }
+  }
+
+  /**
+   * Make sure the current engine can act on the page: in auto mode, a page on an engine
+   * without JavaScript or on a read-tier engine (declared gap `actions`) moves to the cheapest
+   * engine that can act, re-loading the URL and carrying cookies and refs over. A forced engine
+   * is left alone (actions then run on it, or fail with a clear error). Returns the engine the
+   * page moved to, if it moved.
+   */
+  async prepareToAct(reason: string): Promise<string | undefined> {
+    const s = this.requireSession();
+    const router = this.browser.router;
+    if (s.capabilities.js && !router.gapsOf(s.engine).includes('actions')) return undefined;
+    let target: string | undefined = s.engine;
+    do {
+      target = router.next(target, 'actions');
+    } while (target && !router.engines.find((e) => e.name === target)?.capabilities.js);
+    if (!target) return undefined;
+    const why = s.capabilities.js ? `${reason}: ${s.engine} is a read-only engine in auto mode (declared gap "actions")` : `${reason} requires capability "js" which ${s.engine} lacks`;
+    await this.escalateTo(target, why);
+    return target;
   }
 
   private async escalateTo(engineName: string, reason: string): Promise<void> {
@@ -646,6 +764,9 @@ export class UndPage {
     observed: Pick<PageActionEvent, 'value' | 'values' | 'scroll'> = {},
   ): Promise<T> {
     if (this.handoffWait) await this.handoffWait;
+    this.requireSession();
+    // Read-tier engines never act in auto mode: move first, so the gate sees the live target on the acting engine.
+    if (ACTING_KINDS.has(kind) && this.session!.capabilities.js) await this.prepareToAct(kind);
     const s = this.requireSession();
     const t = await this.targetInfo(target);
     const action: GateAction = { kind, sessionId: this.id, pageUrl: s.url(), engine: s.engine, ...extra };
@@ -773,6 +894,24 @@ export class UndPage {
   }
   async click(target: ElementTarget, opts?: ActionOptions): Promise<void> {
     return this.act('click', target, {}, (s) => s.click(target, opts));
+  }
+  /** Move the pointer over an element with real input events (hover menus, tooltips, CSS :hover). Works inside iframes. */
+  async hover(target: ElementTarget, opts?: ActionOptions): Promise<void> {
+    return this.act('hover', target, {}, (s) => {
+      if (!s.hover) throw new EngineCapabilityError(s.engine, 'hover', 'js');
+      return s.hover(target, opts);
+    });
+  }
+  /**
+   * Attach files to a file input (`target`: the input, its label, or a container holding one;
+   * iframes included). Uploads always go through the gate (the default gate asks for
+   * confirmation). Does not submit the form. Returns the number of files attached.
+   */
+  async upload(target: ElementTarget, files: UploadFile[], opts?: ActionOptions): Promise<number> {
+    return this.act('upload', target, {}, (s) => {
+      if (!s.upload) throw new EngineCapabilityError(s.engine, 'upload', 'js');
+      return s.upload(target, files, opts);
+    });
   }
   /**
    * Fill a field. `value` may be a vault reference (`secret:name`): the real value is

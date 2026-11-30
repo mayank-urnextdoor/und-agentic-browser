@@ -10,7 +10,7 @@
 export { createBrowser, UndBrowser, UndPage } from './browser.js';
 export type { BrowserOptions, NavigationResult, PageOptions } from './browser.js';
 
-export { Router, RouterMemory, assessRender, DEFAULT_THRESHOLDS } from './router.js';
+export { Router, RouterMemory, assessRender, gapReasons, isCapability, DEFAULT_THRESHOLDS } from './router.js';
 export type { RouterDecision, RouterAttempt, RouterOptions, RouterEngine, RenderAssessment, RenderThresholds, MemoryEntry } from './router.js';
 
 export * from './engines/types.js';
@@ -23,8 +23,8 @@ export type { PlaywrightQuirks, PlaywrightSessionExtras } from './engines/chromi
 export { cdpFactory, CDP_CAPABILITIES } from './engines/cdp.js';
 export { ManagedCdpEngine, DEFAULT_POOL, resolvePool } from './engines/managed.js';
 export type { ManagedEngineSpec, LaunchPlan, NetworkMode, PoolStats } from './engines/managed.js';
-export { obscuraFactory, obscuraSpec, OBSCURA_CAPABILITIES, OBSCURA_KNOWN_GAPS } from './engines/obscura.js';
-export { lightpandaFactory, lightpandaSpec, LIGHTPANDA_CAPABILITIES } from './engines/lightpanda.js';
+export { obscuraFactory, obscuraSpec, OBSCURA_CAPABILITIES, OBSCURA_GAPS, OBSCURA_KNOWN_GAPS, explainObscuraError } from './engines/obscura.js';
+export { lightpandaFactory, lightpandaSpec, LIGHTPANDA_CAPABILITIES, LIGHTPANDA_GAPS } from './engines/lightpanda.js';
 
 export * from './snapshot/types.js';
 export { buildSnapshot, collectRefs } from './snapshot/render.js';

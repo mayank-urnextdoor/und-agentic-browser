@@ -1,4 +1,4 @@
-import type { Capability } from './engines/types.js';
+import type { Capability, EngineGap } from './engines/types.js';
 
 /** Base class for every error this library throws on purpose. */
 export class UndError extends Error {
@@ -16,10 +16,11 @@ export class UndError extends Error {
  */
 export class EngineCapabilityError extends UndError {
   readonly engine: string;
-  readonly capability: Capability;
+  /** The missing capability, or the declared engine gap that blocks the operation. */
+  readonly capability: Capability | EngineGap;
   readonly operation: string;
-  constructor(engine: string, operation: string, capability: Capability) {
-    super('ENGINE_CAPABILITY', `engine "${engine}" cannot perform "${operation}" (missing capability: ${capability})`);
+  constructor(engine: string, operation: string, capability: Capability | EngineGap, hint?: string) {
+    super('ENGINE_CAPABILITY', `engine "${engine}" cannot perform "${operation}" (missing capability: ${capability})${hint ? `. ${hint}` : ''}`);
     this.engine = engine;
     this.operation = operation;
     this.capability = capability;
