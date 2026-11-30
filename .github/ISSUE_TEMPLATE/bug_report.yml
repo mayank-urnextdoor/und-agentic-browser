@@ -1,0 +1,59 @@
+name: Bug report
+description: Something does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **Security issues go to [private vulnerability reporting](https://github.com/mayank-urnextdoor/und-agentic-browser/security/advisories/new), not here.**
+        Please never paste secrets, cookies, tokens or personal data. Use a public page, a page from `bench/sites`, or a minimal HTML file.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction
+      description: The exact `und` command, MCP tool calls or library code, and the page (URL or minimal HTML).
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Relevant output. For routing problems add `--explain`; for MCP add the tool result text.
+      render: text
+  - type: textarea
+    id: doctor
+    attributes:
+      label: und doctor
+      description: Output of `und doctor` (or `node dist/cli/bin.js doctor`). It shows versions, engines and the platform.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - CLI (fetch / scrape)
+        - MCP server
+        - Library API
+        - und serve (CDP endpoint)
+        - Live view / hand-off
+        - Record / replay
+        - Identity / robots.txt
+        - Docker image
+        - Docs
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Engine that served the page
+      multiple: true
+      options: [auto, lite, obscura, lightpanda, cdp, chromium, not sure]

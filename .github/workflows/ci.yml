@@ -4,29 +4,146 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Actions are pinned to full commit SHAs (tags can be moved); Dependabot keeps them current.
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  test:
+    name: test (${{ matrix.os }}, node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: ['22.x', '24.x']
     steps:
-      # Actions are pinned to full commit SHAs (tags can be moved); Dependabot keeps them current.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
-      - name: Install Chromium for tests
+      - name: Install Chromium (with system libraries)
+        if: runner.os == 'Linux'
         run: npx playwright-core install --with-deps chromium
+      - name: Install Chromium
+        if: runner.os != 'Linux'
+        run: npx playwright-core install chromium
       - run: npm run lint
       - run: npm run typecheck
-      - run: npm test
       - run: npm run build
+      - run: npm test
       - name: CLI smoke test
-        run: node dist/cli/bin.js engines
+        run: |
+          node dist/cli/bin.js --version
+          node dist/cli/bin.js engines
+          node dist/cli/bin.js doctor
+
+  packaging:
+    name: npm package (pack, install, use)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.x
+          cache: npm
+      - run: npm ci
+      - run: npx playwright-core install --with-deps chromium
+      - run: npm run test:packaging
+
+  bench:
+    name: bench + red-team (correctness gate; timings informational)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.x
+          cache: npm
+      - run: npm ci
+      - run: npx playwright-core install --with-deps chromium
+      - run: npm run build
+      - name: Tokenizer for the bench (installed outside the repo)
+        run: npm install --prefix "$RUNNER_TEMP/bench-deps" --no-audit --no-fund js-tiktoken@1
+      - name: Benchmark (30 scenarios)
+        env:
+          BENCH_DEPS: ${{ runner.temp }}/bench-deps
+        run: node bench/run.mjs --out "$RUNNER_TEMP/bench-results"
+      - name: Red-team static check (20 attacks)
+        env:
+          BENCH_DEPS: ${{ runner.temp }}/bench-deps
+        run: node bench/redteam/check.mjs --out "$RUNNER_TEMP/bench-results"
+      - name: Correctness gate (und 30/30 content checks, 20/20 red-team PASS)
+        run: node bench/scripts/assert-results.mjs "$RUNNER_TEMP/bench-results" --min-content 30 --min-redteam 20
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-results
+          path: ${{ runner.temp }}/bench-results
+          if-no-files-found: warn
+
+  docker:
+    name: docker image (build + smoke)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.x
+          cache: npm
+      - name: Build image
+        run: docker build -t und-agentic-browser:ci .
+      - name: CLI works in the image
+        run: |
+          docker run --rm und-agentic-browser:ci --version
+          docker run --rm und-agentic-browser:ci doctor
+      - name: serve refuses to start on 0.0.0.0 without a token
+        run: |
+          if docker run --rm und-agentic-browser:ci serve; then echo "expected und serve to refuse"; exit 1; fi
+      - name: serve smoke test (healthcheck, token, CDP over WebSocket, SSRF block)
+        run: |
+          TOKEN=$(openssl rand -hex 24)
+          echo "::add-mask::$TOKEN"
+          docker run -d --name und -p 127.0.0.1:9222:9222 -e UND_SERVE_TOKEN="$TOKEN" und-agentic-browser:ci
+          for i in $(seq 1 45); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' und)" = healthy ] && break
+            sleep 2
+          done
+          docker inspect -f '{{.State.Health.Status}}' und | grep -qx healthy
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9222/json/version)" = 401
+          curl -sf -H "Authorization: Bearer $TOKEN" http://127.0.0.1:9222/json/version | grep -q und-agentic-browser
+          npm ci --no-audit --no-fund
+          UND_TOKEN="$TOKEN" node --input-type=module -e "
+            import puppeteer from 'puppeteer-core';
+            const b = await puppeteer.connect({ browserWSEndpoint: 'ws://127.0.0.1:9222/devtools/browser?token=' + process.env.UND_TOKEN });
+            const page = await b.newPage();
+            await page.goto('https://example.com');
+            console.log('title:', await page.title());
+            const blocked = await page.goto('http://169.254.169.254/').then(() => false, (e) => { console.log('blocked:', e.message); return true; });
+            await b.disconnect();
+            if (!blocked) { console.error('metadata address was reachable'); process.exit(1); }
+          "
+      - name: Container logs
+        if: always()
+        run: docker logs und || true
