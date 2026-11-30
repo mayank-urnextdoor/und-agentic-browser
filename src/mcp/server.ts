@@ -372,7 +372,7 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
   };
 
   /** Tools that still run while the current tab is paused on a dialog. */
-  const DIALOG_FREE = new Set(['browser_handle_dialog', 'browser_tabs', 'browser_close', 'browser_engine', 'browser_screenshot']);
+  const DIALOG_FREE = new Set(['browser_handle_dialog', 'browser_tabs', 'browser_close', 'browser_engine']);
 
   const register = <S extends z.ZodRawShape>(
     name: string,
