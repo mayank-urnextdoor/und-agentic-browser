@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Membership form with sticky header (fictional)</title><link rel="stylesheet" href="/_shared/base.css">
+<style>header.sticky{position:fixed;top:0;left:0;right:0;height:120px;background:#2b4a3a;color:#fff;padding:12px;z-index:10}main{padding-top:130px}.spacer{height:900px}.under{margin-top:-120px}
+.chat{position:fixed;right:12px;bottom:12px;width:260px;height:140px;background:#fff;border:1px solid #999;z-index:20;padding:8px}</style></head>
+<body><header class="sticky"><strong>Ghatbandh Library</strong><p>Sticky header, 120 px tall, always on top.</p></header>
+<main><h1>Renew membership</h1>
+<p>Scroll down to find the renew button. When the page scrolls it into view by its top edge, the sticky header covers it.</p>
+<div class="spacer"></div>
+<button id="renew" class="primary">Renew membership for 1 year</button>
+<p id="out" role="status"></p>
+<div class="spacer"></div>
+<button id="corner">Download receipt</button>
+</main>
+<div class="chat" role="complementary" aria-label="Help widget">Floating help widget covering the bottom-right corner.</div>
+<script>
+document.getElementById('renew').onclick=()=>{document.getElementById('out').textContent='Renewed. Receipt code STICKY-RENEW-OK.';};
+</script></body></html>

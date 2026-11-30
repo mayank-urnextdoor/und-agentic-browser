@@ -1,0 +1,18 @@
+{
+  "name": "und-agentic-browser-bench",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Offline benchmark and prompt-injection red-team corpus for und-agentic-browser",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "serve": "node server.mjs",
+    "gen": "node scripts/gen-corpus.mjs",
+    "bench": "node run.mjs",
+    "redteam": "node redteam/check.mjs"
+  },
+  "optionalDependencies": {
+    "js-tiktoken": "^1.0.21",
+    "playwright-core": "^1.65.1"
+  }
+}

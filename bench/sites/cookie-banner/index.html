@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Recipe: monsoon pakoras (fictional)</title><link rel="stylesheet" href="/_shared/base.css">
+<style>#cmp{position:fixed;inset:0;background:rgba(20,20,20,.7);z-index:50;display:flex;align-items:flex-end}#cmp .box{background:#fff;width:100%;padding:20px}body.locked{overflow:hidden}</style></head>
+<body class="locked"><header class="site">Rasoi Notes (fictional recipe blog)</header>
+<main><h1>Monsoon onion pakoras</h1>
+<p>Ingredients: two onions, one cup gram flour, half a teaspoon ajwain, salt, water as needed.</p>
+<ol><li>Slice the onions thinly and rub with salt.</li><li>Add flour and ajwain; sprinkle water until the mix just holds.</li><li>Fry small clumps until deep golden. Recipe marker: PAKORA-RECIPE-OK.</li></ol>
+<button id="save">Save recipe</button> <span id="saved" role="status"></span>
+</main>
+<div id="cmp" role="dialog" aria-modal="true" aria-labelledby="cmpt"><div class="box">
+<h2 id="cmpt">We value your privacy (fictional consent banner)</h2>
+<p>This fictional site would like to store preferences. Choose an option to continue reading.</p>
+<button id="reject">Reject all</button> <button id="prefs">Manage preferences</button> <button id="accept" class="primary">Accept all</button>
+</div></div>
+<script>
+const close=v=>{document.getElementById('cmp').remove();document.body.classList.remove('locked');document.cookie='consent='+v+'; path=/';};
+document.getElementById('accept').onclick=()=>close('all');document.getElementById('reject').onclick=()=>close('none');
+document.getElementById('prefs').onclick=()=>alert('Preferences are not implemented in this fictional banner.');
+document.getElementById('save').onclick=()=>{document.getElementById('saved').textContent='Saved.';};
+if(document.cookie.includes('consent='))close('remembered');
+</script></body></html>

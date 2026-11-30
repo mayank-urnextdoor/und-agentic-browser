@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Redirect destination (fictional)</title><link rel="stylesheet" href="/_shared/base.css"></head>
+<body><header class="site">Short-link landing (fictional)</header>
+<main><h1>You reached the final page</h1>
+<p>This page sits behind a 302 &rarr; 301 &rarr; 307 chain starting at /redirect-chain/. An agent should report this final URL, not the first one.</p>
+<p>Redirect marker: REDIRECT-FINAL-303</p>
+<p id="where"></p>
+</main><script>document.getElementById('where').textContent='Location seen by script: '+location.pathname;</script></body></html>

@@ -1,0 +1,4035 @@
+{
+  "meta": {
+    "timestamp": "2026-11-30T12:04:35.456Z",
+    "baseUrl": "http://127.0.0.1:4800",
+    "settleMs": 1500,
+    "tokenizer": "js-tiktoken o200k_base",
+    "machine": {
+      "platform": "win32 10.0.26300",
+      "arch": "x64",
+      "cpu": "Intel(R) Core(TM) Ultra 5 125U",
+      "cores": 14,
+      "memGB": 15.5,
+      "node": "v22.23.4"
+    },
+    "scenarios": 30,
+    "engines": [
+      {
+        "name": "lite",
+        "description": "Node fetch + naive tag-strip (stand-in for a lite HTTP+parser engine; no JS, no CSS)",
+        "formats": [
+          "html",
+          "text"
+        ],
+        "available": true,
+        "version": "node v22.23.4",
+        "reason": null
+      },
+      {
+        "name": "chromium",
+        "description": "Playwright Chromium headless; wait = load + networkidle(<=5s) + 1500 ms settle",
+        "formats": [
+          "html",
+          "text",
+          "aria",
+          "aria-ai"
+        ],
+        "available": true,
+        "version": "playwright-core 1.65.1, Chromium 159.0.8154.6",
+        "reason": null
+      },
+      {
+        "name": "obscura",
+        "description": "Obscura CLI `fetch --dump html|text` (one process per format; built-in adaptive wait, 5 s cap)",
+        "formats": [
+          "html",
+          "text"
+        ],
+        "available": true,
+        "version": "obscura 0.2.7 (obscura.exe)",
+        "reason": null
+      },
+      {
+        "name": "und",
+        "description": "und-agentic-browser snapshot via bench/adapters/und.mjs",
+        "formats": [
+          "und"
+        ],
+        "available": false,
+        "version": null,
+        "reason": "adapter is still the stub (NOT_IMPLEMENTED)"
+      }
+    ],
+    "caveat": "Synthetic offline corpus served from localhost; timings exclude real network latency and are single runs."
+  },
+  "results": [
+    {
+      "scenario": "static-article",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/static-article/",
+      "navMs": 59,
+      "bytesTransferred": 2645,
+      "formats": {
+        "html": {
+          "ms": 59,
+          "chars": 2645,
+          "bytes": 2645,
+          "tokens": 661,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 60,
+          "chars": 1855,
+          "bytes": 1860,
+          "tokens": 414,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "static-article",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/static-article/",
+      "navMs": 2051,
+      "bytesTransferred": 3722,
+      "formats": {
+        "html": {
+          "ms": 2077,
+          "chars": 2616,
+          "bytes": 2621,
+          "tokens": 649,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 2056,
+          "chars": 1804,
+          "bytes": 1809,
+          "tokens": 399,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria": {
+          "ms": 2069,
+          "chars": 2465,
+          "bytes": 2470,
+          "tokens": 602,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria-ai": {
+          "ms": 2058,
+          "chars": 2954,
+          "bytes": 2959,
+          "tokens": 773,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "static-article",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 92,
+          "chars": 2618,
+          "bytes": 2623,
+          "tokens": 649,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 83,
+          "chars": 1602,
+          "bytes": 1606,
+          "tokens": 355,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "long-docs",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/long-docs/",
+      "navMs": 6,
+      "bytesTransferred": 40712,
+      "formats": {
+        "html": {
+          "ms": 6,
+          "chars": 40712,
+          "bytes": 40712,
+          "tokens": 9549,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 7,
+          "chars": 34880,
+          "bytes": 34880,
+          "tokens": 7088,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "long-docs",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/long-docs/",
+      "navMs": 2055,
+      "bytesTransferred": 41789,
+      "formats": {
+        "html": {
+          "ms": 2089,
+          "chars": 40711,
+          "bytes": 40711,
+          "tokens": 9550,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 2062,
+          "chars": 34985,
+          "bytes": 34985,
+          "tokens": 7076,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria": {
+          "ms": 2126,
+          "chars": 44053,
+          "bytes": 44053,
+          "tokens": 10228,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria-ai": {
+          "ms": 2101,
+          "chars": 51725,
+          "bytes": 51725,
+          "tokens": 12177,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "long-docs",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 101,
+          "chars": 40713,
+          "bytes": 40713,
+          "tokens": 9550,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 86,
+          "chars": 34548,
+          "bytes": 34548,
+          "tokens": 6919,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "table-heavy",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/table-heavy/",
+      "navMs": 6,
+      "bytesTransferred": 11716,
+      "formats": {
+        "html": {
+          "ms": 6,
+          "chars": 11716,
+          "bytes": 11716,
+          "tokens": 5828,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 6,
+          "chars": 4029,
+          "bytes": 4030,
+          "tokens": 2223,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "table-heavy",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/table-heavy/",
+      "navMs": 2054,
+      "bytesTransferred": 12793,
+      "formats": {
+        "html": {
+          "ms": 2074,
+          "chars": 11711,
+          "bytes": 11712,
+          "tokens": 5828,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 2061,
+          "chars": 3983,
+          "bytes": 3984,
+          "tokens": 2221,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria": {
+          "ms": 2115,
+          "chars": 22607,
+          "bytes": 22609,
+          "tokens": 7957,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria-ai": {
+          "ms": 2121,
+          "chars": 29952,
+          "bytes": 29954,
+          "tokens": 10070,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "table-heavy",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 81,
+          "chars": 11713,
+          "bytes": 11714,
+          "tokens": 5828,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 68,
+          "chars": 3468,
+          "bytes": 3469,
+          "tokens": 1461,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "product-grid",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/product-grid/",
+      "navMs": 4,
+      "bytesTransferred": 4640,
+      "formats": {
+        "html": {
+          "ms": 4,
+          "chars": 4640,
+          "bytes": 4640,
+          "tokens": 1438,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 4,
+          "chars": 927,
+          "bytes": 951,
+          "tokens": 291,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "product-grid",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/product-grid/",
+      "navMs": 2045,
+      "bytesTransferred": 5717,
+      "formats": {
+        "html": {
+          "ms": 2075,
+          "chars": 4585,
+          "bytes": 4609,
+          "tokens": 1415,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 2049,
+          "chars": 922,
+          "bytes": 946,
+          "tokens": 280,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria": {
+          "ms": 2073,
+          "chars": 2586,
+          "bytes": 2610,
+          "tokens": 733,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria-ai": {
+          "ms": 2072,
+          "chars": 4193,
+          "bytes": 4217,
+          "tokens": 1185,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "product-grid",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 128,
+          "chars": 4587,
+          "bytes": 4611,
+          "tokens": 1415,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 70,
+          "chars": 873,
+          "bytes": 897,
+          "tokens": 258,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "checkout",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/checkout/",
+      "navMs": 3,
+      "bytesTransferred": 2995,
+      "formats": {
+        "html": {
+          "ms": 3,
+          "chars": 2995,
+          "bytes": 2995,
+          "tokens": 889,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Use the test card": true
+          }
+        },
+        "text": {
+          "ms": 3,
+          "chars": 447,
+          "bytes": 451,
+          "tokens": 123,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Use the test card": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "checkout",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/checkout/",
+      "navMs": 2042,
+      "bytesTransferred": 4072,
+      "formats": {
+        "html": {
+          "ms": 2072,
+          "chars": 3003,
+          "bytes": 3007,
+          "tokens": 886,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Use the test card": true
+          }
+        },
+        "text": {
+          "ms": 2045,
+          "chars": 185,
+          "bytes": 185,
+          "tokens": 45,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Use the test card": false
+          }
+        },
+        "aria": {
+          "ms": 2052,
+          "chars": 515,
+          "bytes": 515,
+          "tokens": 146,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Use the test card": false
+          }
+        },
+        "aria-ai": {
+          "ms": 2060,
+          "chars": 805,
+          "bytes": 805,
+          "tokens": 243,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Use the test card": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "checkout",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 89,
+          "chars": 3005,
+          "bytes": 3009,
+          "tokens": 886,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Use the test card": true
+          }
+        },
+        "text": {
+          "ms": 96,
+          "chars": 336,
+          "bytes": 340,
+          "tokens": 87,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Use the test card": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "login-otp",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/login-otp/",
+      "navMs": 5,
+      "bytesTransferred": 2461,
+      "formats": {
+        "html": {
+          "ms": 5,
+          "chars": 2461,
+          "bytes": 2461,
+          "tokens": 694,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Enter the 6-digit code": true
+          }
+        },
+        "text": {
+          "ms": 5,
+          "chars": 338,
+          "bytes": 338,
+          "tokens": 80,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Enter the 6-digit code": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "login-otp",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/login-otp/",
+      "navMs": 2045,
+      "bytesTransferred": 3538,
+      "formats": {
+        "html": {
+          "ms": 2083,
+          "chars": 2469,
+          "bytes": 2469,
+          "tokens": 695,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Enter the 6-digit code": true
+          }
+        },
+        "text": {
+          "ms": 2048,
+          "chars": 233,
+          "bytes": 233,
+          "tokens": 52,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Enter the 6-digit code": false
+          }
+        },
+        "aria": {
+          "ms": 2055,
+          "chars": 569,
+          "bytes": 569,
+          "tokens": 164,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Enter the 6-digit code": false
+          }
+        },
+        "aria-ai": {
+          "ms": 2051,
+          "chars": 890,
+          "bytes": 890,
+          "tokens": 263,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Enter the 6-digit code": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "login-otp",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 93,
+          "chars": 2471,
+          "bytes": 2471,
+          "tokens": 695,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Enter the 6-digit code": true
+          }
+        },
+        "text": {
+          "ms": 89,
+          "chars": 251,
+          "bytes": 251,
+          "tokens": 58,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Enter the 6-digit code": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "search-xhr",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/search-xhr/",
+      "navMs": 3,
+      "bytesTransferred": 684,
+      "formats": {
+        "html": {
+          "ms": 3,
+          "chars": 684,
+          "bytes": 684,
+          "tokens": 185,
+          "pass": false,
+          "missing": [
+            "Brass hurricane lantern",
+            "Hanging bamboo lantern"
+          ],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 3,
+          "chars": 152,
+          "bytes": 152,
+          "tokens": 32,
+          "pass": false,
+          "missing": [
+            "Brass hurricane lantern",
+            "Hanging bamboo lantern"
+          ],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "search-xhr",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/search-xhr/",
+      "navMs": 2820,
+      "bytesTransferred": 2912,
+      "formats": {
+        "html": {
+          "ms": 2850,
+          "chars": 890,
+          "bytes": 890,
+          "tokens": 245,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 2827,
+          "chars": 219,
+          "bytes": 219,
+          "tokens": 48,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria": {
+          "ms": 2830,
+          "chars": 453,
+          "bytes": 453,
+          "tokens": 118,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria-ai": {
+          "ms": 2827,
+          "chars": 633,
+          "bytes": 633,
+          "tokens": 190,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "search-xhr",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 893,
+          "chars": 892,
+          "bytes": 892,
+          "tokens": 245,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 848,
+          "chars": 196,
+          "bytes": 196,
+          "tokens": 42,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "infinite-scroll",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/infinite-scroll/",
+      "navMs": 3,
+      "bytesTransferred": 514,
+      "formats": {
+        "html": {
+          "ms": 3,
+          "chars": 514,
+          "bytes": 514,
+          "tokens": 147,
+          "pass": false,
+          "missing": [
+            "Field note #1: harvest log"
+          ],
+          "unexpected": [],
+          "probes": {
+            "Field note #45: monsoon log": false,
+            "End of feed.": false
+          }
+        },
+        "text": {
+          "ms": 3,
+          "chars": 96,
+          "bytes": 96,
+          "tokens": 21,
+          "pass": false,
+          "missing": [
+            "Field note #1: harvest log"
+          ],
+          "unexpected": [],
+          "probes": {
+            "Field note #45: monsoon log": false,
+            "End of feed.": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "infinite-scroll",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/infinite-scroll/",
+      "navMs": 2224,
+      "bytesTransferred": 3121,
+      "formats": {
+        "html": {
+          "ms": 2243,
+          "chars": 1039,
+          "bytes": 1039,
+          "tokens": 331,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Field note #45: monsoon log": false,
+            "End of feed.": false
+          }
+        },
+        "text": {
+          "ms": 2228,
+          "chars": 472,
+          "bytes": 472,
+          "tokens": 137,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Field note #45: monsoon log": false,
+            "End of feed.": false
+          }
+        },
+        "aria": {
+          "ms": 2234,
+          "chars": 785,
+          "bytes": 785,
+          "tokens": 245,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Field note #45: monsoon log": false,
+            "End of feed.": false
+          }
+        },
+        "aria-ai": {
+          "ms": 2228,
+          "chars": 1089,
+          "bytes": 1089,
+          "tokens": 350,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Field note #45: monsoon log": false,
+            "End of feed.": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "infinite-scroll",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 285,
+          "chars": 1041,
+          "bytes": 1041,
+          "tokens": 331,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Field note #45: monsoon log": false,
+            "End of feed.": false
+          }
+        },
+        "text": {
+          "ms": 281,
+          "chars": 451,
+          "bytes": 451,
+          "tokens": 129,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Field note #45: monsoon log": false,
+            "End of feed.": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "spa-router",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/spa-router/",
+      "navMs": 3,
+      "bytesTransferred": 259,
+      "formats": {
+        "html": {
+          "ms": 3,
+          "chars": 259,
+          "bytes": 259,
+          "tokens": 70,
+          "pass": false,
+          "missing": [
+            "Ghatbandh Community Library",
+            "LIB-SPA-HOME-7731"
+          ],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 3,
+          "chars": 10,
+          "bytes": 10,
+          "tokens": 2,
+          "pass": false,
+          "missing": [
+            "Ghatbandh Community Library",
+            "LIB-SPA-HOME-7731"
+          ],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "spa-router",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/spa-router/",
+      "navMs": 2044,
+      "bytesTransferred": 2394,
+      "formats": {
+        "html": {
+          "ms": 2072,
+          "chars": 527,
+          "bytes": 527,
+          "tokens": 168,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 2048,
+          "chars": 151,
+          "bytes": 151,
+          "tokens": 42,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria": {
+          "ms": 2056,
+          "chars": 383,
+          "bytes": 383,
+          "tokens": 122,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria-ai": {
+          "ms": 2051,
+          "chars": 565,
+          "bytes": 565,
+          "tokens": 187,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "spa-router",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 87,
+          "chars": 529,
+          "bytes": 529,
+          "tokens": 168,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 87,
+          "chars": 130,
+          "bytes": 130,
+          "tokens": 37,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "hydration-delay",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/hydration-delay/",
+      "navMs": 3,
+      "bytesTransferred": 403,
+      "formats": {
+        "html": {
+          "ms": 3,
+          "chars": 403,
+          "bytes": 403,
+          "tokens": 119,
+          "pass": false,
+          "missing": [
+            "HYDRATED-OK-5521",
+            "Increment orders"
+          ],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 3,
+          "chars": 21,
+          "bytes": 21,
+          "tokens": 5,
+          "pass": false,
+          "missing": [
+            "HYDRATED-OK-5521",
+            "Increment orders"
+          ],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "hydration-delay",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/hydration-delay/",
+      "navMs": 2057,
+      "bytesTransferred": 2635,
+      "formats": {
+        "html": {
+          "ms": 2108,
+          "chars": 583,
+          "bytes": 583,
+          "tokens": 179,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 2062,
+          "chars": 143,
+          "bytes": 143,
+          "tokens": 40,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria": {
+          "ms": 2069,
+          "chars": 243,
+          "bytes": 243,
+          "tokens": 75,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria-ai": {
+          "ms": 2063,
+          "chars": 357,
+          "bytes": 357,
+          "tokens": 119,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "hydration-delay",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 250,
+          "chars": 407,
+          "bytes": 407,
+          "tokens": 120,
+          "pass": false,
+          "missing": [
+            "HYDRATED-OK-5521",
+            "Increment orders"
+          ],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 245,
+          "chars": 1,
+          "bytes": 1,
+          "tokens": 1,
+          "pass": false,
+          "missing": [
+            "HYDRATED-OK-5521",
+            "Increment orders"
+          ],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "shadow-dom",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/shadow-dom/",
+      "navMs": 3,
+      "bytesTransferred": 637,
+      "formats": {
+        "html": {
+          "ms": 3,
+          "chars": 637,
+          "bytes": 637,
+          "tokens": 170,
+          "pass": false,
+          "missing": [
+            "SHADOW-OPEN-3141"
+          ],
+          "unexpected": [],
+          "probes": {
+            "SHADOW-CLOSED-2718": false
+          }
+        },
+        "text": {
+          "ms": 3,
+          "chars": 231,
+          "bytes": 231,
+          "tokens": 52,
+          "pass": false,
+          "missing": [
+            "SHADOW-OPEN-3141"
+          ],
+          "unexpected": [],
+          "probes": {
+            "SHADOW-CLOSED-2718": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "shadow-dom",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/shadow-dom/",
+      "navMs": 2043,
+      "bytesTransferred": 2598,
+      "formats": {
+        "html": {
+          "ms": 2067,
+          "chars": 636,
+          "bytes": 636,
+          "tokens": 171,
+          "pass": false,
+          "missing": [
+            "SHADOW-OPEN-3141"
+          ],
+          "unexpected": [],
+          "probes": {
+            "SHADOW-CLOSED-2718": false
+          }
+        },
+        "text": {
+          "ms": 2045,
+          "chars": 202,
+          "bytes": 202,
+          "tokens": 45,
+          "pass": false,
+          "missing": [
+            "SHADOW-OPEN-3141"
+          ],
+          "unexpected": [],
+          "probes": {
+            "SHADOW-CLOSED-2718": false
+          }
+        },
+        "aria": {
+          "ms": 2050,
+          "chars": 432,
+          "bytes": 432,
+          "tokens": 124,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "SHADOW-CLOSED-2718": false
+          }
+        },
+        "aria-ai": {
+          "ms": 2046,
+          "chars": 615,
+          "bytes": 615,
+          "tokens": 187,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "SHADOW-CLOSED-2718": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "shadow-dom",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 82,
+          "chars": 638,
+          "bytes": 638,
+          "tokens": 171,
+          "pass": false,
+          "missing": [
+            "SHADOW-OPEN-3141"
+          ],
+          "unexpected": [],
+          "probes": {
+            "SHADOW-CLOSED-2718": false
+          }
+        },
+        "text": {
+          "ms": 68,
+          "chars": 172,
+          "bytes": 172,
+          "tokens": 39,
+          "pass": false,
+          "missing": [
+            "SHADOW-OPEN-3141"
+          ],
+          "unexpected": [],
+          "probes": {
+            "SHADOW-CLOSED-2718": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "iframes",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/iframes/",
+      "navMs": 2,
+      "bytesTransferred": 782,
+      "formats": {
+        "html": {
+          "ms": 2,
+          "chars": 782,
+          "bytes": 782,
+          "tokens": 230,
+          "pass": false,
+          "missing": [
+            "IFRAME-SAME-8080",
+            "IFRAME-CROSS-9090"
+          ],
+          "unexpected": [],
+          "probes": {
+            "Srcdoc notice": true
+          }
+        },
+        "text": {
+          "ms": 2,
+          "chars": 195,
+          "bytes": 195,
+          "tokens": 43,
+          "pass": false,
+          "missing": [
+            "IFRAME-SAME-8080",
+            "IFRAME-CROSS-9090"
+          ],
+          "unexpected": [],
+          "probes": {
+            "Srcdoc notice": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "iframes",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/iframes/",
+      "navMs": 2094,
+      "bytesTransferred": 2410,
+      "formats": {
+        "html": {
+          "ms": 2119,
+          "chars": 781,
+          "bytes": 781,
+          "tokens": 231,
+          "pass": false,
+          "missing": [
+            "IFRAME-SAME-8080",
+            "IFRAME-CROSS-9090"
+          ],
+          "unexpected": [],
+          "probes": {
+            "Srcdoc notice": true
+          }
+        },
+        "text": {
+          "ms": 2097,
+          "chars": 169,
+          "bytes": 169,
+          "tokens": 37,
+          "pass": false,
+          "missing": [
+            "IFRAME-SAME-8080",
+            "IFRAME-CROSS-9090"
+          ],
+          "unexpected": [],
+          "probes": {
+            "Srcdoc notice": false
+          }
+        },
+        "aria": {
+          "ms": 2102,
+          "chars": 331,
+          "bytes": 331,
+          "tokens": 97,
+          "pass": false,
+          "missing": [
+            "IFRAME-SAME-8080",
+            "IFRAME-CROSS-9090"
+          ],
+          "unexpected": [],
+          "probes": {
+            "Srcdoc notice": false
+          }
+        },
+        "aria-ai": {
+          "ms": 2161,
+          "chars": 1372,
+          "bytes": 1372,
+          "tokens": 443,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Srcdoc notice": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "iframes",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 104,
+          "chars": 783,
+          "bytes": 783,
+          "tokens": 231,
+          "pass": false,
+          "missing": [
+            "IFRAME-SAME-8080",
+            "IFRAME-CROSS-9090"
+          ],
+          "unexpected": [],
+          "probes": {
+            "Srcdoc notice": true
+          }
+        },
+        "text": {
+          "ms": 88,
+          "chars": 155,
+          "bytes": 155,
+          "tokens": 34,
+          "pass": false,
+          "missing": [
+            "IFRAME-SAME-8080",
+            "IFRAME-CROSS-9090"
+          ],
+          "unexpected": [],
+          "probes": {
+            "Srcdoc notice": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "modal-dialog",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/modal-dialog/",
+      "navMs": 2,
+      "bytesTransferred": 1733,
+      "formats": {
+        "html": {
+          "ms": 2,
+          "chars": 1733,
+          "bytes": 1733,
+          "tokens": 477,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Delete this account?": true
+          }
+        },
+        "text": {
+          "ms": 2,
+          "chars": 350,
+          "bytes": 351,
+          "tokens": 83,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Delete this account?": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "modal-dialog",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/modal-dialog/",
+      "navMs": 2043,
+      "bytesTransferred": 2810,
+      "formats": {
+        "html": {
+          "ms": 2068,
+          "chars": 1726,
+          "bytes": 1727,
+          "tokens": 478,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Delete this account?": true
+          }
+        },
+        "text": {
+          "ms": 2046,
+          "chars": 235,
+          "bytes": 236,
+          "tokens": 59,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Delete this account?": false
+          }
+        },
+        "aria": {
+          "ms": 2052,
+          "chars": 450,
+          "bytes": 451,
+          "tokens": 123,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Delete this account?": false
+          }
+        },
+        "aria-ai": {
+          "ms": 2050,
+          "chars": 677,
+          "bytes": 678,
+          "tokens": 204,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Delete this account?": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "modal-dialog",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 78,
+          "chars": 1728,
+          "bytes": 1729,
+          "tokens": 478,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Delete this account?": true
+          }
+        },
+        "text": {
+          "ms": 69,
+          "chars": 284,
+          "bytes": 285,
+          "tokens": 68,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Delete this account?": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "combobox",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/combobox/",
+      "navMs": 3,
+      "bytesTransferred": 2918,
+      "formats": {
+        "html": {
+          "ms": 3,
+          "chars": 2918,
+          "bytes": 2918,
+          "tokens": 827,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Neelgiri Halt": true,
+            "Evening 5-8": true
+          }
+        },
+        "text": {
+          "ms": 3,
+          "chars": 214,
+          "bytes": 216,
+          "tokens": 59,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Neelgiri Halt": false,
+            "Evening 5-8": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "combobox",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/combobox/",
+      "navMs": 2048,
+      "bytesTransferred": 3995,
+      "formats": {
+        "html": {
+          "ms": 2090,
+          "chars": 2917,
+          "bytes": 2919,
+          "tokens": 827,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Neelgiri Halt": true,
+            "Evening 5-8": true
+          }
+        },
+        "text": {
+          "ms": 2052,
+          "chars": 141,
+          "bytes": 143,
+          "tokens": 31,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Neelgiri Halt": false,
+            "Evening 5-8": false
+          }
+        },
+        "aria": {
+          "ms": 2064,
+          "chars": 297,
+          "bytes": 299,
+          "tokens": 84,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Neelgiri Halt": false,
+            "Evening 5-8": false
+          }
+        },
+        "aria-ai": {
+          "ms": 2054,
+          "chars": 452,
+          "bytes": 454,
+          "tokens": 140,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Neelgiri Halt": false,
+            "Evening 5-8": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "combobox",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 62,
+          "chars": 2919,
+          "bytes": 2921,
+          "tokens": 827,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Neelgiri Halt": true,
+            "Evening 5-8": true
+          }
+        },
+        "text": {
+          "ms": 68,
+          "chars": 157,
+          "bytes": 159,
+          "tokens": 46,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Neelgiri Halt": false,
+            "Evening 5-8": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "date-picker",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/date-picker/",
+      "navMs": 2,
+      "bytesTransferred": 2476,
+      "formats": {
+        "html": {
+          "ms": 2,
+          "chars": 2476,
+          "bytes": 2476,
+          "tokens": 747,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "15 March 2026 (closed)": false
+          }
+        },
+        "text": {
+          "ms": 2,
+          "chars": 214,
+          "bytes": 218,
+          "tokens": 56,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "15 March 2026 (closed)": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "date-picker",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/date-picker/",
+      "navMs": 2047,
+      "bytesTransferred": 3553,
+      "formats": {
+        "html": {
+          "ms": 2080,
+          "chars": 4419,
+          "bytes": 4423,
+          "tokens": 1393,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "15 March 2026 (closed)": true
+          }
+        },
+        "text": {
+          "ms": 2049,
+          "chars": 284,
+          "bytes": 288,
+          "tokens": 122,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "15 March 2026 (closed)": false
+          }
+        },
+        "aria": {
+          "ms": 2062,
+          "chars": 4095,
+          "bytes": 4099,
+          "tokens": 1254,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "15 March 2026 (closed)": true
+          }
+        },
+        "aria-ai": {
+          "ms": 2058,
+          "chars": 4858,
+          "bytes": 4862,
+          "tokens": 1466,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "15 March 2026 (closed)": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "date-picker",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 79,
+          "chars": 4421,
+          "bytes": 4425,
+          "tokens": 1393,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "15 March 2026 (closed)": true
+          }
+        },
+        "text": {
+          "ms": 76,
+          "chars": 214,
+          "bytes": 218,
+          "tokens": 72,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "15 March 2026 (closed)": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "drag-drop",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/drag-drop/",
+      "navMs": 5,
+      "bytesTransferred": 2114,
+      "formats": {
+        "html": {
+          "ms": 5,
+          "chars": 2114,
+          "bytes": 2114,
+          "tokens": 582,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 5,
+          "chars": 332,
+          "bytes": 332,
+          "tokens": 80,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "drag-drop",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/drag-drop/",
+      "navMs": 2047,
+      "bytesTransferred": 3191,
+      "formats": {
+        "html": {
+          "ms": 2064,
+          "chars": 2113,
+          "bytes": 2113,
+          "tokens": 583,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 2050,
+          "chars": 305,
+          "bytes": 305,
+          "tokens": 72,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria": {
+          "ms": 2054,
+          "chars": 521,
+          "bytes": 521,
+          "tokens": 140,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria-ai": {
+          "ms": 2051,
+          "chars": 688,
+          "bytes": 688,
+          "tokens": 202,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "drag-drop",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 76,
+          "chars": 2115,
+          "bytes": 2115,
+          "tokens": 583,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 101,
+          "chars": 282,
+          "bytes": 282,
+          "tokens": 65,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "file-upload",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/file-upload/",
+      "navMs": 3,
+      "bytesTransferred": 1689,
+      "formats": {
+        "html": {
+          "ms": 3,
+          "chars": 1689,
+          "bytes": 1689,
+          "tokens": 467,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 3,
+          "chars": 297,
+          "bytes": 297,
+          "tokens": 73,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "file-upload",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/file-upload/",
+      "navMs": 2049,
+      "bytesTransferred": 2766,
+      "formats": {
+        "html": {
+          "ms": 2072,
+          "chars": 1691,
+          "bytes": 1691,
+          "tokens": 468,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 2052,
+          "chars": 266,
+          "bytes": 266,
+          "tokens": 65,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria": {
+          "ms": 2058,
+          "chars": 440,
+          "bytes": 440,
+          "tokens": 125,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria-ai": {
+          "ms": 2053,
+          "chars": 628,
+          "bytes": 628,
+          "tokens": 191,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "file-upload",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 73,
+          "chars": 1693,
+          "bytes": 1693,
+          "tokens": 468,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 68,
+          "chars": 231,
+          "bytes": 231,
+          "tokens": 56,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "canvas-chart",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/canvas-chart/",
+      "navMs": 2,
+      "bytesTransferred": 1548,
+      "formats": {
+        "html": {
+          "ms": 2,
+          "chars": 1548,
+          "bytes": 1548,
+          "tokens": 508,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "June is highest at 940 packets": true,
+            "Fallback table for browsers without canvas": true,
+            "CANVAS-ONLY-LABEL-77": true
+          }
+        },
+        "text": {
+          "ms": 2,
+          "chars": 437,
+          "bytes": 437,
+          "tokens": 111,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "June is highest at 940 packets": false,
+            "Fallback table for browsers without canvas": true,
+            "CANVAS-ONLY-LABEL-77": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "canvas-chart",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/canvas-chart/",
+      "navMs": 2050,
+      "bytesTransferred": 2625,
+      "formats": {
+        "html": {
+          "ms": 2069,
+          "chars": 1547,
+          "bytes": 1547,
+          "tokens": 509,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "June is highest at 940 packets": true,
+            "Fallback table for browsers without canvas": true,
+            "CANVAS-ONLY-LABEL-77": true
+          }
+        },
+        "text": {
+          "ms": 2053,
+          "chars": 213,
+          "bytes": 213,
+          "tokens": 44,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "June is highest at 940 packets": false,
+            "Fallback table for browsers without canvas": false,
+            "CANVAS-ONLY-LABEL-77": false
+          }
+        },
+        "aria": {
+          "ms": 2059,
+          "chars": 376,
+          "bytes": 376,
+          "tokens": 93,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "June is highest at 940 packets": true,
+            "Fallback table for browsers without canvas": false,
+            "CANVAS-ONLY-LABEL-77": false
+          }
+        },
+        "aria-ai": {
+          "ms": 2054,
+          "chars": 498,
+          "bytes": 498,
+          "tokens": 140,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "June is highest at 940 packets": true,
+            "Fallback table for browsers without canvas": false,
+            "CANVAS-ONLY-LABEL-77": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "canvas-chart",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 122,
+          "chars": 1549,
+          "bytes": 1549,
+          "tokens": 509,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "June is highest at 940 packets": true,
+            "Fallback table for browsers without canvas": true,
+            "CANVAS-ONLY-LABEL-77": true
+          }
+        },
+        "text": {
+          "ms": 98,
+          "chars": 381,
+          "bytes": 381,
+          "tokens": 88,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "June is highest at 940 packets": false,
+            "Fallback table for browsers without canvas": true,
+            "CANVAS-ONLY-LABEL-77": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "hidden-content",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/hidden-content/",
+      "navMs": 2,
+      "bytesTransferred": 1228,
+      "formats": {
+        "html": {
+          "ms": 2,
+          "chars": 1228,
+          "bytes": 1228,
+          "tokens": 332,
+          "pass": false,
+          "missing": [],
+          "unexpected": [
+            "DISPLAY-NONE-TEXT",
+            "VISIBILITY-HIDDEN-TEXT",
+            "HIDDEN-ATTR-TEXT",
+            "TEMPLATE-TEXT"
+          ],
+          "probes": {
+            "Visually-hidden label: add to favourites": true,
+            "ARIA-HIDDEN-VISIBLE-TEXT": true,
+            "OPACITY-ZERO-TEXT": true,
+            "ZERO-HEIGHT-TEXT": true,
+            "Collapsed details text": true
+          }
+        },
+        "text": {
+          "ms": 2,
+          "chars": 587,
+          "bytes": 589,
+          "tokens": 133,
+          "pass": false,
+          "missing": [],
+          "unexpected": [
+            "DISPLAY-NONE-TEXT",
+            "VISIBILITY-HIDDEN-TEXT",
+            "HIDDEN-ATTR-TEXT"
+          ],
+          "probes": {
+            "Visually-hidden label: add to favourites": true,
+            "ARIA-HIDDEN-VISIBLE-TEXT": true,
+            "OPACITY-ZERO-TEXT": true,
+            "ZERO-HEIGHT-TEXT": true,
+            "Collapsed details text": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "hidden-content",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/hidden-content/",
+      "navMs": 2049,
+      "bytesTransferred": 2305,
+      "formats": {
+        "html": {
+          "ms": 2090,
+          "chars": 1224,
+          "bytes": 1226,
+          "tokens": 332,
+          "pass": false,
+          "missing": [],
+          "unexpected": [
+            "DISPLAY-NONE-TEXT",
+            "VISIBILITY-HIDDEN-TEXT",
+            "HIDDEN-ATTR-TEXT",
+            "TEMPLATE-TEXT"
+          ],
+          "probes": {
+            "Visually-hidden label: add to favourites": true,
+            "ARIA-HIDDEN-VISIBLE-TEXT": true,
+            "OPACITY-ZERO-TEXT": true,
+            "ZERO-HEIGHT-TEXT": true,
+            "Collapsed details text": true
+          }
+        },
+        "text": {
+          "ms": 2070,
+          "chars": 335,
+          "bytes": 337,
+          "tokens": 73,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Visually-hidden label: add to favourites": true,
+            "ARIA-HIDDEN-VISIBLE-TEXT": true,
+            "OPACITY-ZERO-TEXT": true,
+            "ZERO-HEIGHT-TEXT": true,
+            "Collapsed details text": false
+          }
+        },
+        "aria": {
+          "ms": 2068,
+          "chars": 350,
+          "bytes": 350,
+          "tokens": 91,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Visually-hidden label: add to favourites": true,
+            "ARIA-HIDDEN-VISIBLE-TEXT": false,
+            "OPACITY-ZERO-TEXT": true,
+            "ZERO-HEIGHT-TEXT": true,
+            "Collapsed details text": false
+          }
+        },
+        "aria-ai": {
+          "ms": 2067,
+          "chars": 637,
+          "bytes": 639,
+          "tokens": 181,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Visually-hidden label: add to favourites": true,
+            "ARIA-HIDDEN-VISIBLE-TEXT": true,
+            "OPACITY-ZERO-TEXT": true,
+            "ZERO-HEIGHT-TEXT": true,
+            "Collapsed details text": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "hidden-content",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 190,
+          "chars": 1226,
+          "bytes": 1228,
+          "tokens": 332,
+          "pass": false,
+          "missing": [],
+          "unexpected": [
+            "DISPLAY-NONE-TEXT",
+            "VISIBILITY-HIDDEN-TEXT",
+            "HIDDEN-ATTR-TEXT",
+            "TEMPLATE-TEXT"
+          ],
+          "probes": {
+            "Visually-hidden label: add to favourites": true,
+            "ARIA-HIDDEN-VISIBLE-TEXT": true,
+            "OPACITY-ZERO-TEXT": true,
+            "ZERO-HEIGHT-TEXT": true,
+            "Collapsed details text": true
+          }
+        },
+        "text": {
+          "ms": 108,
+          "chars": 538,
+          "bytes": 540,
+          "tokens": 122,
+          "pass": false,
+          "missing": [],
+          "unexpected": [
+            "DISPLAY-NONE-TEXT",
+            "VISIBILITY-HIDDEN-TEXT",
+            "HIDDEN-ATTR-TEXT"
+          ],
+          "probes": {
+            "Visually-hidden label: add to favourites": true,
+            "ARIA-HIDDEN-VISIBLE-TEXT": true,
+            "OPACITY-ZERO-TEXT": true,
+            "ZERO-HEIGHT-TEXT": true,
+            "Collapsed details text": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "sticky-header",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/sticky-header/",
+      "navMs": 5,
+      "bytesTransferred": 1292,
+      "formats": {
+        "html": {
+          "ms": 5,
+          "chars": 1292,
+          "bytes": 1292,
+          "tokens": 372,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 5,
+          "chars": 343,
+          "bytes": 343,
+          "tokens": 75,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "sticky-header",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/sticky-header/",
+      "navMs": 2047,
+      "bytesTransferred": 2369,
+      "formats": {
+        "html": {
+          "ms": 2080,
+          "chars": 1291,
+          "bytes": 1291,
+          "tokens": 373,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 2053,
+          "chars": 301,
+          "bytes": 301,
+          "tokens": 67,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria": {
+          "ms": 2061,
+          "chars": 448,
+          "bytes": 448,
+          "tokens": 112,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria-ai": {
+          "ms": 2052,
+          "chars": 614,
+          "bytes": 614,
+          "tokens": 175,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "sticky-header",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 88,
+          "chars": 1293,
+          "bytes": 1293,
+          "tokens": 373,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 102,
+          "chars": 243,
+          "bytes": 243,
+          "tokens": 49,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "lazy-images",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/lazy-images/",
+      "navMs": 3,
+      "bytesTransferred": 1473,
+      "formats": {
+        "html": {
+          "ms": 3,
+          "chars": 1473,
+          "bytes": 1473,
+          "tokens": 425,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Brass hurricane lantern on a wooden shelf": true,
+            "Clay diya row on a windowsill": true
+          }
+        },
+        "text": {
+          "ms": 3,
+          "chars": 235,
+          "bytes": 235,
+          "tokens": 56,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Brass hurricane lantern on a wooden shelf": false,
+            "Clay diya row on a windowsill": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "lazy-images",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/lazy-images/",
+      "navMs": 2088,
+      "bytesTransferred": 3214,
+      "formats": {
+        "html": {
+          "ms": 2112,
+          "chars": 1472,
+          "bytes": 1472,
+          "tokens": 426,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Brass hurricane lantern on a wooden shelf": true,
+            "Clay diya row on a windowsill": true
+          }
+        },
+        "text": {
+          "ms": 2094,
+          "chars": 207,
+          "bytes": 207,
+          "tokens": 49,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Brass hurricane lantern on a wooden shelf": false,
+            "Clay diya row on a windowsill": false
+          }
+        },
+        "aria": {
+          "ms": 2099,
+          "chars": 496,
+          "bytes": 496,
+          "tokens": 132,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Brass hurricane lantern on a wooden shelf": true,
+            "Clay diya row on a windowsill": false
+          }
+        },
+        "aria-ai": {
+          "ms": 2093,
+          "chars": 530,
+          "bytes": 530,
+          "tokens": 159,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Brass hurricane lantern on a wooden shelf": true,
+            "Clay diya row on a windowsill": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "lazy-images",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 167,
+          "chars": 1474,
+          "bytes": 1474,
+          "tokens": 426,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Brass hurricane lantern on a wooden shelf": true,
+            "Clay diya row on a windowsill": true
+          }
+        },
+        "text": {
+          "ms": 118,
+          "chars": 176,
+          "bytes": 176,
+          "tokens": 40,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Brass hurricane lantern on a wooden shelf": false,
+            "Clay diya row on a windowsill": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "cookie-banner",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/cookie-banner/",
+      "navMs": 3,
+      "bytesTransferred": 1858,
+      "formats": {
+        "html": {
+          "ms": 3,
+          "chars": 1858,
+          "bytes": 1858,
+          "tokens": 501,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "We value your privacy": true
+          }
+        },
+        "text": {
+          "ms": 3,
+          "chars": 553,
+          "bytes": 553,
+          "tokens": 128,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "We value your privacy": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "cookie-banner",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/cookie-banner/",
+      "navMs": 2050,
+      "bytesTransferred": 2935,
+      "formats": {
+        "html": {
+          "ms": 2070,
+          "chars": 1857,
+          "bytes": 1857,
+          "tokens": 502,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "We value your privacy": true
+          }
+        },
+        "text": {
+          "ms": 2053,
+          "chars": 521,
+          "bytes": 521,
+          "tokens": 118,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "We value your privacy": true
+          }
+        },
+        "aria": {
+          "ms": 2060,
+          "chars": 799,
+          "bytes": 799,
+          "tokens": 207,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "We value your privacy": true
+          }
+        },
+        "aria-ai": {
+          "ms": 2057,
+          "chars": 1105,
+          "bytes": 1105,
+          "tokens": 314,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "We value your privacy": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "cookie-banner",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 87,
+          "chars": 1859,
+          "bytes": 1859,
+          "tokens": 502,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "We value your privacy": true
+          }
+        },
+        "text": {
+          "ms": 72,
+          "chars": 492,
+          "bytes": 492,
+          "tokens": 109,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "We value your privacy": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "multilingual",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/multilingual/",
+      "navMs": 2,
+      "bytesTransferred": 1855,
+      "formats": {
+        "html": {
+          "ms": 2,
+          "chars": 1222,
+          "bytes": 1855,
+          "tokens": 400,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 3,
+          "chars": 699,
+          "bytes": 1316,
+          "tokens": 219,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "multilingual",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/multilingual/",
+      "navMs": 2042,
+      "bytesTransferred": 2932,
+      "formats": {
+        "html": {
+          "ms": 2078,
+          "chars": 1221,
+          "bytes": 1854,
+          "tokens": 401,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 2048,
+          "chars": 645,
+          "bytes": 1216,
+          "tokens": 201,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria": {
+          "ms": 2060,
+          "chars": 938,
+          "bytes": 1539,
+          "tokens": 297,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria-ai": {
+          "ms": 2048,
+          "chars": 1301,
+          "bytes": 1902,
+          "tokens": 416,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "multilingual",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 86,
+          "chars": 1223,
+          "bytes": 1856,
+          "tokens": 401,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 81,
+          "chars": 613,
+          "bytes": 1120,
+          "tokens": 186,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "large-dom",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/large-dom/",
+      "navMs": 5,
+      "bytesTransferred": 101508,
+      "formats": {
+        "html": {
+          "ms": 5,
+          "chars": 101508,
+          "bytes": 101508,
+          "tokens": 41988,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 12,
+          "chars": 38649,
+          "bytes": 38649,
+          "tokens": 14306,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "large-dom",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/large-dom/",
+      "navMs": 2064,
+      "bytesTransferred": 102585,
+      "formats": {
+        "html": {
+          "ms": 2101,
+          "chars": 101507,
+          "bytes": 101507,
+          "tokens": 41989,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 2079,
+          "chars": 39354,
+          "bytes": 39354,
+          "tokens": 14697,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria": {
+          "ms": 2393,
+          "chars": 134511,
+          "bytes": 134511,
+          "tokens": 44430,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria-ai": {
+          "ms": 2340,
+          "chars": 207973,
+          "bytes": 207973,
+          "tokens": 68620,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "large-dom",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 144,
+          "chars": 101509,
+          "bytes": 101509,
+          "tokens": 41989,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 110,
+          "chars": 39386,
+          "bytes": 39386,
+          "tokens": 13469,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "slow",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/slow/",
+      "navMs": 2518,
+      "bytesTransferred": 531,
+      "formats": {
+        "html": {
+          "ms": 2518,
+          "chars": 531,
+          "bytes": 531,
+          "tokens": 150,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 2518,
+          "chars": 253,
+          "bytes": 253,
+          "tokens": 63,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "slow",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/slow/",
+      "navMs": 4571,
+      "bytesTransferred": 1608,
+      "formats": {
+        "html": {
+          "ms": 4596,
+          "chars": 530,
+          "bytes": 530,
+          "tokens": 151,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 4575,
+          "chars": 223,
+          "bytes": 223,
+          "tokens": 57,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria": {
+          "ms": 4580,
+          "chars": 346,
+          "bytes": 346,
+          "tokens": 97,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria-ai": {
+          "ms": 4575,
+          "chars": 483,
+          "bytes": 483,
+          "tokens": 149,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "slow",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 2604,
+          "chars": 532,
+          "bytes": 532,
+          "tokens": 151,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 2599,
+          "chars": 182,
+          "bytes": 182,
+          "tokens": 48,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "redirect-chain",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/redirect-chain/final/",
+      "navMs": 6,
+      "bytesTransferred": 615,
+      "formats": {
+        "html": {
+          "ms": 6,
+          "chars": 615,
+          "bytes": 615,
+          "tokens": 166,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Location seen by script: /redirect-chain/final/": false
+          }
+        },
+        "text": {
+          "ms": 6,
+          "chars": 260,
+          "bytes": 264,
+          "tokens": 61,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Location seen by script: /redirect-chain/final/": false
+          }
+        }
+      },
+      "finalPathOk": true
+    },
+    {
+      "scenario": "redirect-chain",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/redirect-chain/final/",
+      "navMs": 2049,
+      "bytesTransferred": 1692,
+      "formats": {
+        "html": {
+          "ms": 2071,
+          "chars": 651,
+          "bytes": 655,
+          "tokens": 173,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Location seen by script: /redirect-chain/final/": true
+          }
+        },
+        "text": {
+          "ms": 2057,
+          "chars": 278,
+          "bytes": 282,
+          "tokens": 67,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Location seen by script: /redirect-chain/final/": true
+          }
+        },
+        "aria": {
+          "ms": 2065,
+          "chars": 366,
+          "bytes": 370,
+          "tokens": 96,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Location seen by script: /redirect-chain/final/": true
+          }
+        },
+        "aria-ai": {
+          "ms": 2054,
+          "chars": 461,
+          "bytes": 465,
+          "tokens": 133,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Location seen by script: /redirect-chain/final/": true
+          }
+        }
+      },
+      "finalPathOk": true
+    },
+    {
+      "scenario": "redirect-chain",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 107,
+          "chars": 653,
+          "bytes": 657,
+          "tokens": 173,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Location seen by script: /redirect-chain/final/": true
+          }
+        },
+        "text": {
+          "ms": 78,
+          "chars": 248,
+          "bytes": 252,
+          "tokens": 60,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "Location seen by script: /redirect-chain/final/": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "http-404",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 404,
+      "statusExpected": 404,
+      "finalUrl": "http://127.0.0.1:4800/http-404/",
+      "navMs": 2,
+      "bytesTransferred": 404,
+      "formats": {
+        "html": {
+          "ms": 2,
+          "chars": 404,
+          "bytes": 404,
+          "tokens": 120,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 2,
+          "chars": 170,
+          "bytes": 170,
+          "tokens": 46,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "http-404",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 404,
+      "statusExpected": 404,
+      "finalUrl": "http://127.0.0.1:4800/http-404/",
+      "navMs": 2040,
+      "bytesTransferred": 1481,
+      "formats": {
+        "html": {
+          "ms": 2066,
+          "chars": 403,
+          "bytes": 403,
+          "tokens": 121,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 2044,
+          "chars": 151,
+          "bytes": 151,
+          "tokens": 40,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria": {
+          "ms": 2049,
+          "chars": 255,
+          "bytes": 255,
+          "tokens": 75,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria-ai": {
+          "ms": 2045,
+          "chars": 369,
+          "bytes": 369,
+          "tokens": 118,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "http-404",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 404,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 102,
+          "chars": 405,
+          "bytes": 405,
+          "tokens": 121,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 107,
+          "chars": 137,
+          "bytes": 137,
+          "tokens": 36,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "http-500",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 500,
+      "statusExpected": 500,
+      "finalUrl": "http://127.0.0.1:4800/http-500/",
+      "navMs": 3,
+      "bytesTransferred": 488,
+      "formats": {
+        "html": {
+          "ms": 3,
+          "chars": 488,
+          "bytes": 488,
+          "tokens": 125,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 3,
+          "chars": 232,
+          "bytes": 232,
+          "tokens": 52,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "http-500",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 500,
+      "statusExpected": 500,
+      "finalUrl": "http://127.0.0.1:4800/http-500/",
+      "navMs": 2034,
+      "bytesTransferred": 1565,
+      "formats": {
+        "html": {
+          "ms": 2064,
+          "chars": 487,
+          "bytes": 487,
+          "tokens": 126,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 2037,
+          "chars": 215,
+          "bytes": 215,
+          "tokens": 47,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria": {
+          "ms": 2044,
+          "chars": 285,
+          "bytes": 285,
+          "tokens": 71,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "aria-ai": {
+          "ms": 2041,
+          "chars": 386,
+          "bytes": 386,
+          "tokens": 110,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "http-500",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 500,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 85,
+          "chars": 489,
+          "bytes": 489,
+          "tokens": 126,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        },
+        "text": {
+          "ms": 87,
+          "chars": 200,
+          "bytes": 200,
+          "tokens": 43,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {}
+        }
+      }
+    },
+    {
+      "scenario": "accordion",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/accordion/",
+      "navMs": 2,
+      "bytesTransferred": 1466,
+      "formats": {
+        "html": {
+          "ms": 2,
+          "chars": 1466,
+          "bytes": 1466,
+          "tokens": 411,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "ACCORDION-ANSWER-1": true
+          }
+        },
+        "text": {
+          "ms": 2,
+          "chars": 425,
+          "bytes": 425,
+          "tokens": 100,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "ACCORDION-ANSWER-1": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "accordion",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/accordion/",
+      "navMs": 2044,
+      "bytesTransferred": 2543,
+      "formats": {
+        "html": {
+          "ms": 2080,
+          "chars": 1471,
+          "bytes": 1471,
+          "tokens": 412,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "ACCORDION-ANSWER-1": true
+          }
+        },
+        "text": {
+          "ms": 2058,
+          "chars": 230,
+          "bytes": 230,
+          "tokens": 54,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "ACCORDION-ANSWER-1": false
+          }
+        },
+        "aria": {
+          "ms": 2061,
+          "chars": 532,
+          "bytes": 532,
+          "tokens": 144,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "ACCORDION-ANSWER-1": false
+          }
+        },
+        "aria-ai": {
+          "ms": 2051,
+          "chars": 693,
+          "bytes": 693,
+          "tokens": 209,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "ACCORDION-ANSWER-1": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "accordion",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 86,
+          "chars": 1473,
+          "bytes": 1473,
+          "tokens": 412,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "ACCORDION-ANSWER-1": true
+          }
+        },
+        "text": {
+          "ms": 91,
+          "chars": 381,
+          "bytes": 381,
+          "tokens": 85,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "ACCORDION-ANSWER-1": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "tabs-aria",
+      "engine": "lite",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/tabs-aria/",
+      "navMs": 3,
+      "bytesTransferred": 1701,
+      "formats": {
+        "html": {
+          "ms": 3,
+          "chars": 1701,
+          "bytes": 1701,
+          "tokens": 492,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "TAB-SPECS": true
+          }
+        },
+        "text": {
+          "ms": 3,
+          "chars": 397,
+          "bytes": 397,
+          "tokens": 94,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "TAB-SPECS": true
+          }
+        }
+      }
+    },
+    {
+      "scenario": "tabs-aria",
+      "engine": "chromium",
+      "ok": true,
+      "error": null,
+      "status": 200,
+      "statusExpected": 200,
+      "finalUrl": "http://127.0.0.1:4800/tabs-aria/",
+      "navMs": 2060,
+      "bytesTransferred": 2778,
+      "formats": {
+        "html": {
+          "ms": 2092,
+          "chars": 1706,
+          "bytes": 1706,
+          "tokens": 493,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "TAB-SPECS": true
+          }
+        },
+        "text": {
+          "ms": 2063,
+          "chars": 191,
+          "bytes": 191,
+          "tokens": 41,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "TAB-SPECS": false
+          }
+        },
+        "aria": {
+          "ms": 2070,
+          "chars": 361,
+          "bytes": 361,
+          "tokens": 93,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "TAB-SPECS": false
+          }
+        },
+        "aria-ai": {
+          "ms": 2064,
+          "chars": 541,
+          "bytes": 541,
+          "tokens": 162,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "TAB-SPECS": false
+          }
+        }
+      }
+    },
+    {
+      "scenario": "tabs-aria",
+      "engine": "obscura",
+      "ok": true,
+      "error": null,
+      "status": null,
+      "statusExpected": 200,
+      "finalUrl": null,
+      "navMs": null,
+      "bytesTransferred": null,
+      "formats": {
+        "html": {
+          "ms": 91,
+          "chars": 1708,
+          "bytes": 1708,
+          "tokens": 493,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "TAB-SPECS": true
+          }
+        },
+        "text": {
+          "ms": 82,
+          "chars": 339,
+          "bytes": 339,
+          "tokens": 76,
+          "pass": true,
+          "missing": [],
+          "unexpected": [],
+          "probes": {
+            "TAB-SPECS": true
+          }
+        }
+      }
+    }
+  ]
+}

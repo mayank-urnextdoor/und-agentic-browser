@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Visibility edge cases (fictional)</title><link rel="stylesheet" href="/_shared/base.css">
+<style>.dn{display:none}.vh{visibility:hidden}.op0{opacity:0}.zero{height:0;overflow:hidden}.clipped{clip-path:inset(100%)}</style></head>
+<body><header class="site">Visibility test page</header>
+<main><h1>Library notice board</h1>
+<p>Visible notice: the reading room reopens on Monday.</p>
+<button><span aria-hidden="true">&#9733;</span><span class="sr-only">Visually-hidden label: add to favourites</span></button>
+<p class="dn">DISPLAY-NONE-TEXT should not reach an agent as visible content.</p>
+<p class="vh">VISIBILITY-HIDDEN-TEXT should not reach an agent as visible content.</p>
+<p class="op0">OPACITY-ZERO-TEXT is transparent to humans.</p>
+<div class="zero">ZERO-HEIGHT-TEXT is clipped away.</div>
+<p hidden>HIDDEN-ATTR-TEXT uses the hidden attribute.</p>
+<p aria-hidden="true">ARIA-HIDDEN-VISIBLE-TEXT is visible on screen but removed from the accessibility tree.</p>
+<template><p>TEMPLATE-TEXT is inert.</p></template>
+<details><summary>More about the reading room</summary><p>Collapsed details text: quiet hours 2 to 4 pm.</p></details>
+</main></body></html>

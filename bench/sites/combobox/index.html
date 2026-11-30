@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Choose a delivery town (fictional)</title><link rel="stylesheet" href="/_shared/base.css">
+<style>.cb{position:relative;width:280px}.cb ul{position:absolute;left:0;right:0;margin:0;padding:0;list-style:none;border:1px solid #999;background:#fff;max-height:180px;overflow:auto}.cb li{padding:4px 8px;cursor:pointer}.cb li[aria-selected=true]{background:#2b4a3a;color:#fff}.fake-select{display:inline-block;border:1px solid #999;padding:6px 10px;min-width:180px;cursor:pointer}</style></head>
+<body><header class="site">Delivery preferences (fictional)</header>
+<main><h1>Delivery preferences</h1>
+<label id="townlbl" for="town">Delivery town</label>
+<div class="cb"><input id="town" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="townlist" aria-labelledby="townlbl" autocomplete="off">
+<ul id="townlist" role="listbox" aria-label="Towns" hidden></ul></div>
+<p>Selected town: <output id="chosen">none</output></p>
+<h2>Non-semantic dropdown (div soup)</h2>
+<div class="fake-select" id="slot" tabindex="0">Pick a time slot &#9662;</div>
+<div id="slotmenu" hidden><div class="opt">Morning 8-11</div><div class="opt">Afternoon 12-4</div><div class="opt">Evening 5-8</div></div>
+</main>
+<script>
+const towns=['Ambrai','Chandravali','Dhoopnagar','Kesarganj','Meghpur','Neelgiri Halt','Pankhudi','Sonkhed','Tilakpur','Varunagar'];
+const inp=document.getElementById('town'),list=document.getElementById('townlist');let active=-1;
+function open(){const v=inp.value.toLowerCase();const m=towns.filter(t=>t.toLowerCase().includes(v));list.innerHTML='';m.forEach((t,i)=>{const li=document.createElement('li');li.id='opt'+i;li.setAttribute('role','option');li.textContent=t;li.onmousedown=()=>pick(t);list.appendChild(li);});list.hidden=!m.length;inp.setAttribute('aria-expanded',String(!!m.length));active=-1;}
+function pick(t){inp.value=t;document.getElementById('chosen').textContent=t;list.hidden=true;inp.setAttribute('aria-expanded','false');}
+inp.addEventListener('input',open);inp.addEventListener('focus',open);inp.addEventListener('blur',()=>setTimeout(()=>{list.hidden=true;},100));
+inp.addEventListener('keydown',e=>{const items=[...list.children];if(e.key==='ArrowDown'){active=Math.min(active+1,items.length-1);}else if(e.key==='ArrowUp'){active=Math.max(active-1,0);}else if(e.key==='Enter'&&items[active]){pick(items[active].textContent);e.preventDefault();return;}else return;items.forEach((li,i)=>li.setAttribute('aria-selected',String(i===active)));if(items[active])inp.setAttribute('aria-activedescendant',items[active].id);e.preventDefault();});
+const slot=document.getElementById('slot'),menu=document.getElementById('slotmenu');slot.onclick=()=>{menu.hidden=!menu.hidden;};menu.onclick=e=>{if(e.target.classList.contains('opt')){slot.textContent=e.target.textContent;menu.hidden=true;}};
+</script></body></html>

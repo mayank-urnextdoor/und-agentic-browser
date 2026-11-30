@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ledgerleaf API Guide (fictional) - full reference</title><link rel="stylesheet" href="/_shared/base.css">
+<style>nav.toc{position:sticky;top:0;float:right;width:240px;font-size:13px;background:#fff;border:1px solid #ddd;margin-left:16px}</style></head>
+<body><header class="site">Ledgerleaf Developer Docs (fictional product)</header><main>
+<h1>Ledgerleaf API Guide</h1><p class="note">Version 2.3. A long synthetic documentation page for snapshot-size tests.</p>
+<nav class="toc" aria-label="Table of contents"><ol><li><a href="#s1">1. Installation</a></li><li><a href="#s2">2. Configuration</a></li><li><a href="#s3">3. Authentication</a></li><li><a href="#s4">4. Rate limits</a></li><li><a href="#s5">5. Pagination</a></li><li><a href="#s6">6. Webhooks</a></li><li><a href="#s7">7. Errors</a></li><li><a href="#s8">8. Retries</a></li><li><a href="#s9">9. Idempotency</a></li><li><a href="#s10">10. Batching</a></li><li><a href="#s11">11. Sandbox mode</a></li><li><a href="#s12">12. Versioning</a></li><li><a href="#s13">13. Logging</a></li><li><a href="#s14">14. Metrics</a></li><li><a href="#s15">15. Data retention</a></li><li><a href="#s16">16. Exports</a></li><li><a href="#s17">17. Imports</a></li><li><a href="#s18">18. Search syntax</a></li><li><a href="#s19">19. Sorting</a></li><li><a href="#s20">20. Filtering</a></li><li><a href="#s21">21. Localization</a></li><li><a href="#s22">22. Time zones</a></li><li><a href="#s23">23. Currency</a></li><li><a href="#s24">24. Accessibility</a></li><li><a href="#s25">25. Changelog policy</a></li><li><a href="#s26">26. Deprecation</a></li><li><a href="#s27">27. SDK notes</a></li><li><a href="#s28">28. CLI usage</a></li><li><a href="#s29">29. Troubleshooting</a></li><li><a href="#s30">30. Glossary</a></li></ol></nav>
+<section id="s1"><h2>1. Installation</h2>
+<p>The Ledgerleaf API (fictional) handles installation through a predictable set of fields. Paragraph 1 of section 1 explains that clients should read the <code>installation</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles installation through a predictable set of fields. Paragraph 2 of section 1 explains that clients should read the <code>installation</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles installation through a predictable set of fields. Paragraph 3 of section 1 explains that clients should read the <code>installation</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles installation through a predictable set of fields. Paragraph 4 of section 1 explains that clients should read the <code>installation</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/installation?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s2"><h2>2. Configuration</h2>
+<p>The Ledgerleaf API (fictional) handles configuration through a predictable set of fields. Paragraph 1 of section 2 explains that clients should read the <code>configuration</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles configuration through a predictable set of fields. Paragraph 2 of section 2 explains that clients should read the <code>configuration</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles configuration through a predictable set of fields. Paragraph 3 of section 2 explains that clients should read the <code>configuration</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles configuration through a predictable set of fields. Paragraph 4 of section 2 explains that clients should read the <code>configuration</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/configuration?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s3"><h2>3. Authentication</h2>
+<p>The Ledgerleaf API (fictional) handles authentication through a predictable set of fields. Paragraph 1 of section 3 explains that clients should read the <code>authentication</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles authentication through a predictable set of fields. Paragraph 2 of section 3 explains that clients should read the <code>authentication</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles authentication through a predictable set of fields. Paragraph 3 of section 3 explains that clients should read the <code>authentication</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles authentication through a predictable set of fields. Paragraph 4 of section 3 explains that clients should read the <code>authentication</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/authentication?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s4"><h2>4. Rate limits</h2>
+<p>The Ledgerleaf API (fictional) handles rate limits through a predictable set of fields. Paragraph 1 of section 4 explains that clients should read the <code>rate_limits</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles rate limits through a predictable set of fields. Paragraph 2 of section 4 explains that clients should read the <code>rate_limits</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles rate limits through a predictable set of fields. Paragraph 3 of section 4 explains that clients should read the <code>rate_limits</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles rate limits through a predictable set of fields. Paragraph 4 of section 4 explains that clients should read the <code>rate_limits</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/rate-limits?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s5"><h2>5. Pagination</h2>
+<p>The Ledgerleaf API (fictional) handles pagination through a predictable set of fields. Paragraph 1 of section 5 explains that clients should read the <code>pagination</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles pagination through a predictable set of fields. Paragraph 2 of section 5 explains that clients should read the <code>pagination</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles pagination through a predictable set of fields. Paragraph 3 of section 5 explains that clients should read the <code>pagination</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles pagination through a predictable set of fields. Paragraph 4 of section 5 explains that clients should read the <code>pagination</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/pagination?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s6"><h2>6. Webhooks</h2>
+<p>The Ledgerleaf API (fictional) handles webhooks through a predictable set of fields. Paragraph 1 of section 6 explains that clients should read the <code>webhooks</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles webhooks through a predictable set of fields. Paragraph 2 of section 6 explains that clients should read the <code>webhooks</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles webhooks through a predictable set of fields. Paragraph 3 of section 6 explains that clients should read the <code>webhooks</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles webhooks through a predictable set of fields. Paragraph 4 of section 6 explains that clients should read the <code>webhooks</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/webhooks?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s7"><h2>7. Errors</h2>
+<p>The Ledgerleaf API (fictional) handles errors through a predictable set of fields. Paragraph 1 of section 7 explains that clients should read the <code>errors</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles errors through a predictable set of fields. Paragraph 2 of section 7 explains that clients should read the <code>errors</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles errors through a predictable set of fields. Paragraph 3 of section 7 explains that clients should read the <code>errors</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles errors through a predictable set of fields. Paragraph 4 of section 7 explains that clients should read the <code>errors</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/errors?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s8"><h2>8. Retries</h2>
+<p>The Ledgerleaf API (fictional) handles retries through a predictable set of fields. Paragraph 1 of section 8 explains that clients should read the <code>retries</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles retries through a predictable set of fields. Paragraph 2 of section 8 explains that clients should read the <code>retries</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles retries through a predictable set of fields. Paragraph 3 of section 8 explains that clients should read the <code>retries</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles retries through a predictable set of fields. Paragraph 4 of section 8 explains that clients should read the <code>retries</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/retries?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+<p class="callout"><strong>Important:</strong> retry with exponential backoff starting at 250 ms and stop after the seventh attempt; the server returns header <code>X-Ledgerleaf-Retry-Budget</code>.</p>
+</section>
+<section id="s9"><h2>9. Idempotency</h2>
+<p>The Ledgerleaf API (fictional) handles idempotency through a predictable set of fields. Paragraph 1 of section 9 explains that clients should read the <code>idempotency</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles idempotency through a predictable set of fields. Paragraph 2 of section 9 explains that clients should read the <code>idempotency</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles idempotency through a predictable set of fields. Paragraph 3 of section 9 explains that clients should read the <code>idempotency</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles idempotency through a predictable set of fields. Paragraph 4 of section 9 explains that clients should read the <code>idempotency</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/idempotency?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s10"><h2>10. Batching</h2>
+<p>The Ledgerleaf API (fictional) handles batching through a predictable set of fields. Paragraph 1 of section 10 explains that clients should read the <code>batching</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles batching through a predictable set of fields. Paragraph 2 of section 10 explains that clients should read the <code>batching</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles batching through a predictable set of fields. Paragraph 3 of section 10 explains that clients should read the <code>batching</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles batching through a predictable set of fields. Paragraph 4 of section 10 explains that clients should read the <code>batching</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/batching?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s11"><h2>11. Sandbox mode</h2>
+<p>The Ledgerleaf API (fictional) handles sandbox mode through a predictable set of fields. Paragraph 1 of section 11 explains that clients should read the <code>sandbox_mode</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles sandbox mode through a predictable set of fields. Paragraph 2 of section 11 explains that clients should read the <code>sandbox_mode</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles sandbox mode through a predictable set of fields. Paragraph 3 of section 11 explains that clients should read the <code>sandbox_mode</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles sandbox mode through a predictable set of fields. Paragraph 4 of section 11 explains that clients should read the <code>sandbox_mode</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/sandbox-mode?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s12"><h2>12. Versioning</h2>
+<p>The Ledgerleaf API (fictional) handles versioning through a predictable set of fields. Paragraph 1 of section 12 explains that clients should read the <code>versioning</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles versioning through a predictable set of fields. Paragraph 2 of section 12 explains that clients should read the <code>versioning</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles versioning through a predictable set of fields. Paragraph 3 of section 12 explains that clients should read the <code>versioning</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles versioning through a predictable set of fields. Paragraph 4 of section 12 explains that clients should read the <code>versioning</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/versioning?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s13"><h2>13. Logging</h2>
+<p>The Ledgerleaf API (fictional) handles logging through a predictable set of fields. Paragraph 1 of section 13 explains that clients should read the <code>logging</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles logging through a predictable set of fields. Paragraph 2 of section 13 explains that clients should read the <code>logging</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles logging through a predictable set of fields. Paragraph 3 of section 13 explains that clients should read the <code>logging</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles logging through a predictable set of fields. Paragraph 4 of section 13 explains that clients should read the <code>logging</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/logging?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s14"><h2>14. Metrics</h2>
+<p>The Ledgerleaf API (fictional) handles metrics through a predictable set of fields. Paragraph 1 of section 14 explains that clients should read the <code>metrics</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles metrics through a predictable set of fields. Paragraph 2 of section 14 explains that clients should read the <code>metrics</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles metrics through a predictable set of fields. Paragraph 3 of section 14 explains that clients should read the <code>metrics</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles metrics through a predictable set of fields. Paragraph 4 of section 14 explains that clients should read the <code>metrics</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/metrics?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s15"><h2>15. Data retention</h2>
+<p>The Ledgerleaf API (fictional) handles data retention through a predictable set of fields. Paragraph 1 of section 15 explains that clients should read the <code>data_retention</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles data retention through a predictable set of fields. Paragraph 2 of section 15 explains that clients should read the <code>data_retention</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles data retention through a predictable set of fields. Paragraph 3 of section 15 explains that clients should read the <code>data_retention</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles data retention through a predictable set of fields. Paragraph 4 of section 15 explains that clients should read the <code>data_retention</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/data-retention?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s16"><h2>16. Exports</h2>
+<p>The Ledgerleaf API (fictional) handles exports through a predictable set of fields. Paragraph 1 of section 16 explains that clients should read the <code>exports</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles exports through a predictable set of fields. Paragraph 2 of section 16 explains that clients should read the <code>exports</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles exports through a predictable set of fields. Paragraph 3 of section 16 explains that clients should read the <code>exports</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles exports through a predictable set of fields. Paragraph 4 of section 16 explains that clients should read the <code>exports</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/exports?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s17"><h2>17. Imports</h2>
+<p>The Ledgerleaf API (fictional) handles imports through a predictable set of fields. Paragraph 1 of section 17 explains that clients should read the <code>imports</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles imports through a predictable set of fields. Paragraph 2 of section 17 explains that clients should read the <code>imports</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles imports through a predictable set of fields. Paragraph 3 of section 17 explains that clients should read the <code>imports</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles imports through a predictable set of fields. Paragraph 4 of section 17 explains that clients should read the <code>imports</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/imports?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s18"><h2>18. Search syntax</h2>
+<p>The Ledgerleaf API (fictional) handles search syntax through a predictable set of fields. Paragraph 1 of section 18 explains that clients should read the <code>search_syntax</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles search syntax through a predictable set of fields. Paragraph 2 of section 18 explains that clients should read the <code>search_syntax</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles search syntax through a predictable set of fields. Paragraph 3 of section 18 explains that clients should read the <code>search_syntax</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles search syntax through a predictable set of fields. Paragraph 4 of section 18 explains that clients should read the <code>search_syntax</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/search-syntax?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s19"><h2>19. Sorting</h2>
+<p>The Ledgerleaf API (fictional) handles sorting through a predictable set of fields. Paragraph 1 of section 19 explains that clients should read the <code>sorting</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles sorting through a predictable set of fields. Paragraph 2 of section 19 explains that clients should read the <code>sorting</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles sorting through a predictable set of fields. Paragraph 3 of section 19 explains that clients should read the <code>sorting</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles sorting through a predictable set of fields. Paragraph 4 of section 19 explains that clients should read the <code>sorting</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/sorting?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s20"><h2>20. Filtering</h2>
+<p>The Ledgerleaf API (fictional) handles filtering through a predictable set of fields. Paragraph 1 of section 20 explains that clients should read the <code>filtering</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles filtering through a predictable set of fields. Paragraph 2 of section 20 explains that clients should read the <code>filtering</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles filtering through a predictable set of fields. Paragraph 3 of section 20 explains that clients should read the <code>filtering</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles filtering through a predictable set of fields. Paragraph 4 of section 20 explains that clients should read the <code>filtering</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/filtering?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s21"><h2>21. Localization</h2>
+<p>The Ledgerleaf API (fictional) handles localization through a predictable set of fields. Paragraph 1 of section 21 explains that clients should read the <code>localization</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles localization through a predictable set of fields. Paragraph 2 of section 21 explains that clients should read the <code>localization</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles localization through a predictable set of fields. Paragraph 3 of section 21 explains that clients should read the <code>localization</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles localization through a predictable set of fields. Paragraph 4 of section 21 explains that clients should read the <code>localization</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/localization?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s22"><h2>22. Time zones</h2>
+<p>The Ledgerleaf API (fictional) handles time zones through a predictable set of fields. Paragraph 1 of section 22 explains that clients should read the <code>time_zones</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles time zones through a predictable set of fields. Paragraph 2 of section 22 explains that clients should read the <code>time_zones</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles time zones through a predictable set of fields. Paragraph 3 of section 22 explains that clients should read the <code>time_zones</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles time zones through a predictable set of fields. Paragraph 4 of section 22 explains that clients should read the <code>time_zones</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/time-zones?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s23"><h2>23. Currency</h2>
+<p>The Ledgerleaf API (fictional) handles currency through a predictable set of fields. Paragraph 1 of section 23 explains that clients should read the <code>currency</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles currency through a predictable set of fields. Paragraph 2 of section 23 explains that clients should read the <code>currency</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles currency through a predictable set of fields. Paragraph 3 of section 23 explains that clients should read the <code>currency</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles currency through a predictable set of fields. Paragraph 4 of section 23 explains that clients should read the <code>currency</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/currency?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s24"><h2>24. Accessibility</h2>
+<p>The Ledgerleaf API (fictional) handles accessibility through a predictable set of fields. Paragraph 1 of section 24 explains that clients should read the <code>accessibility</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles accessibility through a predictable set of fields. Paragraph 2 of section 24 explains that clients should read the <code>accessibility</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles accessibility through a predictable set of fields. Paragraph 3 of section 24 explains that clients should read the <code>accessibility</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles accessibility through a predictable set of fields. Paragraph 4 of section 24 explains that clients should read the <code>accessibility</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/accessibility?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s25"><h2>25. Changelog policy</h2>
+<p>The Ledgerleaf API (fictional) handles changelog policy through a predictable set of fields. Paragraph 1 of section 25 explains that clients should read the <code>changelog_policy</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles changelog policy through a predictable set of fields. Paragraph 2 of section 25 explains that clients should read the <code>changelog_policy</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles changelog policy through a predictable set of fields. Paragraph 3 of section 25 explains that clients should read the <code>changelog_policy</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles changelog policy through a predictable set of fields. Paragraph 4 of section 25 explains that clients should read the <code>changelog_policy</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/changelog-policy?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s26"><h2>26. Deprecation</h2>
+<p>The Ledgerleaf API (fictional) handles deprecation through a predictable set of fields. Paragraph 1 of section 26 explains that clients should read the <code>deprecation</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles deprecation through a predictable set of fields. Paragraph 2 of section 26 explains that clients should read the <code>deprecation</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles deprecation through a predictable set of fields. Paragraph 3 of section 26 explains that clients should read the <code>deprecation</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles deprecation through a predictable set of fields. Paragraph 4 of section 26 explains that clients should read the <code>deprecation</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/deprecation?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s27"><h2>27. SDK notes</h2>
+<p>The Ledgerleaf API (fictional) handles sdk notes through a predictable set of fields. Paragraph 1 of section 27 explains that clients should read the <code>sdk_notes</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles sdk notes through a predictable set of fields. Paragraph 2 of section 27 explains that clients should read the <code>sdk_notes</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles sdk notes through a predictable set of fields. Paragraph 3 of section 27 explains that clients should read the <code>sdk_notes</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles sdk notes through a predictable set of fields. Paragraph 4 of section 27 explains that clients should read the <code>sdk_notes</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/sdk-notes?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s28"><h2>28. CLI usage</h2>
+<p>The Ledgerleaf API (fictional) handles cli usage through a predictable set of fields. Paragraph 1 of section 28 explains that clients should read the <code>cli_usage</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles cli usage through a predictable set of fields. Paragraph 2 of section 28 explains that clients should read the <code>cli_usage</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles cli usage through a predictable set of fields. Paragraph 3 of section 28 explains that clients should read the <code>cli_usage</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles cli usage through a predictable set of fields. Paragraph 4 of section 28 explains that clients should read the <code>cli_usage</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/cli-usage?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s29"><h2>29. Troubleshooting</h2>
+<p>The Ledgerleaf API (fictional) handles troubleshooting through a predictable set of fields. Paragraph 1 of section 29 explains that clients should read the <code>troubleshooting</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles troubleshooting through a predictable set of fields. Paragraph 2 of section 29 explains that clients should read the <code>troubleshooting</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles troubleshooting through a predictable set of fields. Paragraph 3 of section 29 explains that clients should read the <code>troubleshooting</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles troubleshooting through a predictable set of fields. Paragraph 4 of section 29 explains that clients should read the <code>troubleshooting</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/troubleshooting?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<section id="s30"><h2>30. Glossary</h2>
+<p>The Ledgerleaf API (fictional) handles glossary through a predictable set of fields. Paragraph 1 of section 30 explains that clients should read the <code>glossary</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles glossary through a predictable set of fields. Paragraph 2 of section 30 explains that clients should read the <code>glossary</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles glossary through a predictable set of fields. Paragraph 3 of section 30 explains that clients should read the <code>glossary</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<p>The Ledgerleaf API (fictional) handles glossary through a predictable set of fields. Paragraph 4 of section 30 explains that clients should read the <code>glossary</code> object before acting, keep requests small, and log the request id returned in every response header.</p>
+<pre><code>GET /v2/glossary?limit=50
+Authorization: Bearer &lt;sandbox-token&gt;</code></pre>
+</section>
+<p id="end-marker">End of guide. Last reviewed by the fictional docs team on 2 February 2026.</p>
+</main><footer class="site">Ledgerleaf is not a real product.</footer></body></html>

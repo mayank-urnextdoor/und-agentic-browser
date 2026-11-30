@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marigold Lantern Works - Shop (fictional store)</title><link rel="stylesheet" href="/_shared/base.css">
+<style>.layout{display:grid;grid-template-columns:200px 1fr;gap:16px}.card .price{font-weight:600}.card[hidden]{display:none}</style></head>
+<body><header class="site">Marigold Lantern Works (fictional shop, no real orders)</header>
+<main><h1>Lanterns and lamps</h1>
+<div class="layout">
+<form id="filters" aria-label="Filters">
+  <fieldset><legend>Material</legend>
+  <label><input type="checkbox" name="mat" value="brass" checked> Brass</label>
+  <label><input type="checkbox" name="mat" value="clay" checked> Clay</label>
+  <label><input type="checkbox" name="mat" value="bamboo" checked> Bamboo</label></fieldset>
+  <label for="maxprice">Max price (INR)</label>
+  <input id="maxprice" type="range" min="100" max="3000" step="100" value="3000">
+  <output id="maxout" for="maxprice">3000</output>
+  <label for="sort">Sort</label>
+  <select id="sort"><option value="pop">Popular</option><option value="lo">Price: low to high</option><option value="hi">Price: high to low</option></select>
+  <label><input type="checkbox" id="instock"> In stock only</label>
+</form>
+<section aria-label="Products"><p id="count" aria-live="polite">12 products</p><div class="grid" id="grid">
+<article class="card" data-mat="brass" data-price="1850" data-stock="1"><h2>Kesari Hurricane Lantern</h2><p class="price">&#8377;1,850</p><p>Brass, 30 cm, glass chimney.</p><button>Add to cart</button></article>
+<article class="card" data-mat="brass" data-price="2400" data-stock="0"><h2>Grand Durbar Lamp</h2><p class="price">&#8377;2,400</p><p>Brass, 45 cm. Out of stock.</p><button disabled>Notify me</button></article>
+<article class="card" data-mat="clay" data-price="180" data-stock="1"><h2>Twelve Diya Set</h2><p class="price">&#8377;180</p><p>Hand-pressed clay.</p><button>Add to cart</button></article>
+<article class="card" data-mat="clay" data-price="320" data-stock="1"><h2>Peacock Diya Stand</h2><p class="price">&#8377;320</p><p>Clay, painted.</p><button>Add to cart</button></article>
+<article class="card" data-mat="bamboo" data-price="650" data-stock="1"><h2>Riverbank Bamboo Lantern</h2><p class="price">&#8377;650</p><p>Woven bamboo, paper lining.</p><button>Add to cart</button></article>
+<article class="card" data-mat="bamboo" data-price="900" data-stock="0"><h2>Tall Bamboo Floor Lamp</h2><p class="price">&#8377;900</p><p>Out of stock.</p><button disabled>Notify me</button></article>
+<article class="card" data-mat="brass" data-price="1200" data-stock="1"><h2>Pocket Brass Lamp</h2><p class="price">&#8377;1,200</p><p>Brass, 12 cm.</p><button>Add to cart</button></article>
+<article class="card" data-mat="clay" data-price="140" data-stock="1"><h2>Plain Diya Trio</h2><p class="price">&#8377;140</p><p>Unpainted clay.</p><button>Add to cart</button></article>
+<article class="card" data-mat="brass" data-price="2950" data-stock="1"><h2>Temple Bell Lantern</h2><p class="price">&#8377;2,950</p><p>Brass with bell.</p><button>Add to cart</button></article>
+<article class="card" data-mat="bamboo" data-price="480" data-stock="1"><h2>Mini Bamboo Cage Lamp</h2><p class="price">&#8377;480</p><p>Bamboo, LED insert.</p><button>Add to cart</button></article>
+<article class="card" data-mat="clay" data-price="560" data-stock="0"><h2>Terracotta Hanging Lamp</h2><p class="price">&#8377;560</p><p>Out of stock.</p><button disabled>Notify me</button></article>
+<article class="card" data-mat="brass" data-price="760" data-stock="1"><h2>Brass Wick Trimmer Set</h2><p class="price">&#8377;760</p><p>Accessory.</p><button>Add to cart</button></article>
+</div></section></div></main>
+<script>
+const f=document.getElementById('filters'),grid=document.getElementById('grid'),count=document.getElementById('count');
+function apply(){const mats=[...f.querySelectorAll('input[name=mat]:checked')].map(i=>i.value);
+const max=+document.getElementById('maxprice').value;document.getElementById('maxout').textContent=max;
+const stock=document.getElementById('instock').checked;const sort=document.getElementById('sort').value;
+const cards=[...grid.children];let n=0;for(const c of cards){const ok=mats.includes(c.dataset.mat)&&+c.dataset.price<=max&&(!stock||c.dataset.stock==='1');c.hidden=!ok;if(ok)n++;}
+if(sort!=='pop'){cards.sort((a,b)=>(sort==='lo'?1:-1)*(a.dataset.price-b.dataset.price)).forEach(c=>grid.appendChild(c));}
+count.textContent=n+' products';}
+f.addEventListener('input',apply);
+</script></body></html>

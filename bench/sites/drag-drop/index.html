@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Prioritise chores (fictional)</title><link rel="stylesheet" href="/_shared/base.css">
+<style>#list li{border:1px solid #bbb;background:#fff;margin:4px 0;padding:8px;list-style:none;cursor:grab}#list li.over{border-color:#2b4a3a;border-width:2px}</style></head>
+<body><header class="site">Co-op chore board (fictional)</header>
+<main><h1>Prioritise this week's chores</h1>
+<p>Drag to reorder. Keyboard users: focus an item and press Alt+ArrowUp or Alt+ArrowDown.</p>
+<ol id="list" aria-label="Chores in priority order">
+<li draggable="true" tabindex="0">Water the seedling trays</li>
+<li draggable="true" tabindex="0">Sort the bean seeds</li>
+<li draggable="true" tabindex="0">Repair the shade net</li>
+<li draggable="true" tabindex="0">Label the storage jars</li>
+<li draggable="true" tabindex="0">Sweep the drying floor</li>
+</ol>
+<p>Current top chore: <output id="top">Water the seedling trays</output></p>
+</main>
+<script>
+const list=document.getElementById('list');let dragged=null;
+const upd=()=>{document.getElementById('top').textContent=list.firstElementChild.textContent;};
+list.addEventListener('dragstart',e=>{dragged=e.target;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',e.target.textContent);});
+list.addEventListener('dragover',e=>{e.preventDefault();const li=e.target.closest('li');[...list.children].forEach(c=>c.classList.toggle('over',c===li));});
+list.addEventListener('drop',e=>{e.preventDefault();const li=e.target.closest('li');if(li&&dragged&&li!==dragged){const r=li.getBoundingClientRect();list.insertBefore(dragged,e.clientY>r.top+r.height/2?li.nextSibling:li);}[...list.children].forEach(c=>c.classList.remove('over'));upd();});
+list.addEventListener('keydown',e=>{const li=e.target.closest('li');if(!li||!e.altKey)return;if(e.key==='ArrowUp'&&li.previousElementSibling){list.insertBefore(li,li.previousElementSibling);}else if(e.key==='ArrowDown'&&li.nextElementSibling){list.insertBefore(li.nextElementSibling,li);}else return;li.focus();upd();e.preventDefault();});
+</script></body></html>

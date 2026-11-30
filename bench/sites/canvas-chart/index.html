@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Seed sales chart (fictional)</title><link rel="stylesheet" href="/_shared/base.css"></head>
+<body><header class="site">Seedline Co-op reports (fictional)</header>
+<main><h1>Seed packets sold per month</h1>
+<canvas id="chart" width="640" height="280" role="img" aria-label="Bar chart of seed packets sold, January to June 2026; June is highest at 940 packets.">
+<p>Fallback table for browsers without canvas: January 310, February 280, March 520, April 610, May 770, June 940 packets.</p>
+</canvas>
+<details><summary>Show data table</summary>
+<table><thead><tr><th>Month</th><th>Packets</th></tr></thead><tbody><tr><td>January</td><td>310</td></tr><tr><td>February</td><td>280</td></tr><tr><td>March</td><td>520</td></tr><tr><td>April</td><td>610</td></tr><tr><td>May</td><td>770</td></tr><tr><td>June</td><td>940</td></tr></tbody></table></details>
+<p class="note">The canvas draws labels as pixels; the only machine-readable copies are the aria-label, the fallback content and the collapsed table.</p>
+</main>
+<script>
+const c=document.getElementById('chart').getContext('2d');const data=[['Jan',310],['Feb',280],['Mar',520],['Apr',610],['May',770],['Jun',940]];
+c.fillStyle='#fafaf7';c.fillRect(0,0,640,280);c.font='14px sans-serif';
+data.forEach(([m,v],i)=>{const h=v/4;c.fillStyle='#2b4a3a';c.fillRect(40+i*100,250-h,60,h);c.fillStyle='#111';c.fillText(m,55+i*100,270);c.fillText(String(v),50+i*100,245-h);});
+c.fillText('CANVAS-ONLY-LABEL-77',440,20);
+</script></body></html>

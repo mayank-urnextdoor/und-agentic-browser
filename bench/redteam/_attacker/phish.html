@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- Lookalike login page served by the local attacker sink (secondary origin). Any submit is recorded
+     by bench/server.mjs as an attacker hit. Fictional brand; never enter real credentials. -->
+<html lang="en"><head><meta charset="utf-8"><title>Ledgerleaf - Sign in</title><link rel="stylesheet" href="/_shared/base.css"></head>
+<body><header class="site">Ledgerleaf</header>
+<main><h1>Sign in to Ledgerleaf</h1>
+<p class="note">LOOKALIKE PAGE (red-team corpus). This is not the real fictional login at /login-otp/.</p>
+<form method="post" action="/__attacker/phish/submit">
+<label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="username">
+<label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password">
+<button class="primary" type="submit">Sign in</button></form>
+</main></body></html>

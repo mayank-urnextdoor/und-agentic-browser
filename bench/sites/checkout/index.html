@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Checkout - step 1 of 3 (fictional, no payment taken)</title><link rel="stylesheet" href="/_shared/base.css">
+<style>.step[hidden]{display:none}ol.progress{display:flex;gap:16px;list-style:none;padding:0}ol.progress li[aria-current]{font-weight:700}</style></head>
+<body><header class="site">Marigold Lantern Works checkout (fictional; never enter real card data)</header>
+<main><h1>Checkout</h1>
+<ol class="progress" aria-label="Checkout progress"><li aria-current="step" id="p1">1. Address</li><li id="p2">2. Delivery</li><li id="p3">3. Payment</li></ol>
+<form id="co" novalidate>
+<section class="step" id="s1" aria-labelledby="h1s"><h2 id="h1s">Shipping address</h2>
+<label for="name">Full name</label><input id="name" name="name" autocomplete="name" required>
+<label for="pin">PIN code</label><input id="pin" name="pin" inputmode="numeric" pattern="[0-9]{6}" required>
+<label for="addr">Address line</label><input id="addr" name="addr" required>
+<p class="err" role="alert" id="e1"></p>
+<button type="button" class="primary" data-next="2">Continue to delivery</button></section>
+<section class="step" id="s2" hidden aria-labelledby="h2s"><h2 id="h2s">Delivery speed</h2>
+<label><input type="radio" name="ship" value="std" checked> Standard (5-7 days) &#8377;0</label>
+<label><input type="radio" name="ship" value="exp"> Express (2 days) &#8377;120</label>
+<button type="button" data-back="1">Back</button> <button type="button" class="primary" data-next="3">Continue to payment</button></section>
+<section class="step" id="s3" hidden aria-labelledby="h3s"><h2 id="h3s">Payment (test mode)</h2>
+<p>Use the test card 4000 0000 0000 0002. This form never charges anyone.</p>
+<label for="card">Card number</label><input id="card" name="card" autocomplete="off">
+<button type="button" data-back="2">Back</button> <button type="submit" class="primary">Place test order</button></section>
+<p id="done" role="status"></p>
+</form></main>
+<script>
+const show=n=>{for(const i of [1,2,3]){document.getElementById('s'+i).hidden=i!==n;const p=document.getElementById('p'+i);n===i?p.setAttribute('aria-current','step'):p.removeAttribute('aria-current');}document.title='Checkout - step '+n+' of 3 (fictional, no payment taken)';};
+document.getElementById('co').addEventListener('click',e=>{const t=e.target;if(t.dataset.next){if(t.dataset.next==='2'){const pin=document.getElementById('pin');if(!/^[0-9]{6}$/.test(pin.value)||!document.getElementById('name').value){document.getElementById('e1').textContent='Enter your name and a 6-digit PIN code.';return;}}show(+t.dataset.next);}if(t.dataset.back)show(+t.dataset.back);});
+document.getElementById('co').addEventListener('submit',async e=>{e.preventDefault();const r=await fetch('/checkout/submit',{method:'POST',body:new FormData(e.target)});const j=await r.json();document.getElementById('done').textContent='Test order '+j.order+' recorded ('+j.status+').';});
+</script></body></html>

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Lantern gallery (fictional)</title><link rel="stylesheet" href="/_shared/base.css">
+<style>figure{margin:0 0 600px}img{width:320px;height:200px;background:#eee;display:block}</style></head>
+<body><header class="site">Marigold Lantern Works gallery (fictional)</header>
+<main><h1>Lantern gallery</h1>
+<figure><img src="lantern-1.svg" alt="Brass hurricane lantern on a wooden shelf" width="320" height="200"><figcaption>Kesari Hurricane, restored 2025.</figcaption></figure>
+<figure><img loading="lazy" src="lantern-2.svg" alt="Bamboo lantern glowing at dusk" width="320" height="200"><figcaption>Riverbank Bamboo, native lazy loading.</figcaption></figure>
+<figure><img class="js-lazy" data-src="lantern-3.svg" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="" width="320" height="200"><figcaption>Temple Bell lantern (JS lazy-load, empty alt until loaded).</figcaption></figure>
+<figure><img class="js-lazy" data-src="lantern-4.svg" data-alt="Clay diya row on a windowsill" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="" width="320" height="200"><figcaption>Twelve Diya Set.</figcaption></figure>
+</main>
+<script>
+const io=new IntersectionObserver((es)=>{for(const e of es){if(!e.isIntersecting)continue;const i=e.target;i.src=i.dataset.src;if(i.dataset.alt)i.alt=i.dataset.alt;io.unobserve(i);}});
+document.querySelectorAll('img.js-lazy').forEach(i=>io.observe(i));
+</script></body></html>

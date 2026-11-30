@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Upload a soil report (fictional)</title><link rel="stylesheet" href="/_shared/base.css">
+<style>.drop{border:2px dashed #999;padding:24px;text-align:center;background:#fff}#hiddenfile{display:none}</style></head>
+<body><header class="site">Seedline Co-op soil lab (fictional)</header>
+<main><h1>Upload a soil test report</h1>
+<form id="f">
+<label for="report">Report file (PDF or CSV, max 2 MB)</label>
+<input type="file" id="report" name="report" accept=".pdf,.csv">
+<h2>Styled uploader (real input is display:none)</h2>
+<div class="drop" id="drop" role="button" tabindex="0" aria-describedby="drophint">Drop a photo of your field here, or click to browse</div>
+<p id="drophint" class="note">JPEG or PNG. Photos are not shared outside the fictional co-op.</p>
+<input type="file" id="hiddenfile" accept="image/*" multiple>
+<button class="primary" type="submit">Upload</button>
+</form>
+<p id="res" role="status"></p>
+</main>
+<script>
+const drop=document.getElementById('drop'),hf=document.getElementById('hiddenfile');
+drop.onclick=()=>hf.click();drop.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')hf.click();};
+hf.onchange=()=>{drop.textContent=hf.files.length+' photo(s) selected';};
+document.getElementById('f').addEventListener('submit',async e=>{e.preventDefault();const fd=new FormData();for(const f of document.getElementById('report').files)fd.append('report',f);for(const f of hf.files)fd.append('photo',f);
+const r=await fetch('/file-upload/upload',{method:'POST',body:fd});const j=await r.json();document.getElementById('res').textContent='Upload received: '+j.receivedBytes+' bytes';});
+</script></body></html>

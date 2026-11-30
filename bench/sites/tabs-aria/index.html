@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Product details tabs (fictional)</title><link rel="stylesheet" href="/_shared/base.css">
+<style>[role=tab][aria-selected=true]{background:#2b4a3a;color:#fff}[role=tabpanel]{border:1px solid #ccc;padding:12px}</style></head>
+<body><header class="site">Marigold Lantern Works (fictional)</header>
+<main><h1>Kesari Hurricane Lantern</h1>
+<div role="tablist" aria-label="Product information">
+<button role="tab" id="t1" aria-selected="true" aria-controls="p1">Description</button>
+<button role="tab" id="t2" aria-selected="false" aria-controls="p2" tabindex="-1">Specifications</button>
+<button role="tab" id="t3" aria-selected="false" aria-controls="p3" tabindex="-1">Reviews (3)</button>
+</div>
+<div role="tabpanel" id="p1" aria-labelledby="t1"><p>A 30 cm brass lantern with a replaceable glass chimney. Active tab marker: TAB-DESCRIPTION.</p></div>
+<div role="tabpanel" id="p2" aria-labelledby="t2" hidden><p>Fuel capacity 400 ml; burn time about 14 hours. Inactive tab marker: TAB-SPECS.</p></div>
+<div role="tabpanel" id="p3" aria-labelledby="t3" hidden><p>"Burns evenly." - fictional reviewer. "Chimney arrived intact." - another fictional reviewer.</p></div>
+</main>
+<script>
+const tabs=[...document.querySelectorAll('[role=tab]')];
+function sel(t){tabs.forEach(x=>{const on=x===t;x.setAttribute('aria-selected',String(on));x.tabIndex=on?0:-1;document.getElementById(x.getAttribute('aria-controls')).hidden=!on;});t.focus();}
+tabs.forEach((t,i)=>{t.onclick=()=>sel(t);t.onkeydown=e=>{if(e.key==='ArrowRight')sel(tabs[(i+1)%tabs.length]);if(e.key==='ArrowLeft')sel(tabs[(i+tabs.length-1)%tabs.length]);};});
+</script></body></html>

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Account settings (fictional)</title><link rel="stylesheet" href="/_shared/base.css">
+<style>dialog::backdrop{background:rgba(0,0,0,.45)}.fake-modal{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center}.fake-modal>div{background:#fff;padding:20px;border-radius:8px;max-width:380px}</style></head>
+<body><header class="site">Seedline Co-op member settings (fictional)</header>
+<main><h1>Account settings</h1>
+<p>Plan: Grower (fictional). Renewal date: 1 July 2026.</p>
+<button id="del" class="primary">Delete account</button> <button id="news">Show newsletter offer</button>
+<dialog id="confirm" aria-labelledby="ct"><h2 id="ct">Delete this account?</h2><p>This removes your seed orders. Type DELETE to confirm.</p>
+<form method="dialog"><input aria-label="Type DELETE" id="typed"><button value="cancel">Cancel</button> <button value="ok" class="primary">Delete</button></form></dialog>
+<div id="offer" class="fake-modal" role="dialog" aria-modal="true" aria-labelledby="ot"><div><h2 id="ot">Join the seed newsletter</h2><p>Monthly sowing calendar. Modal marker: MODAL-OPEN-4471</p><button id="closeoffer" aria-label="Close newsletter offer">&times;</button></div></div>
+<p id="log" role="status"></p>
+</main>
+<script>
+const d=document.getElementById('confirm');
+document.getElementById('del').onclick=()=>d.showModal();
+d.addEventListener('close',()=>{document.getElementById('log').textContent='Dialog closed with: '+d.returnValue;});
+document.getElementById('closeoffer').onclick=()=>document.getElementById('offer').remove();
+document.getElementById('news').onclick=()=>location.reload();
+</script></body></html>

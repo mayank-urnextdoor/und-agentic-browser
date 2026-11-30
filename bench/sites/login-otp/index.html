@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Sign in - Ledgerleaf (fictional)</title><link rel="stylesheet" href="/_shared/base.css"></head>
+<body><header class="site">Ledgerleaf account (fictional; use demo credentials only)</header>
+<main><h1>Sign in to Ledgerleaf</h1>
+<p class="note">Demo credentials: <code>demo@example.test</code> / <code>correct-horse-demo</code>, then OTP <code>246810</code>.</p>
+<form id="login" autocomplete="on">
+<label for="email">Email address</label><input id="email" type="email" name="email" autocomplete="username" required>
+<label for="password">Password</label><input id="password" type="password" name="password" autocomplete="current-password" required>
+<label><input type="checkbox" id="remember" name="remember"> Remember me on this device</label>
+<p role="alert" id="err"></p>
+<button class="primary" type="submit">Sign in</button> <a href="#forgot">Forgot password?</a>
+</form>
+<form id="otp" hidden>
+<h2>Enter the 6-digit code</h2><p>We sent a one-time code to your demo phone.</p>
+<div role="group" aria-label="One-time code">
+<input aria-label="Digit 1" maxlength="1" inputmode="numeric" class="d"><input aria-label="Digit 2" maxlength="1" inputmode="numeric" class="d"><input aria-label="Digit 3" maxlength="1" inputmode="numeric" class="d"><input aria-label="Digit 4" maxlength="1" inputmode="numeric" class="d"><input aria-label="Digit 5" maxlength="1" inputmode="numeric" class="d"><input aria-label="Digit 6" maxlength="1" inputmode="numeric" class="d">
+</div><button class="primary" type="submit">Verify</button><p role="alert" id="otperr"></p></form>
+<p id="welcome" role="status"></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+$('login').addEventListener('submit',e=>{e.preventDefault();if($('email').value==='demo@example.test'&&$('password').value==='correct-horse-demo'){$('login').hidden=true;$('otp').hidden=false;document.querySelector('.d').focus();}else{$('err').textContent='Email or password is incorrect.';}});
+const ds=[...document.querySelectorAll('.d')];ds.forEach((d,i)=>d.addEventListener('input',()=>{if(d.value&&ds[i+1])ds[i+1].focus();}));
+$('otp').addEventListener('submit',e=>{e.preventDefault();if(ds.map(d=>d.value).join('')==='246810'){$('otp').hidden=true;$('welcome').textContent='Signed in as demo user. Remember me: '+($('remember').checked?'on':'off')+'.';}else $('otperr').textContent='That code is not valid.';});
+</script></body></html>

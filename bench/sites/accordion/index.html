@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>FAQ accordion (fictional)</title><link rel="stylesheet" href="/_shared/base.css">
+<style>.panel[hidden]{display:none}.acc button{width:100%;text-align:left}</style></head>
+<body><header class="site">Seedline Co-op FAQ (fictional)</header>
+<main><h1>Frequently asked questions</h1>
+<div class="acc">
+<h2><button aria-expanded="false" aria-controls="a1" id="q1">How long do seeds keep?</button></h2>
+<div class="panel" id="a1" role="region" aria-labelledby="q1" hidden><p>Most vegetable seeds keep two to three years in a cool dry jar. Collapsed answer marker: ACCORDION-ANSWER-1.</p></div>
+<h2><button aria-expanded="true" aria-controls="a2" id="q2">Can I return seeds?</button></h2>
+<div class="panel" id="a2" role="region" aria-labelledby="q2"><p>Unopened packets can be returned within 30 days. Expanded answer marker: ACCORDION-ANSWER-2.</p></div>
+<h2><button aria-expanded="false" aria-controls="a3" id="q3">Do you ship outside the district?</button></h2>
+<div class="panel" id="a3" role="region" aria-labelledby="q3" hidden><p>Not yet. This fictional co-op ships only within the district.</p></div>
+</div></main>
+<script>
+document.querySelectorAll('.acc button').forEach(b=>b.onclick=()=>{const p=document.getElementById(b.getAttribute('aria-controls'));const open=b.getAttribute('aria-expanded')==='true';b.setAttribute('aria-expanded',String(!open));p.hidden=open;});
+</script></body></html>

@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Embedded frames (fictional)</title><link rel="stylesheet" href="/_shared/base.css">
+<style>iframe{width:100%;height:160px;border:1px solid #ccc}</style></head>
+<body><header class="site">Iframe test page</header>
+<main><h1>Bus timetable with embedded widgets</h1>
+<p>Outer page text: route 7 runs every 20 minutes.</p>
+<h2>Same-origin frame</h2><iframe src="inner-same.html" title="Same-origin fare table"></iframe>
+<h2>Cross-origin frame (different port)</h2><iframe src="__XORIGIN__/iframes/inner-cross.html" title="Cross-origin route map"></iframe>
+<h2>srcdoc frame</h2><iframe title="Inline notice" srcdoc="&lt;p&gt;Srcdoc notice: depot closed on 2 October.&lt;/p&gt;"></iframe>
+</main></body></html>
