@@ -270,6 +270,20 @@ describe('MCP server: tools and reading (lite)', () => {
 });
 
 describe.skipIf(!hasChromium)('MCP server: interaction (chromium)', () => {
+  // These flows exercise Chromium specifically (shadow DOM, file upload, escalation to a
+  // full browser). With a managed fast engine installed locally (obscura / lightpanda) the
+  // router would escalate to it first, and those engines have documented gaps for exactly
+  // these features (docs/engines.md). Pin the escalation target to Chromium.
+  let prevDisabled: string | undefined;
+  beforeAll(() => {
+    prevDisabled = process.env.UND_DISABLE_ENGINES;
+    process.env.UND_DISABLE_ENGINES = 'obscura,lightpanda';
+  });
+  afterAll(() => {
+    if (prevDisabled === undefined) delete process.env.UND_DISABLE_ENGINES;
+    else process.env.UND_DISABLE_ENGINES = prevDisabled;
+  });
+
   it('click escalates once, reports it, and returns a diff snapshot', { timeout: 180_000 }, async () => {
     const s = await connect();
     try {
