@@ -6,7 +6,7 @@ und routes every navigation to the cheapest engine that renders the page correct
 |---|---|---|---|---|---|---|---|
 | `lite` | 0 | no | no | no | no | in-process HTTP + linkedom | built in |
 | `obscura` | 5 | yes | yes | yes | yes | managed `obscura serve` process, CDP | tested live (Obscura 0.2.7) |
-| `lightpanda` | 6 | yes | no | no | no | managed `lightpanda serve` process, CDP | **untested live** (fake binary only) |
+| `lightpanda` | 6 | yes | no | no | no | managed `lightpanda serve` process, CDP | **untested live** (fake binary only; Linux, macOS, Windows via WSL2 only) |
 | `cdp` | 10 | yes | yes | yes | no | any CDP endpoint you run (`UND_CDP_ENDPOINT`) | built in |
 | `chromium` | 20 | yes | yes | yes | yes | Playwright Chromium | built in |
 
@@ -43,7 +43,7 @@ lightpanda serve --host 127.0.0.1 --port <free port> \
   --user-agent-suffix "und-agentic-browser/<v> (+repo)" [--block-private-networks]
 ```
 
-This is built from Lightpanda's documented CLI (`serve --host --port`, `--block-private-networks`, `--user-agent-suffix`). It is tested only with a fake binary that fronts Chromium. Lightpanda has no native Windows build (WSL2 only) and no CDP auth token, so und binds it to loopback on a random port and opens one CDP connection per session. Readiness is detected by polling `/json/version`. It declares no layout, screenshot or PDF support, so the router escalates for those.
+This is built from Lightpanda's documented CLI (`serve --host --port`, `--block-private-networks`, `--user-agent-suffix`). It is tested only with a fake binary that fronts Chromium: launch plan, private-network flag, readiness polling, one CDP connection per session, isolation, and the read-tier routing (it declares the same `actions` / `file-upload` / `css-hover` / `iframes` gaps as Obscura, so in auto mode it only reads). Lightpanda ships builds for Linux and macOS only; on Windows run und and Lightpanda inside WSL2. It has not been run live on this project's Windows development machine for that reason and no CDP auth token, so und binds it to loopback on a random port and opens one CDP connection per session. Readiness is detected by polling `/json/version`. It declares no layout, screenshot or PDF support, so the router escalates for those.
 
 ### Safety
 

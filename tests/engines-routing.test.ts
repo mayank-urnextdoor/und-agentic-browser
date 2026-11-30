@@ -14,6 +14,7 @@ import { LITE_CAPABILITIES } from '../src/engines/lite.js';
 import { ManagedCdpEngine } from '../src/engines/managed.js';
 import { explainObscuraError, OBSCURA_CAPABILITIES, OBSCURA_GAPS, obscuraBinary, obscuraSpec } from '../src/engines/obscura.js';
 import { EngineCapabilityError } from '../src/errors.js';
+import { LIGHTPANDA_CAPABILITIES, lightpandaFactory } from '../src/engines/lightpanda.js';
 import { hasChromium } from './helpers.js';
 import { Policy } from '../src/policy/policy.js';
 import { Router, RouterMemory, gapReasons } from '../src/router.js';
@@ -105,6 +106,11 @@ describe('router decisions', () => {
     expect(r.gapsOf('obscura')).toContain('actions');
     expect(gapReasons('lite', ['frameset'], sig({ framesets: 1 }))).toEqual(['lite cannot read <frameset> pages']);
     expect(new Router(ENGINES, { engine: 'obscura' }).next('obscura', 'actions')).toBeUndefined();
+    // Lightpanda (untested live, fake-binary covered) is a read tier like Obscura.
+    expect(lightpandaFactory.gaps).toEqual(expect.arrayContaining(['actions', 'file-upload', 'iframes']));
+    const lp = new Router([...ENGINES, { name: 'lightpanda', cost: 6, capabilities: LIGHTPANDA_CAPABILITIES, gaps: lightpandaFactory.gaps }]);
+    expect(lp.next('lightpanda', 'actions')).toBe('cdp');
+    expect(lp.next('lite', 'js')).toBe('obscura');
   });
 
   it('turns raw Obscura failures into clear errors that point to chromium', () => {
