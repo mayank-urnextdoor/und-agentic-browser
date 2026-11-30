@@ -3,6 +3,10 @@
 #
 #   docker build -t und-agentic-browser .
 #   docker run --rm -p 9222:9222 -e UND_SERVE_TOKEN=$(openssl rand -hex 24) und-agentic-browser
+#   docker run --rm -p 8931:8931 -e UND_MCP_TOKEN=$(openssl rand -hex 24) und-agentic-browser mcp --http --host 0.0.0.0
+#
+# tini runs as PID 1: it forwards signals and reaps the Chromium helper processes that would
+# otherwise linger as zombies (Node is not an init process).
 #
 # No secrets are baked in: the serve token comes from the environment at run time.
 
@@ -32,15 +36,18 @@ WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY package.json LICENSE README.md ./
-# Chromium build matching the bundled playwright-core, plus its apt dependencies (needs root).
+# Chromium build matching the bundled playwright-core, plus its apt dependencies, and tini (needs root).
 RUN node node_modules/playwright-core/cli.js install --with-deps chromium \
+ && apt-get install -y --no-install-recommends tini \
  && rm -rf /var/lib/apt/lists/* /root/.npm /tmp/* \
  && groupadd --system und && useradd --system --gid und --create-home --home-dir /home/und und \
  && chmod -R a+rX /ms-playwright
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/und-entrypoint
 COPY docker/healthcheck.mjs /app/docker/healthcheck.mjs
 USER und
-EXPOSE 9222
+# 9222: und serve (CDP). 8931: und mcp --http.
+EXPOSE 9222 8931
+# Mode-aware: /healthz for serve, an HTTP answer from /mcp for mcp --http, nothing to probe otherwise.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["node", "/app/docker/healthcheck.mjs"]
-ENTRYPOINT ["und-entrypoint"]
+ENTRYPOINT ["/usr/bin/tini", "--", "und-entrypoint"]
 CMD ["serve"]
