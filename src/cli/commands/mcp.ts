@@ -72,7 +72,8 @@ Policy:
 
 Snapshots:
   --snapshot-mode full|interactive|viewport   Mode for navigate/snapshot (default full)
-  --snapshot-max-tokens N             Token budget for returned snapshots (default 5000; 0 = unlimited)
+  --snapshot-max-tokens N             Budget for each returned snapshot, header and warnings included
+                                      (default 5000; 0 = unlimited)
   --action-snapshot diff|interactive|full|none   What actions return (default diff)
 
 Optional tools:

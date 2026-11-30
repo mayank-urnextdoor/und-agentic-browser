@@ -94,7 +94,7 @@ und mcp --http [--port 8931] [options]   Streamable HTTP on http://127.0.0.1:<po
 | `--allow-private-network` | off | Allow localhost and private IPs (turns SSRF protection off) |
 | `--confirm auto\|token` | `auto` | `auto`: elicitation if the client supports it, else the live view (with `--live`), else confirm tokens. `token`: always tokens |
 | `--snapshot-mode full\|interactive\|viewport` | `full` | Snapshot mode for navigate and snapshot |
-| `--snapshot-max-tokens N` | `5000` | Budget for returned snapshots (`0` = unlimited); interactive elements are kept first |
+| `--snapshot-max-tokens N` | `5000` | Budget for each returned snapshot as a whole: header, envelope and warnings included (`0` = unlimited); interactive elements are kept first |
 | `--action-snapshot diff\|interactive\|full\|none` | `diff` | What actions return |
 | `--caps pdf,evaluate,upload\|all` | none | Optional tool groups |
 | `--upload-root <dir>` | none | Directories `browser_file_upload` may read (repeatable) |
@@ -112,7 +112,7 @@ The usual environment variables (`UND_ENGINE`, `UND_ALLOW_PRIVATE_NETWORK`, `UND
 
 ## Tools
 
-Refs come from the latest snapshot: `e12` in the main document, `f1e3` inside an iframe. Tools that take a ref accept an optional `element` description, as Playwright MCP does, so clients can switch between the two.
+Refs come from the latest snapshot: `e12` in the main document, `f1e3` inside an iframe. Numbering restarts at `e1` for every new document. Tools that take a ref accept an optional `element` description, as Playwright MCP does, so clients can switch between the two.
 
 | Tool | Arguments | Notes |
 |---|---|---|
@@ -130,7 +130,7 @@ Refs come from the latest snapshot: `e12` in the main document, `f1e3` inside an
 | `browser_scroll` | `direction?`, `amount?`, `ref?` | Waits briefly (up to ~2 s) for lazily loaded content before the diff |
 | `browser_wait_for` | `text?`, `text_gone?`, `time?`, `timeout?` | |
 | `browser_tabs` | `action` (`list\|new\|select\|close`), `id?`, `url?` | Popups the page opens are tabs too; `new` with a URL that fails leaves no tab behind |
-| `browser_extract_markdown` | `max_chars?` | |
+| `browser_extract_markdown` | `max_chars?` | When the page has almost no text, the snapshot's `app-shell` / `page-truncated` warnings are added so an unrendered JavaScript shell is not mistaken for an empty page |
 | `browser_links` | `contains?`, `max?` | |
 | `browser_screenshot` | `ref?`, `full_page?`, `type?`, `filename?` | Returns MCP image content |
 | `browser_engine` | `engine?` | Shows engines and the router's last decision, or moves the tab to another engine |

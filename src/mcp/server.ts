@@ -508,7 +508,7 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
       description: 'Snapshot of the current page with element refs ([ref=e12]). mode: full, interactive (only actionable elements and their context; cheapest), viewport (what is on screen), diff (changes since the last snapshot).',
       inputSchema: {
         mode: z.enum(['full', 'interactive', 'viewport', 'diff']).optional().describe(`Default ${options.snapshotMode}`),
-        max_tokens: z.number().int().min(200).max(100_000).optional().describe(`Token budget (interactive elements kept first). Default ${options.snapshotMaxTokens || 'unlimited'}`),
+        max_tokens: z.number().int().min(200).max(100_000).optional().describe(`Budget for the whole result (header and warnings included; interactive elements kept first). Default ${options.snapshotMaxTokens || 'unlimited'}`),
       },
       annotations: READ,
     },
@@ -534,6 +534,14 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
       call.begin(tab);
       const md = await tab.page.markdown();
       const max = max_chars ?? 40_000;
+      // Almost no text: say why when the snapshot knows (an unrendered JavaScript app shell, a
+      // page too large to read whole), so the model does not take an empty page at face value.
+      if (md.replace(/s+/g, '').length < 300) {
+        const snap = await raceDialog(tab, take(tab, { mode: 'interactive', maxTokens: 400 })).catch(() => undefined);
+        for (const w of snap?.warnings ?? []) if (w.kind === 'app-shell' || w.kind === 'page-truncated') call.r.line(`Warning: ${w.message}.`);
+        const change = engineChange(tab);
+        if (change) call.r.line(change);
+      }
       call.r.pageRaw(md.length > max ? `${md.slice(0, max)}\n… [truncated ${md.length - max} chars]` : md);
     },
   );

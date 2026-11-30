@@ -71,6 +71,7 @@ add(8); new IntersectionObserver((e) => { if (e[0].isIntersecting) setTimeout(()
     'Table list',
     `<main><h1>Stories</h1><table>${Array.from({ length: 12 }, (_, i) => `<tr><td>${i + 1}.</td><td><a href="/static-a?i=${i}">Story number ${i + 1} with a long enough title</a></td></tr>`).join('')}<tr><td></td><td><a href="/static-b">More</a></td></tr></table><p>A list of stories in a table, as some old sites do.</p></main>`,
   ),
+  '/shell': page('App', '<div id="root">Loading...</div><script>setTimeout(() => { document.getElementById("root").innerHTML = "<main><h1>Rendered app</h1><p>Text only scripts make.</p></main>"; }, 10);</script><script src="/bundle.js"></script>'),
   '/plain': page('Plain', '<main><h1>Plain page</h1><p>Plain text page with enough words to count as readable content for the router.</p><a href="/static-a">A link</a></main>'),
 };
 
@@ -213,6 +214,20 @@ describe('MCP QA regressions: results, flags and the tool list (no browser)', ()
     const cap = describeError(new EngineCapabilityError('lite', 'screenshot', 'screenshot'), { escalate: false });
     expect(cap).toContain('--no-escalate');
     expect(cap).not.toContain('Install Chromium');
+  });
+
+  it('markdown of an unrendered JavaScript app shell says so', async () => {
+    const s = await connect({ engine: 'lite' });
+    try {
+      await s.call('browser_navigate', { url: `${base}/shell` });
+      const md = await s.call('browser_extract_markdown');
+      expect(md.text).toMatch(/Warning: page looks like an unrendered JavaScript app shell/);
+      const plain = await s.call('browser_navigate', { url: `${base}/plain` });
+      expect(plain.isError).toBe(false);
+      expect((await s.call('browser_extract_markdown')).text).not.toContain('Warning:');
+    } finally {
+      await s.close();
+    }
   });
 
   it('--no-escalate: an action on a lite page says how to switch engines, not to install Chromium', async () => {
