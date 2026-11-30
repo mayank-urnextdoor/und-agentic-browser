@@ -87,6 +87,15 @@ describe('lite engine: reading', () => {
     expect(text).not.toContain('document.getElementById');
   });
 
+  it('parses documents with unquoted attributes on <html> and normalises URLs', async () => {
+    const s = await open();
+    const g = await s.goto(`${srv.url}/unquoted`);
+    expect((await s.snapshot()).title).toBe('Unquoted attrs');
+    const g2 = await s.goto(srv.url);
+    expect(g2.finalUrl).toBe(`${srv.url}/`);
+    expect(g.status).toBe(200);
+  });
+
   it('wraps non-HTML responses', async () => {
     const s = await open();
     const g = await s.goto(`${srv.url}/text.txt`);

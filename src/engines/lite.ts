@@ -40,7 +40,7 @@ interface LiteFrame {
 
 /** Parse HTML into a linkedom Document; fragments (e.g. iframe srcdoc) get an html/body wrapper. */
 function parseDocument(html: string): Document {
-  const full = /<html[s>]/i.test(html) ? html : `<html><head></head><body>${html}</body></html>`;
+  const full = /<html[\s>]/i.test(html) ? html : `<html><head></head><body>${html}</body></html>`;
   return parseHTML(full).document as unknown as Document;
 }
 

@@ -95,7 +95,12 @@ export async function safeFetch(url: string, opts: SafeFetchOptions): Promise<Sa
   const timeoutMs = opts.timeoutMs ?? 30_000;
   const redirects: string[] = [];
   const dispatcher = policyAgent(policy);
-  let current = url;
+  let current: string;
+  try {
+    current = new URL(url).href; // normalise (e.g. add the trailing "/" to bare origins)
+  } catch {
+    throw new PolicyViolationError('invalid-url', url, `not a valid absolute URL: ${url}`);
+  }
   let kind = opts.kind ?? 'navigation';
   const deadline = AbortSignal.timeout(timeoutMs);
 
