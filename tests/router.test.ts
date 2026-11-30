@@ -7,6 +7,9 @@ import { hasChromium, tmpDir } from './helpers.js';
 import { startServer } from './server.js';
 import type { FixtureServer } from './server.js';
 
+// This suite tests the lite -> cdp -> chromium chain; keep locally installed fast engines out of it.
+process.env.UND_DISABLE_ENGINES ??= 'obscura,lightpanda';
+
 let srv: FixtureServer;
 beforeAll(async () => {
   srv = await startServer();
@@ -76,17 +79,17 @@ describe('Router', () => {
     expect(new Router(engines, { escalate: false }).next('lite')).toBeUndefined();
     expect(() => new Router(engines, { engine: 'nope' })).toThrow(/not available/);
   });
-  it('per-domain memory persists to disk and expires', () => {
+  it('per-route memory persists to disk and expires', () => {
     const file = path.join(tmpDir(), 'mem.json');
     const m = new RouterMemory(file, 1000);
     m.set('https://spa.test/a', 'chromium', 'lite looked broken', 10_000);
     const m2 = new RouterMemory(file, 1000);
-    expect(m2.get('https://spa.test/other', 10_500)?.engine).toBe('chromium');
-    expect(m2.get('https://spa.test/other', 12_000)).toBeUndefined();
+    expect(m2.get('https://spa.test/a/other', 10_500)?.engine).toBe('chromium');
+    expect(m2.get('https://spa.test/a/other', 12_000)).toBeUndefined();
     expect(m2.get('https://other.test/')).toBeUndefined();
-    expect(JSON.parse(fs.readFileSync(file, 'utf8')).version).toBe(1);
-    const r = new Router(engines, { memory: new RouterMemory(file, 1e15) });
-    expect(r.initial('https://spa.test/x')).toMatchObject({ engine: 'chromium', fromMemory: true });
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).version).toBe(2);
+    const r = new Router(engines, { memory: new RouterMemory(file, 1e15, 1e15) });
+    expect(r.initial('https://spa.test/a/x')).toMatchObject({ engine: 'chromium', fromMemory: true });
   });
 });
 
@@ -131,11 +134,11 @@ describe.skipIf(!hasChromium)('UndPage routing with chromium', () => {
     expect(snap.text).toContain('Rendered by JS');
     expect(snap.engine).toBe('chromium');
 
-    // Second visit to the same host starts on chromium straight away.
+    // Second visit to the same route starts on chromium straight away.
     const p2 = await b.newPage();
-    const nav2 = await p2.goto(`${srv.url}/static`);
+    const nav2 = await p2.goto(`${srv.url}/spa?again=1`);
     expect(nav2.decision).toMatchObject({ initial: 'chromium', fromMemory: true, escalations: 0 });
-    expect(JSON.parse(fs.readFileSync(memFile, 'utf8')).domains[`127.0.0.1:${srv.port}`].engine).toBe('chromium');
+    expect(JSON.parse(fs.readFileSync(memFile, 'utf8')).routes[`127.0.0.1:${srv.port}/spa`].engine).toBe('chromium');
     await b.close();
   });
 

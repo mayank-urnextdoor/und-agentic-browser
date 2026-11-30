@@ -350,7 +350,10 @@ export class PlaywrightSession extends BaseSession {
   }
 
   async close(): Promise<void> {
-    await this.context.close().catch(() => undefined);
+    // A crashed/disconnected browser never answers: do not wait on it.
+    if (this.context.browser()?.isConnected() !== false) {
+      await Promise.race([this.context.close().catch(() => undefined), new Promise((r) => setTimeout(r, 5000).unref())]);
+    }
     await this.quirks.onClose?.().catch(() => undefined);
   }
 }
