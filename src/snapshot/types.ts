@@ -100,7 +100,9 @@ export type SnapshotWarningKind =
   | 'truncated'
   | 'no-layout'
   | 'diff-baseline'
-  | 'redacted';
+  | 'redacted'
+  | 'page-truncated'
+  | 'app-shell';
 
 export interface SnapshotWarning {
   kind: SnapshotWarningKind;

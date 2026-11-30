@@ -504,6 +504,26 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     if (el.hasAttribute('onclick')) return true;
     const ti = attr(el, 'tabindex');
     if (ti !== null && parseInt(ti, 10) >= 0 && role !== null) return true;
+    if (role === 'img') return hoverableImage(el);
+    return false;
+  }
+
+  const HOVER_HINT = /avatar|profile[-_ ]?(pic|photo|image|img)|user[-_ ]?(pic|photo|image|img)|tooltip|hovercard|popover/i;
+  /**
+   * Images that can be acted on although they are not links or buttons: avatars and images in
+   * hover targets (tooltips, hover cards). They get a ref so an agent can hover them. Images
+   * inside a link or button are reached through that control instead.
+   */
+  function hoverableImage(el: Element): boolean {
+    if (el.closest('a[href], button, [role="button"], [role="link"], summary, label')) return false;
+    if (el.hasAttribute('title') || el.hasAttribute('onmouseover') || el.hasAttribute('onmouseenter') || el.hasAttribute('usemap')) return true;
+    if (HOVER_HINT.test(`${attr(el, 'class') ?? ''} ${attr(el, 'alt') ?? ''} ${attr(el, 'src') ?? ''}`)) return true;
+    let p = el.parentElement;
+    for (let i = 0; p && i < 3; i++, p = p.parentElement) {
+      if (p.hasAttribute('title') || p.hasAttribute('aria-describedby') || p.hasAttribute('aria-haspopup') || p.hasAttribute('onmouseover') || p.hasAttribute('onmouseenter')) return true;
+      if (p.hasAttribute('data-tooltip') || p.hasAttribute('data-tip') || p.hasAttribute('data-hovercard-url') || p.hasAttribute('data-hovercard-type')) return true;
+      if (HOVER_HINT.test(attr(p, 'class') ?? '')) return true;
+    }
     return false;
   }
 
@@ -577,6 +597,8 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
         return collapse(attr(el, 'value')) || (type === 'submit' ? 'Submit' : type === 'reset' ? 'Reset' : '');
       }
       if (t === 'input' && type === 'image') return collapse(attr(el, 'alt')) || collapse(attr(el, 'value')) || 'Submit';
+      // A file input's own button reads "Choose File(s)" (Chromium's accessible name too).
+      if (t === 'input' && type === 'file') return labelText(el) || collapse(attr(el, 'title')) || (el.hasAttribute('multiple') ? 'Choose Files' : 'Choose File');
       return labelText(el) || collapse(attr(el, 'placeholder')) || collapse(attr(el, 'aria-placeholder')) || collapse(attr(el, 'title'));
     }
     if (t === 'img' || t === 'area') return collapse(attr(el, 'alt')) || collapse(attr(el, 'title'));
@@ -933,6 +955,8 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       nodes,
       hiddenText: hidden,
     };
+    if (truncatedAt) snap.truncatedAt = truncatedAt;
+    if (looksLikeAppShell(nodes)) snap.appShell = true;
     if (layout && win) {
       snap.viewport = {
         width: win.innerWidth,
@@ -943,6 +967,33 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       };
     }
     return snap;
+  }
+
+  /**
+   * A client-rendered app whose scripts have not run (or not finished): almost no text, the
+   * text there is a loading placeholder or the app's mount point is empty, and the page has
+   * scripts that would render it.
+   */
+  function looksLikeAppShell(nodes: RawNode[]): boolean {
+    let textLen = 0;
+    let loading = false;
+    const LOADING = /^(loading|please wait|initiali[sz]ing|one moment)\b/i;
+    const visit = (list: RawNode[]) => {
+      for (const n of list) {
+        if (textLen > 300) return;
+        const s = n.role === 'text' ? (n.text ?? '') : (n.name ?? '');
+        textLen += s.length;
+        if (s && LOADING.test(s.trim())) loading = true;
+        if (n.children) visit(n.children);
+      }
+    };
+    visit(nodes);
+    if (textLen > 300) return false;
+    if (!doc.querySelector('script[src], script[type="module"]')) return false;
+    if (loading) return true;
+    const roots = doc.querySelectorAll('#root, #app, #__next, #__nuxt, #___gatsby, #svelte, app-root, [data-reactroot], [ng-app]');
+    for (let i = 0; i < roots.length; i++) if (collapse(roots[i]!.textContent) === '' && roots[i]!.children.length === 0) return true;
+    return false;
   }
 
   // ---------------------------------------------------------------- text / markdown / links
