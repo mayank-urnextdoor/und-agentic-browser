@@ -57,19 +57,22 @@ describe('diff mode', () => {
 });
 
 describe('token budget', () => {
-  it('truncates text first and keeps every interactive element', async () => {
+  it('keeps headings, every control and the start of the prose; the whole output fits the budget', async () => {
     const s = await new LiteEngine().newSession({ policy: new Policy({ allowPrivateNetwork: true }) });
     await s.goto(`${srv.url}/long`);
     const full = await s.snapshot();
     expect(full.tokens).toBeGreaterThan(2000);
     const small = await s.snapshot({ maxTokens: 400 });
     expect(small.truncated).toBe(true);
-    expect(small.tokens).toBeLessThan(600); // body fits the budget; header + warnings are extra
+    expect(small.tokens).toBeLessThanOrEqual(400); // header, envelope and warnings included
     expect(small.fullTokens).toBeGreaterThan(2000);
-    // all 6 buttons + the final link survive
-    for (const name of ['Action 0', 'Action 20', 'Action 40', 'Action 60', 'Action 80', 'Action 100', 'The end link']) expect(small.text).toContain(name);
+    // the heading, all 6 buttons and the article from its start (no holes) survive
+    for (const name of ['Long page', 'Action 0', 'Action 20', 'Action 40', 'Action 60', 'Action 80', 'Action 100', 'Paragraph 0 ', 'Paragraph 1 ']) expect(small.text).toContain(name);
+    expect(small.text).not.toContain('Paragraph 119');
     expect(small.warnings.some((w) => w.kind === 'truncated')).toBe(true);
+    // every ref stays actionable, but the header counts only the refs shown
     expect(Object.keys(small.refs)).toEqual(Object.keys(full.refs));
+    expect(small.text).toMatch(/refs: 6 · truncated/);
   });
 
   it('estimateTokens is chars/4 rounded up', () => {

@@ -537,7 +537,7 @@ describe.skipIf(!hasChromium)('MCP server: interaction (chromium)', () => {
       const fh = await s.call('browser_hover', { ref: frameBtn });
       expect(fh.isError).toBe(false);
       expect(fh.text).toContain('FRAME-HOVER-ITEM');
-      const input = refOf(snap.text, 'button', 'Frame file');
+      const input = refOf(snap.text, 'file input', 'Frame file');
       const up = await s.call('browser_file_upload', { ref: input, paths: [file] });
       expect(up.isError).toBe(false);
       expect(up.text).toContain('Attached 1 file(s)');
@@ -600,7 +600,7 @@ describe.skipIf(!hasChromium)('MCP server: interaction (chromium)', () => {
     const s = await connect({ caps: ['upload'], uploadRoots: [root] }, approve);
     try {
       const nav = await s.call('browser_navigate', { url: `${corpus.origin}/file-upload/` });
-      const input = refOf(nav.text, 'button', 'Report file (PDF or CSV, max 2 MB)');
+      const input = refOf(nav.text, 'file input', 'Report file (PDF or CSV, max 2 MB)');
       const out = await s.call('browser_file_upload', { ref: input, paths: [outside] });
       expect(out.isError).toBe(true);
       expect(out.text).toContain('not a regular file inside the allowed upload roots');
