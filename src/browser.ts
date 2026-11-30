@@ -8,8 +8,9 @@
  */
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { readEnvConfig } from './config.js';
-import { EngineCapabilityError, EngineUnavailableError, PolicyViolationError, UndError } from './errors.js';
+import { ConfirmationRequiredError, EngineCapabilityError, EngineUnavailableError, PolicyViolationError, UndError } from './errors.js';
 import { detectEngines, getEngineFactory } from './engines/registry.js';
 import type { EngineInfo } from './engines/registry.js';
 import type {
@@ -73,6 +74,105 @@ export interface PageOptions {
   storageState?: StorageState;
 }
 
+// ---------------------------------------------------------------- events and hooks
+// Observation points for the live view and the recorder (src/live, src/record). They are
+// additive: nothing here changes how actions are authorised or executed.
+
+/** Result of an action as seen by observers. `denied`: policy/gate refused; `rejected`: a human (or no handler) did not confirm. */
+export type PageActionOutcome = 'ok' | 'error' | 'denied' | 'rejected';
+
+export interface PageActionEvent {
+  seq: number;
+  ts: string;
+  pageId: string;
+  kind: ActionKind;
+  /** Page URL when the action started. */
+  pageUrl: string;
+  /** Page URL after the action (requested URL for `goto`). */
+  url: string;
+  engine?: string;
+  ref?: string;
+  selector?: string;
+  target?: RefInfo;
+  key?: string;
+  valueLength?: number;
+  /**
+   * Value passed to fill/type. Only present when the target is a known, non-secret field:
+   * values for secret fields (password, OTP, card) and unknown targets are never emitted.
+   */
+  value?: string;
+  /** Values passed to select. */
+  values?: string[];
+  scroll?: Omit<ScrollOptions, 'target'>;
+  outcome: PageActionOutcome;
+  error?: string;
+  durationMs: number;
+}
+
+export interface PageNavigateEvent {
+  ts: string;
+  pageId: string;
+  url: string;
+  finalUrl: string;
+  status: number | null;
+  engine: string;
+  decision: RouterDecision;
+}
+
+export interface PageHandoffEvent {
+  ts: string;
+  pageId: string;
+  id: string;
+  phase: 'start' | 'end';
+  reason: string;
+  outcome?: HandoffResult['outcome'];
+}
+
+export interface PageEventMap {
+  action: [PageActionEvent];
+  navigate: [PageNavigateEvent];
+  snapshot: [Snapshot];
+  handoff: [PageHandoffEvent];
+  engine: [{ ts: string; pageId: string; engine: string; reason: string }];
+  close: [];
+}
+
+/** Passed to `onBeforeAction` hooks, after authorisation and right before the engine acts. */
+export interface ActionHookContext {
+  page: UndPage;
+  kind: ActionKind;
+  ref?: string;
+  selector?: string;
+  info?: RefInfo;
+  /** The engine session about to run the action. Read-only use (no navigation, no input). */
+  session: Session;
+}
+export type ActionHook = (ctx: ActionHookContext) => void | Promise<void>;
+
+export interface HandoffRequest {
+  id: string;
+  page: UndPage;
+  reason: string;
+  url: string;
+  engine?: string;
+  /** Give up after this long (ms); handlers then resolve `{ outcome: 'timeout' }`. */
+  timeoutMs?: number;
+}
+export interface HandoffResult {
+  outcome: 'done' | 'cancelled' | 'timeout';
+}
+/**
+ * Lets a human take over the page (CAPTCHA, MFA/OTP, logins, consent). The live view
+ * implements this; it resolves when the human presses Done.
+ */
+export type HandoffHandler = (req: HandoffRequest) => Promise<HandoffResult>;
+
+export interface HandoffOptions {
+  timeoutMs?: number;
+  /** Snapshot taken for the agent after the human is done. Default `{ mode: 'interactive' }`. */
+  snapshot?: SnapshotOptions;
+}
+
 function toPolicy(p: Policy | PolicyOptions | undefined, defaults: PolicyOptions): Policy {
   if (p instanceof Policy) return p;
   return new Policy({ ...defaults, ...p });
@@ -86,6 +186,10 @@ export class UndBrowser {
   private readonly pages = new Set<UndPage>();
   private readonly defaultPolicy: Policy;
   private readonly available: EngineInfo[];
+  /** Emits `page` for every page created (live view / recorder attach here). */
+  readonly events = new EventEmitter<{ page: [UndPage] }>();
+  /** Default hand-off handler for pages of this browser (see `UndPage.handoff`). */
+  handoffHandler: HandoffHandler | undefined;
 
   /** Use `createBrowser()`. */
   constructor(options: BrowserOptions, available: EngineInfo[], router: Router, engineConfig: EngineConfig, policy: Policy) {
@@ -118,7 +222,17 @@ export class UndBrowser {
     const policy = opts.policy ? toPolicy(opts.policy, this.defaultPolicy.options) : this.defaultPolicy;
     const page = new UndPage(this, policy, opts.storageState);
     this.pages.add(page);
+    try {
+      this.events.emit('page', page);
+    } catch {
+      /* observers never break the caller */
+    }
     return page;
+  }
+
+  /** Pages that are currently open. */
+  openPages(): UndPage[] {
+    return [...this.pages];
   }
 
   /** @internal */
@@ -168,6 +282,13 @@ export class UndPage {
   private _lastDecision: RouterDecision | undefined;
   private lastGoto: GotoOptions = {};
   private closed = false;
+  private seq = 0;
+  private readonly hooks = new Set<ActionHook>();
+  private handoffWait: Promise<void> | undefined;
+  /** Observe actions, navigations, snapshots and hand-offs (live view, recorder). */
+  readonly events = new EventEmitter<PageEventMap>();
+  /** Hand-off handler for this page (falls back to the browser's). */
+  handoffHandler: HandoffHandler | undefined;
 
   /** Use `browser.newPage()`. */
   constructor(browser: UndBrowser, policy: Policy, storageState?: StorageState) {
@@ -216,12 +337,33 @@ export class UndPage {
 
   async goto(url: string, opts: GotoOptions = {}): Promise<NavigationResult> {
     this.assertOpen();
+    if (this.handoffWait) await this.handoffWait;
     const pageUrl = this.url();
-    await this.policy.authorize({ kind: 'goto', sessionId: this.id, pageUrl, url });
-    await this.policy.assertUrl(url, 'navigation').catch(async (err: unknown) => {
-      await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: 'denied', url, reason: (err as Error).message });
+    const started = Date.now();
+    const report = (outcome: PageActionOutcome, err?: unknown) =>
+      this.emitAction({ kind: 'goto', pageUrl, url, engine: this.engine, outcome, error: err ? (err as Error).message : undefined, durationMs: Date.now() - started });
+    try {
+      await this.policy.authorize({ kind: 'goto', sessionId: this.id, pageUrl, url });
+      await this.policy.assertUrl(url, 'navigation').catch(async (err: unknown) => {
+        await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: 'denied', url, reason: (err as Error).message });
+        throw err;
+      });
+    } catch (err) {
+      report(err instanceof ConfirmationRequiredError ? 'rejected' : 'denied', err);
       throw err;
-    });
+    }
+    try {
+      const nav = await this.navigate(url, opts);
+      report('ok');
+      this.emit('navigate', { ts: new Date().toISOString(), pageId: this.id, url: nav.url, finalUrl: nav.finalUrl, status: nav.status, engine: nav.engine, decision: nav.decision });
+      return nav;
+    } catch (err) {
+      report(err instanceof PolicyViolationError ? 'denied' : 'error', err);
+      throw err;
+    }
+  }
+
+  private async navigate(url: string, opts: GotoOptions): Promise<NavigationResult> {
     const router = this.browser.router;
     const init = router.initial(url);
     const decision: RouterDecision = { engine: init.engine, initial: init.engine, reason: init.reason, forced: init.forced, fromMemory: init.fromMemory, escalations: 0, attempts: [] };
@@ -359,6 +501,7 @@ export class UndPage {
       d.engine = engineName;
     }
     await this.policy.audit({ action: 'escalate', sessionId: this.id, outcome: 'ok', engine: engineName, url, reason, durationMs: Date.now() - t0 });
+    this.emit('engine', { ts: new Date().toISOString(), pageId: this.id, engine: engineName, reason });
   }
 
   private async targetInfo(target: ElementTarget | undefined): Promise<{ ref?: string; selector?: string; info?: RefInfo }> {
@@ -368,23 +511,125 @@ export class UndPage {
     return { ref: target, info };
   }
 
+  private emit<K extends keyof PageEventMap>(event: K, ...args: PageEventMap[K]): void {
+    try {
+      (this.events.emit as (e: K, ...a: PageEventMap[K]) => boolean)(event, ...args);
+    } catch {
+      /* observers never break the agent */
+    }
+  }
+
+  private emitAction(e: Omit<PageActionEvent, 'seq' | 'ts' | 'pageId'>): void {
+    if (!this.events.listenerCount('action')) return;
+    const clean = Object.fromEntries(Object.entries(e).filter(([, v]) => v !== undefined)) as Omit<PageActionEvent, 'seq' | 'ts' | 'pageId'>;
+    this.emit('action', { seq: ++this.seq, ts: new Date().toISOString(), pageId: this.id, ...clean });
+  }
+
+  /** Register a hook that runs right before element actions (used by the recorder). Returns an unsubscribe function. */
+  onBeforeAction(hook: ActionHook): () => void {
+    this.hooks.add(hook);
+    return () => this.hooks.delete(hook);
+  }
+
+  /** @internal The engine session currently serving this page (live view screencast and input). */
+  activeSession(): Session | undefined {
+    return this.session;
+  }
+
+  /** True while a human hand-off is in progress (agent actions wait for it). */
+  get handoffActive(): boolean {
+    return this.handoffWait !== undefined;
+  }
+
+  /**
+   * Pause the agent and hand the page to a human (CAPTCHA, MFA/OTP, login, consent).
+   * Resolves when the human is done, with a fresh snapshot of whatever page they left.
+   * Requires a hand-off handler (e.g. a live view). CAPTCHAs are never solved automatically.
+   */
+  async handoff(reason: string, opts: HandoffOptions = {}): Promise<HandoffResult & { snapshot: Snapshot }> {
+    const s = this.requireSession();
+    const handler = this.handoffHandler ?? this.browser.handoffHandler;
+    if (!handler) throw new UndError('NO_HANDOFF_HANDLER', 'no human hand-off handler is attached to this page (start a live view)');
+    if (this.handoffWait) throw new UndError('HANDOFF_ACTIVE', 'a hand-off is already in progress on this page');
+    const id = randomUUID().slice(0, 8);
+    let release!: () => void;
+    this.handoffWait = new Promise<void>((r) => (release = r));
+    this.emit('handoff', { ts: new Date().toISOString(), pageId: this.id, id, phase: 'start', reason });
+    let result: HandoffResult = { outcome: 'cancelled' };
+    try {
+      result = await handler({ id, page: this, reason, url: s.url(), engine: s.engine, timeoutMs: opts.timeoutMs });
+    } finally {
+      this.handoffWait = undefined;
+      release();
+      this.emit('handoff', { ts: new Date().toISOString(), pageId: this.id, id, phase: 'end', reason, outcome: result.outcome });
+    }
+    // The human may have navigated: give the agent a fresh view (and fresh refs).
+    const snapshot = await this.snapshot(opts.snapshot ?? { mode: 'interactive' });
+    return { ...result, snapshot };
+  }
+
+  private async runHooks(kind: ActionKind, t: { ref?: string; selector?: string; info?: RefInfo }, session: Session): Promise<void> {
+    for (const h of this.hooks) {
+      try {
+        await h({ page: this, kind, ref: t.ref, selector: t.selector, info: t.info, session });
+      } catch {
+        /* hooks are observers */
+      }
+    }
+  }
+
   /** Gate + audit wrapper for actions. */
-  private async act<T>(kind: ActionKind, target: ElementTarget | undefined, extra: Partial<GateAction>, fn: (s: Session) => Promise<T>): Promise<T> {
+  private async act<T>(
+    kind: ActionKind,
+    target: ElementTarget | undefined,
+    extra: Partial<GateAction>,
+    fn: (s: Session) => Promise<T>,
+    observed: Pick<PageActionEvent, 'value' | 'values' | 'scroll'> = {},
+  ): Promise<T> {
+    if (this.handoffWait) await this.handoffWait;
     const s = this.requireSession();
     const t = await this.targetInfo(target);
     const action: GateAction = { kind, sessionId: this.id, pageUrl: s.url(), engine: s.engine, ...extra };
     if (t.ref) action.ref = t.ref;
     if (t.selector) action.selector = t.selector;
     if (t.info) action.target = t.info;
-    await this.policy.authorize(action);
     const t0 = Date.now();
-    const auditTarget = t.info ? { role: t.info.role, name: t.info.name, secret: t.info.secret } : undefined;
+    // Values are only ever observed for known, non-secret targets.
+    const safeValue = t.info && !t.info.secret ? observed.value : undefined;
+    const report = (outcome: PageActionOutcome, err?: unknown) =>
+      this.emitAction({
+        kind,
+        pageUrl: action.pageUrl,
+        url: this.url(),
+        engine: this.engine,
+        ref: t.ref,
+        selector: t.selector,
+        target: t.info,
+        key: extra.key,
+        valueLength: extra.valueLength,
+        value: safeValue,
+        values: observed.values,
+        scroll: observed.scroll,
+        outcome,
+        error: err ? (err as Error).message : undefined,
+        durationMs: Date.now() - t0,
+      });
     try {
-      const out = await this.withEscalation(kind, fn);
+      await this.policy.authorize(action);
+    } catch (err) {
+      report(err instanceof ConfirmationRequiredError ? 'rejected' : 'denied', err);
+      throw err;
+    }
+    const auditTarget = t.info ? { role: t.info.role, name: t.info.name, secret: t.info.secret } : undefined;
+    const run = this.hooks.size && target !== undefined ? (s2: Session) => this.runHooks(kind, t, s2).then(() => fn(s2)) : fn;
+    try {
+      const out = await this.withEscalation(kind, run);
       await this.policy.audit({ action: kind, sessionId: this.id, outcome: 'ok', engine: this.engine, url: this.url(), ref: t.ref, selector: t.selector, target: auditTarget, valueLength: extra.valueLength, durationMs: Date.now() - t0 });
+      report('ok');
       return out;
     } catch (err) {
       await this.policy.audit({ action: kind, sessionId: this.id, outcome: 'error', engine: this.engine, url: this.url(), ref: t.ref, selector: t.selector, target: auditTarget, valueLength: extra.valueLength, error: (err as Error).message, durationMs: Date.now() - t0 });
+      report('error', err);
       throw err;
     }
   }
@@ -394,6 +639,7 @@ export class UndPage {
   async snapshot(opts: SnapshotOptions = {}): Promise<Snapshot> {
     const snap = await this.requireSession().snapshot(opts);
     this.refs = snap.refs;
+    this.emit('snapshot', snap);
     return snap;
   }
   async markdown(): Promise<string> {
@@ -418,19 +664,20 @@ export class UndPage {
     return this.act('click', target, {}, (s) => s.click(target, opts));
   }
   async fill(target: ElementTarget, value: string, opts?: ActionOptions): Promise<void> {
-    return this.act('fill', target, { valueLength: value.length }, (s) => s.fill(target, value, opts));
+    return this.act('fill', target, { valueLength: value.length }, (s) => s.fill(target, value, opts), { value });
   }
   async type(target: ElementTarget, text: string, opts?: ActionOptions): Promise<void> {
-    return this.act('type', target, { valueLength: text.length }, (s) => s.type(target, text, opts));
+    return this.act('type', target, { valueLength: text.length }, (s) => s.type(target, text, opts), { value: text });
   }
   async press(key: string, target?: ElementTarget, opts?: ActionOptions): Promise<void> {
     return this.act('press', target, { key }, (s) => s.press(key, target, opts));
   }
   async select(target: ElementTarget, values: string | string[], opts?: ActionOptions): Promise<string[]> {
-    return this.act('select', target, {}, (s) => s.select(target, values, opts));
+    return this.act('select', target, {}, (s) => s.select(target, values, opts), { values: Array.isArray(values) ? values : [values] });
   }
   async scroll(opts: ScrollOptions = {}): Promise<void> {
-    return this.act('scroll', opts.target, {}, (s) => s.scroll(opts));
+    const { target: _target, ...scroll } = opts;
+    return this.act('scroll', opts.target, {}, (s) => s.scroll(opts), { scroll });
   }
   async screenshot(opts: ScreenshotOptions = {}): Promise<Buffer> {
     return this.act('screenshot', opts.target, {}, (s) => s.screenshot(opts));
@@ -472,5 +719,7 @@ export class UndPage {
     await this.session?.close().catch(() => undefined);
     this.session = undefined;
     this.browser.forget(this);
+    this.emit('close');
+    this.events.removeAllListeners();
   }
 }
