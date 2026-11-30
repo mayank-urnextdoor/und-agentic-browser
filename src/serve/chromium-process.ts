@@ -38,6 +38,9 @@ const BASE_ARGS = [
   '--disable-component-update',
   '--disable-default-apps',
   '--disable-extensions',
+  // Built-in component extensions (background pages) would be closed by the URL watchdog and
+  // respawn in a loop; do not start them at all.
+  '--disable-component-extensions-with-background-pages',
   '--disable-sync',
   '--disable-breakpad',
   '--disable-client-side-phishing-detection',

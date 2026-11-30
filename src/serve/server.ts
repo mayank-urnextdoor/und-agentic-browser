@@ -271,7 +271,7 @@ export async function startServe(opts: ServeOptions = {}): Promise<ServeHandle> 
     ownSend(s, 'Target.setDiscoverTargets', { discover: true }, watchSession);
 
     browser.on('message', (text) => {
-      s.lastActivity = Date.now();
+      // Only traffic the client sees counts as activity (not our own watchdog commands/events).
       let m: CdpMessage;
       try {
         m = JSON.parse(text) as CdpMessage;
@@ -286,6 +286,7 @@ export async function startServe(opts: ServeOptions = {}): Promise<ServeHandle> 
         return;
       }
       if ((m.method === 'Target.attachedToTarget' || m.method === 'Target.detachedFromTarget') && (m.params as { sessionId?: string })?.sessionId === s.watchSession) return;
+      s.lastActivity = Date.now();
       ws.send(text);
     });
     browser.on('exit', () => void closeSession(s, 1011, 'browser exited'));
