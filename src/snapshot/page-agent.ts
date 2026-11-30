@@ -31,7 +31,7 @@ export type AgentCommand = (
   | { cmd: 'signals'; layout: boolean }
   | { cmd: 'resolve'; ref: string }
   | { cmd: 'describe'; ref: string }
-  | { cmd: 'adopt'; refs: RefInfo[] }
+  | { cmd: 'adopt'; refs: RefInfo[]; baseUrl?: string }
   | { cmd: 'reset' }
   | { cmd: 'refOf' }
   /** Mark the element behind `ref` with `data-und-act=nonce` so the engine can act on exactly that element. */
@@ -698,8 +698,8 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
 
   // ---------------------------------------------------------------- snapshot
   function snapshot(cmd: Extract<AgentCommand, { cmd: 'snapshot' }>): RawSnapshot {
-    // Refs are unique for the whole session: a new document continues numbering where the
-    // previous one stopped, so a stale ref can never silently hit a different element.
+    // Refs never repeat within a document: the engine passes the highest number it has
+    // handed out for this document (and frame prefix) since the last navigation.
     if (state.counter < cmd.seed) state.counter = cmd.seed;
     const hidden = { count: 0, samples: [] as string[] };
     const base = baseFor(cmd.baseUrl);
@@ -732,6 +732,10 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
         n.ref = refFor(el);
         const p = cssPath(el);
         if (p) n.path = p;
+        const okey = t + '|' + name + '|' + (role === 'link' ? (attr(el, 'href') ?? '') : '');
+        const nth = (ordinals.get(okey) ?? 0) + 1;
+        ordinals.set(okey, nth);
+        n.nth = nth;
       }
       const vp = inViewport(el);
       if (vp !== undefined) n.inViewport = vp;
@@ -1420,8 +1424,38 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       return n;
     }
     case 'adopt': {
+      // Re-locate each ref in this DOM: by its structural path when that lands on an element
+      // with the same tag and name; otherwise by tag + name (+ href) and the element's ordinal
+      // among those. Parsers disagree on DOM shape (implied <tbody>, foster parenting, scripts
+      // that inserted nodes), so the path alone is not enough.
       const adopted: string[] = [];
       const missing: string[] = [];
+      const nameOf = (el: Element): string => clip(accName(el, roleOf(el) ?? 'generic'), 120);
+      const abase = baseFor(command.baseUrl || doc.baseURI || doc.URL || '');
+      const keyOf = (el: Element): string => {
+        const h = roleOf(el) === 'link' ? attr(el, 'href') : null;
+        return nameOf(el) + '|' + (h !== null ? absUrl(h, abase) : '');
+      };
+      const byTag = new Map<string, { el: Element; key: string }[]>();
+      const candidates = (tag: string) => {
+        let list = byTag.get(tag);
+        if (!list) {
+          list = [];
+          let all: NodeListOf<Element> | Element[];
+          try {
+            all = doc.querySelectorAll(tag);
+          } catch {
+            all = [];
+          }
+          for (let i = 0; i < all.length; i++) {
+            const e = all[i]!;
+            if (isInteractive(e, roleOf(e)) && !hiddenInTree(e)) list.push({ el: e, key: keyOf(e) });
+          }
+          byTag.set(tag, list);
+        }
+        return list;
+      };
+      const taken = new Set<Element>();
       for (const r of command.refs) {
         let el: Element | null;
         try {
@@ -1429,10 +1463,18 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
         } catch {
           el = null;
         }
-        if (!el || tagOf(el) !== r.tag) {
+        if (el && (tagOf(el) !== r.tag || (r.name !== undefined && nameOf(el) !== r.name))) el = null;
+        if (!el && /^[a-z][a-z0-9-]*$/.test(r.tag)) {
+          const want = (r.name ?? '') + '|' + (r.href ?? '');
+          const same = candidates(r.tag).filter((c) => c.key === want && !taken.has(c.el));
+          const pick = r.nth !== undefined ? candidates(r.tag).filter((c) => c.key === want)[r.nth - 1] : same.length === 1 ? same[0] : undefined;
+          el = pick && !taken.has(pick.el) ? pick.el : null;
+        }
+        if (!el || taken.has(el)) {
           missing.push(r.ref);
           continue;
         }
+        taken.add(el);
         state.byEl.set(el, r.ref);
         state.byRef.set(r.ref, weak(el));
         const num = parseInt(r.ref.slice(r.ref.lastIndexOf('e') + 1), 10);

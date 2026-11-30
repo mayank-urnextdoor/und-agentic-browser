@@ -42,6 +42,7 @@ export function collectRefs(nodes: RawNode[], out: Record<string, RefInfo> = {})
       const info: RefInfo = { ref: n.ref, role: n.role, tag: n.tag };
       if (n.name) info.name = n.name;
       if (n.path) info.path = n.path;
+      if (n.nth) info.nth = n.nth;
       if (n.href) info.href = n.href;
       if (n.inputType) info.inputType = n.inputType;
       if (n.secret) info.secret = true;

@@ -59,6 +59,8 @@ export interface RawNode {
   interactive?: boolean;
   /** Structural CSS path used to re-locate the element in another engine. */
   path?: string;
+  /** 1-based ordinal among interactive elements with the same tag, name and href (fallback for `path`). */
+  nth?: number;
   children?: RawNode[];
 }
 
@@ -84,6 +86,8 @@ export interface RefInfo {
   tag: string;
   name?: string;
   path?: string;
+  /** Ordinal among elements with the same tag, name and href (see RawNode.nth). */
+  nth?: number;
   href?: string;
   inputType?: string;
   secret?: boolean;
