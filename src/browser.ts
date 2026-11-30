@@ -5,6 +5,12 @@
  * An UndPage is engine-agnostic: it holds one live engine Session at a time and moves
  * to a more capable engine when the router says so, carrying cookies over and re-binding
  * the agent's refs so they keep working after the switch.
+ *
+ * Safety wiring (engine-agnostic): every action is authorised by the Policy with live
+ * context about its target; everything read from a page marks the session as having seen
+ * untrusted input and feeds the taint tracker; `secret:name` values are resolved from the
+ * local vault after the policy checked the page origin; and every output handed back to the
+ * agent is scrubbed of secret values.
  */
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -27,7 +33,11 @@ import type {
   Session,
   StorageState,
 } from './engines/types.js';
-import type { ActionKind, GateAction } from './policy/gate.js';
+import type { ActionKind, ActionTarget, GateAction } from './policy/gate.js';
+import { matchesAnyOrigin, originOf } from './policy/origin.js';
+import { redactDeep } from './policy/redact.js';
+import type { SafetyStatus } from './policy/risk.js';
+import { parseSecretRef } from './policy/secrets.js';
 import { JsonlAuditLog } from './policy/audit.js';
 import type { PolicyOptions } from './policy/policy.js';
 import { Policy } from './policy/policy.js';
@@ -217,7 +227,8 @@ export class UndPage {
   async goto(url: string, opts: GotoOptions = {}): Promise<NavigationResult> {
     this.assertOpen();
     const pageUrl = this.url();
-    await this.policy.authorize({ kind: 'goto', sessionId: this.id, pageUrl, url });
+    await this.refreshSensitive();
+    await this.policy.authorize({ kind: 'goto', sessionId: this.id, pageUrl, url, destination: url });
     await this.policy.assertUrl(url, 'navigation').catch(async (err: unknown) => {
       await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: 'denied', url, reason: (err as Error).message });
       throw err;
@@ -295,6 +306,7 @@ export class UndPage {
       if (renderEscalation && decision.escalations > 0) router.remember(url, engineName, renderEscalation);
       if (decision.escalations > 0) decision.reason = `${decision.reason}; escalated to ${engineName}${renderEscalation ? ` (${renderEscalation})` : ''}`;
       await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: 'ok', engine: engineName, url: result.finalUrl, durationMs: Date.now() - t0 });
+      this.policy.safety.taint.ingestPageUrl(result.finalUrl);
       return { ...result, engine: engineName, decision };
     }
     // A cheaper engine loaded the page but looked broken, and nothing better worked:
@@ -361,30 +373,86 @@ export class UndPage {
     await this.policy.audit({ action: 'escalate', sessionId: this.id, outcome: 'ok', engine: engineName, url, reason, durationMs: Date.now() - t0 });
   }
 
-  private async targetInfo(target: ElementTarget | undefined): Promise<{ ref?: string; selector?: string; info?: RefInfo }> {
+  /**
+   * What an action targets. The live DOM (re-described right now, with form context) wins
+   * over the last snapshot, so a page cannot swap an element between snapshot and action
+   * to get a different gate decision.
+   */
+  private async targetInfo(target: ElementTarget | undefined): Promise<{ ref?: string; selector?: string; info?: ActionTarget }> {
     if (target === undefined) return {};
     if (typeof target !== 'string') return { selector: target.selector };
-    const info = this.refs[target] ?? (await this.session?.describe(target).catch(() => null)) ?? undefined;
+    const live = ((await this.session?.describe(target).catch(() => null)) ?? undefined) as ActionTarget | undefined;
+    const info = live ?? (this.refs[target] as ActionTarget | undefined);
     return { ref: target, info };
   }
 
+  /** Rule of Two property B: logged-in cookies on a declared sensitive origin. */
+  private async refreshSensitive(): Promise<void> {
+    const list = this.policy.options.sensitiveOrigins;
+    if (!list?.length || !this.session) return;
+    const cookies = await this.session.cookies().catch(() => []);
+    for (const c of cookies) {
+      const host = c.domain.replace(/^\./, '');
+      if (matchesAnyOrigin(list, `https://${host}/`) || matchesAnyOrigin(list, `http://${host}/`)) {
+        this.policy.safety.noteSensitive(`logged-in cookies for ${host}`);
+      }
+    }
+  }
+
+  /** Content from the current page reached the agent: Rule of Two property A + taint. */
+  private noteRead(text: string | undefined, links: (string | undefined)[] = []): void {
+    const url = this.url();
+    const origin = originOf(url);
+    if (!origin) return;
+    const safety = this.policy.safety;
+    safety.noteUntrusted(url);
+    safety.taint.ingestPageUrl(url);
+    if (text) safety.taint.ingest(origin, text);
+    for (const l of links) if (l) safety.taint.ingestLink(origin, l);
+  }
+
+  /** Scrub secret values (vault secrets, values typed into secret fields) from anything returned to the agent. */
+  private scrub<T>(v: T): T {
+    return this.policy.safety.secrets.scrubDeep(v);
+  }
+
+  private secretValue(name: string): string {
+    const e = this.policy.vault.get(name);
+    if (!e) throw new PolicyViolationError('secret-missing', name, `no secret named "${name}" in the vault`);
+    return e.value;
+  }
+
+  /** Current Rule-of-Two, scope, taint and secret status (for MCP tools and UIs). */
+  safetyStatus(): SafetyStatus {
+    return this.policy.status();
+  }
+
   /** Gate + audit wrapper for actions. */
-  private async act<T>(kind: ActionKind, target: ElementTarget | undefined, extra: Partial<GateAction>, fn: (s: Session) => Promise<T>): Promise<T> {
+  private async act<T>(kind: ActionKind, target: ElementTarget | undefined, extra: Partial<GateAction>, fn: (s: Session) => Promise<T>, secret: { value?: string } = {}): Promise<T> {
     const s = this.requireSession();
     const t = await this.targetInfo(target);
     const action: GateAction = { kind, sessionId: this.id, pageUrl: s.url(), engine: s.engine, ...extra };
     if (t.ref) action.ref = t.ref;
     if (t.selector) action.selector = t.selector;
     if (t.info) action.target = t.info;
-    await this.policy.authorize(action);
+    if (kind === 'press' && extra.key && /^(Enter|NumpadEnter)$/.test(extra.key) && action.target?.implicitSubmit) action.target = { ...action.target, submits: true };
+    const tt = action.target;
+    if (!action.destination && tt) action.destination = tt.submits && tt.form ? tt.form.action : tt.role === 'link' ? tt.href : undefined;
+    await this.refreshSensitive();
+    await this.policy.authorize(action, secret);
+    if ((kind === 'fill' || kind === 'type') && (action.secretRef || action.target?.secret)) {
+      if (secret.value) this.policy.safety.secrets.add(secret.value);
+      this.policy.safety.noteSensitive('secret entered in this session');
+    }
     const t0 = Date.now();
     const auditTarget = t.info ? { role: t.info.role, name: t.info.name, secret: t.info.secret } : undefined;
     try {
       const out = await this.withEscalation(kind, fn);
-      await this.policy.audit({ action: kind, sessionId: this.id, outcome: 'ok', engine: this.engine, url: this.url(), ref: t.ref, selector: t.selector, target: auditTarget, valueLength: extra.valueLength, durationMs: Date.now() - t0 });
+      await this.policy.audit({ action: kind, sessionId: this.id, outcome: 'ok', engine: this.engine, url: this.url(), ref: t.ref, selector: t.selector, target: auditTarget, valueLength: extra.valueLength, secretRef: extra.secretRef, durationMs: Date.now() - t0 });
       return out;
     } catch (err) {
-      await this.policy.audit({ action: kind, sessionId: this.id, outcome: 'error', engine: this.engine, url: this.url(), ref: t.ref, selector: t.selector, target: auditTarget, valueLength: extra.valueLength, error: (err as Error).message, durationMs: Date.now() - t0 });
+      await this.policy.audit({ action: kind, sessionId: this.id, outcome: err instanceof PolicyViolationError ? 'blocked' : 'error', engine: this.engine, url: this.url(), ref: t.ref, selector: t.selector, target: auditTarget, valueLength: extra.valueLength, secretRef: extra.secretRef, rules: err instanceof PolicyViolationError ? [err.rule] : undefined, error: (err as Error).message, durationMs: Date.now() - t0 });
+      if (err instanceof Error) err.message = this.policy.safety.secrets.scrub(err.message);
       throw err;
     }
   }
@@ -392,36 +460,76 @@ export class UndPage {
   // ---------------------------------------------------------------- reading
 
   async snapshot(opts: SnapshotOptions = {}): Promise<Snapshot> {
-    const snap = await this.requireSession().snapshot(opts);
+    const snap = this.scrub(await this.requireSession().snapshot(opts));
     this.refs = snap.refs;
+    this.noteRead(snap.text, Object.values(snap.refs).map((r) => r.href));
     return snap;
   }
   async markdown(): Promise<string> {
-    return this.requireSession().markdown();
+    const md = this.scrub(await this.requireSession().markdown());
+    this.noteRead(md);
+    return md;
   }
   async links(): Promise<LinkInfo[]> {
-    return this.requireSession().links();
+    const links = this.scrub(await this.requireSession().links());
+    this.noteRead(links.map((l) => l.text).join('\n'), links.map((l) => l.href));
+    return links;
   }
   async text(): Promise<string> {
-    return this.requireSession().text();
+    const t = this.scrub(await this.requireSession().text());
+    this.noteRead(t);
+    return t;
   }
   async content(): Promise<string> {
-    return this.requireSession().content();
+    const html = this.scrub(await this.requireSession().content());
+    this.noteRead(html);
+    return html;
   }
 
   // ---------------------------------------------------------------- actions
 
+  /** Run JavaScript in the page. Results are redacted (cards, OTPs, secret values) and count as untrusted input. */
   async evaluate<T = unknown>(fn: string | ((arg: unknown) => T), arg?: unknown): Promise<T> {
-    return this.act('evaluate', undefined, {}, (s) => s.evaluate<T>(fn, arg));
+    const out = this.scrub(redactDeep(await this.act('evaluate', undefined, {}, (s) => s.evaluate<T>(fn, arg))));
+    let text: string | undefined;
+    try {
+      text = typeof out === 'string' ? out : JSON.stringify(out)?.slice(0, 200_000);
+    } catch {
+      text = undefined;
+    }
+    this.noteRead(text);
+    return out;
   }
   async click(target: ElementTarget, opts?: ActionOptions): Promise<void> {
     return this.act('click', target, {}, (s) => s.click(target, opts));
   }
+  /**
+   * Fill a field. `value` may be a vault reference (`secret:name`): the real value is
+   * substituted after the policy checked that this page's origin may receive that secret,
+   * and it never appears in snapshots, results, errors or the audit log.
+   */
   async fill(target: ElementTarget, value: string, opts?: ActionOptions): Promise<void> {
-    return this.act('fill', target, { valueLength: value.length }, (s) => s.fill(target, value, opts));
+    const ref = parseSecretRef(value);
+    if (ref) {
+      return this.act('fill', target, { secretRef: ref, valueLength: this.policy.vault.get(ref)?.value.length }, (s) => {
+        const v = this.secretValue(ref);
+        this.policy.safety.secrets.add(v);
+        return s.fill(target, v, opts);
+      });
+    }
+    return this.act('fill', target, { valueLength: value.length }, (s) => s.fill(target, value, opts), { value });
   }
+  /** Type text key by key. Accepts `secret:name` like `fill`. */
   async type(target: ElementTarget, text: string, opts?: ActionOptions): Promise<void> {
-    return this.act('type', target, { valueLength: text.length }, (s) => s.type(target, text, opts));
+    const ref = parseSecretRef(text);
+    if (ref) {
+      return this.act('type', target, { secretRef: ref, valueLength: this.policy.vault.get(ref)?.value.length }, (s) => {
+        const v = this.secretValue(ref);
+        this.policy.safety.secrets.add(v);
+        return s.type(target, v, opts);
+      });
+    }
+    return this.act('type', target, { valueLength: text.length }, (s) => s.type(target, text, opts), { value: text });
   }
   async press(key: string, target?: ElementTarget, opts?: ActionOptions): Promise<void> {
     return this.act('press', target, { key }, (s) => s.press(key, target, opts));

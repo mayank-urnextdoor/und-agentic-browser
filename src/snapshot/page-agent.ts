@@ -12,15 +12,18 @@
  * - only DOM APIs that linkedom also implements, or guard them (`layout` flag);
  * - return plain JSON (except the `resolve` command, which returns an Element).
  */
+import type { ActionTarget, FormContext } from '../policy/gate.js';
 import type { LinkInfo, PageSignals, RawNode, RawSnapshot, RefInfo } from './types.js';
 
 export interface AgentState {
   counter: number;
   byRef: Map<string, { deref(): Element | undefined }>;
   byEl: WeakMap<Element, string>;
+  /** Elements temporarily marked for an action or a screenshot mask, by nonce. */
+  marks?: Map<string, { deref(): Element | undefined }[]>;
 }
 
-export type AgentCommand =
+export type AgentCommand = (
   | { cmd: 'snapshot'; layout: boolean; includeHidden: boolean; maxTextLength: number; baseUrl: string; seed: number; prefix?: string }
   | { cmd: 'markdown'; layout: boolean; baseUrl: string }
   | { cmd: 'links'; layout: boolean; baseUrl: string }
@@ -30,7 +33,20 @@ export type AgentCommand =
   | { cmd: 'describe'; ref: string }
   | { cmd: 'adopt'; refs: RefInfo[] }
   | { cmd: 'reset' }
-  | { cmd: 'refOf' };
+  | { cmd: 'refOf' }
+  /** Mark the element behind `ref` with `data-und-act=nonce` so the engine can act on exactly that element. */
+  | { cmd: 'stamp'; ref: string; nonce: string }
+  /** Mark every secret field (password / OTP / card) with `data-und-secret=nonce` (screenshot masks). */
+  | { cmd: 'markSecrets'; nonce: string }
+  /** Remove marks set by `stamp` / `markSecrets`. */
+  | { cmd: 'unmark'; nonce: string }
+) & {
+  /**
+   * Name of the window slot holding the ref table. Engines that must run in the page's main
+   * world pass a random per-session key so page scripts cannot pre-plant a fake table.
+   */
+  key?: string;
+};
 
 export interface AgentResults {
   snapshot: RawSnapshot;
@@ -43,6 +59,9 @@ export interface AgentResults {
   adopt: { adopted: string[]; missing: string[] };
   reset: true;
   refOf: string | null;
+  stamp: { ok: boolean; options?: string[] };
+  markSecrets: number;
+  unmark: number;
 }
 
 export function createAgentState(): AgentState {
@@ -51,15 +70,30 @@ export function createAgentState(): AgentState {
 
 export function pageAgent(doc: Document, command: AgentCommand, explicitState?: AgentState, element?: Element): unknown {
   // ---------------------------------------------------------------- state
-  type W = { __undAgentState?: AgentState };
-  const win = (doc.defaultView ?? undefined) as (Window & W) | undefined;
+  const win = (doc.defaultView ?? undefined) as (Window & Record<string, unknown>) | undefined;
   function newState(): AgentState {
     return { counter: 0, byRef: new Map(), byEl: new WeakMap() };
   }
+  const stateKey = command.key ?? '__undAgentState';
   let state: AgentState;
   if (explicitState) state = explicitState;
-  else if (win) state = win.__undAgentState ?? (win.__undAgentState = newState());
-  else state = newState();
+  else if (win) {
+    // Own, non-writable, non-configurable slot: once created, page scripts cannot swap the
+    // table out. A value the page planted before us (accessor or wrong shape) is ignored.
+    const desc = Object.getOwnPropertyDescriptor(win, stateKey);
+    const existing = desc && 'value' in desc && !desc.configurable ? (desc.value as AgentState | undefined) : undefined;
+    if (existing && existing.byRef instanceof Map) state = existing;
+    else {
+      state = newState();
+      try {
+        Object.defineProperty(win, stateKey, { value: state, writable: false, enumerable: false, configurable: false });
+      } catch {
+        // Slot already locked by someone else: keep a private table for this call.
+      }
+    }
+  } else state = newState();
+  // Captured once per call, before any page-provided override is consulted again.
+  const getStyle: ((el: Element) => CSSStyleDeclaration) | undefined = win && typeof win.getComputedStyle === 'function' ? (win.getComputedStyle as (el: Element) => CSSStyleDeclaration).bind(win) : undefined;
 
   function weak(el: Element): { deref(): Element | undefined } {
     if (typeof WeakRef === 'function') return new WeakRef(el);
@@ -211,12 +245,12 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     if (hit) return hit;
     let res: [number, number, number, number] = [255, 255, 255, 1];
     for (let p: Element | null = el; p; p = p.parentElement) {
-      const c = parseColor(win!.getComputedStyle(p).backgroundColor);
+      const c = parseColor(getStyle!(p).backgroundColor);
       if (c && c[3] >= 0.9) {
         res = c;
         break;
       }
-      if (win!.getComputedStyle(p).backgroundImage !== 'none') {
+      if (getStyle!(p).backgroundImage !== 'none') {
         // Text over an image: we cannot judge contrast; assume visible.
         res = [-1, -1, -1, -1];
         break;
@@ -234,8 +268,8 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     if (t === 'input' && (attr(el, 'type') ?? '').toLowerCase() === 'hidden') return true;
     if (t === 'dialog' && !el.hasAttribute('open')) return true;
     if (t === 'details') return false;
-    if (layout && win && typeof win.getComputedStyle === 'function') {
-      const cs = win.getComputedStyle(el);
+    if (layout && win && getStyle) {
+      const cs = getStyle(el);
       if (cs.display === 'none') return true;
       if (cs.visibility === 'hidden' || cs.visibility === 'collapse') return true;
       if (parseFloat(cs.opacity) <= 0.05) return true;
@@ -1043,6 +1077,99 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     };
   }
 
+  // ---------------------------------------------------------------- action context
+  const OTP_HINT = /\botp\b|one.?time|2fa|mfa|totp|verification.?code|security.?code|auth.?code/i;
+  const CARD_HINT = /card.?(number|no)|cc-?num|\bcvv|\bcvc|\bcsc\b|expir/i;
+
+  /** Live facts the policy needs before acting: the form (and what it would send), submit semantics, frames. */
+  function actionContext(el: Element): Partial<ActionTarget> {
+    const out: Partial<ActionTarget> = {};
+    const t = tagOf(el);
+    const type = (attr(el, 'type') ?? '').toLowerCase();
+    const formProp = (el as HTMLInputElement).form;
+    const form = formProp && typeof formProp === 'object' ? (formProp as Element) : el.closest('form');
+    if (form) {
+      const base = baseFor(doc.URL || (win && win.location ? String(win.location.href) : ''));
+      const override = t === 'button' || (t === 'input' && (type === 'submit' || type === 'image'));
+      const actionAttr = (override && attr(el, 'formaction')) || attr(form, 'action');
+      const method = ((override && attr(el, 'formmethod')) || attr(form, 'method') || 'get').toLowerCase();
+      const ctx: FormContext = {
+        action: absUrl(actionAttr || base, base),
+        method: method === 'post' || method === 'dialog' ? method : 'get',
+        hasPassword: false,
+        hasOtp: false,
+        hasCard: false,
+        hasFile: false,
+        hasTextarea: false,
+        fields: 0,
+        data: [],
+      };
+      const fields = form.querySelectorAll('input, select, textarea, [contenteditable]');
+      for (let i = 0; i < fields.length; i++) {
+        const f = fields[i]!;
+        const ft = tagOf(f);
+        const ftype = ft === 'input' ? (attr(f, 'type') ?? 'text').toLowerCase() : ft;
+        if (ftype === 'submit' || ftype === 'button' || ftype === 'reset' || ftype === 'image') continue;
+        ctx.fields++;
+        const auto = attr(f, 'autocomplete') ?? '';
+        const hints = [attr(f, 'name'), attr(f, 'id'), attr(f, 'placeholder'), attr(f, 'aria-label'), auto].filter(Boolean).join(' ');
+        if (ftype === 'password') ctx.hasPassword = true;
+        if (/one-time-code/i.test(auto) || OTP_HINT.test(hints)) ctx.hasOtp = true;
+        if (/\bcc-/i.test(auto) || CARD_HINT.test(hints)) ctx.hasCard = true;
+        if (ftype === 'file') ctx.hasFile = true;
+        if (ft === 'textarea') ctx.hasTextarea = true;
+        if (ftype === 'hidden' || ctx.data!.length >= 20) continue;
+        const nm = clip(accName(f, roleOf(f)) || attr(f, 'name') || ftype, 60);
+        const secret = isSecretField(f, nm);
+        let v = '';
+        if (!secret && ftype !== 'file') {
+          if (ftype === 'checkbox' || ftype === 'radio') v = isChecked(f) ? 'checked' : 'unchecked';
+          else if (ft === 'select') {
+            const o = (f as HTMLSelectElement).selectedOptions;
+            v = o && o.length ? collapse(o[0]!.textContent) : '';
+          } else v = clip(controlValue(f), 120);
+        }
+        ctx.data!.push({ name: nm, value: v, secret });
+      }
+      out.form = ctx;
+      const btnType = t === 'button' ? (attr(el, 'type') ?? 'submit').toLowerCase() : type;
+      if ((t === 'button' && btnType === 'submit') || (t === 'input' && (type === 'submit' || type === 'image'))) out.submits = true;
+      // Enter in a single-line text field submits the form (implicit submission).
+      if (t === 'input' && !['checkbox', 'radio', 'submit', 'button', 'reset', 'image', 'file', 'hidden', 'range', 'color'].includes(type)) out.implicitSubmit = true;
+    }
+    if (t === 'a' && el.hasAttribute('download')) out.download = true;
+    if (el.closest('dialog, [role="dialog"], [role="alertdialog"]')) out.inDialog = true;
+    const frames = doc.querySelectorAll('iframe[src], frame[src]');
+    const origins: string[] = [];
+    for (let i = 0; i < frames.length && origins.length < 20; i++) {
+      try {
+        const o = new URL(attr(frames[i]!, 'src') ?? '', doc.URL || undefined).origin;
+        if (o && o !== 'null' && !origins.includes(o)) origins.push(o);
+      } catch {
+        /* ignore */
+      }
+    }
+    if (origins.length) out.frameOrigins = origins;
+    return out;
+  }
+
+  function marks(): Map<string, { deref(): Element | undefined }[]> {
+    if (!state.marks) state.marks = new Map();
+    return state.marks;
+  }
+
+  /** All elements including those inside open shadow roots. */
+  function allElements(root: Document | ShadowRoot | Element, out: Element[]): Element[] {
+    const list = root.querySelectorAll('*');
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i]!;
+      out.push(e);
+      const sr = (e as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot;
+      if (sr) allElements(sr, out);
+    }
+    return out;
+  }
+
   // ---------------------------------------------------------------- dispatch
   switch (command.cmd) {
     case 'snapshot':
@@ -1069,7 +1196,46 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       if (tagOf(el) === 'input') info.inputType = (attr(el, 'type') ?? 'text').toLowerCase();
       if (role === 'link' && attr(el, 'href') !== null) info.href = absUrl(attr(el, 'href')!, doc.baseURI || '');
       if (isSecretField(el, name)) info.secret = true;
-      return info;
+      const full: ActionTarget = { ...info, ...actionContext(el) };
+      return full;
+    }
+    case 'stamp': {
+      const el = lookup(command.ref);
+      if (!el) return { ok: false };
+      el.setAttribute('data-und-act', command.nonce);
+      marks().set(command.nonce, [weak(el)]);
+      const res: { ok: boolean; options?: string[] } = { ok: true };
+      if (tagOf(el) === 'select') {
+        const opts = el.querySelectorAll('option');
+        res.options = [];
+        for (let i = 0; i < opts.length; i++) res.options.push(((opts[i] as HTMLOptionElement).label || collapse(opts[i]!.textContent)).trim());
+      }
+      return res;
+    }
+    case 'markSecrets': {
+      const found: { deref(): Element | undefined }[] = [];
+      for (const e of allElements(doc, [])) {
+        const t = tagOf(e);
+        if (t !== 'input' && t !== 'textarea' && !e.hasAttribute('contenteditable')) continue;
+        if (!isSecretField(e, accName(e, roleOf(e)))) continue;
+        e.setAttribute('data-und-secret', command.nonce);
+        found.push(weak(e));
+      }
+      marks().set(command.nonce, found);
+      return found.length;
+    }
+    case 'unmark': {
+      const list = marks().get(command.nonce) ?? [];
+      marks().delete(command.nonce);
+      let n = 0;
+      for (const w of list) {
+        const e = w.deref();
+        if (!e) continue;
+        if (e.getAttribute('data-und-act') === command.nonce) e.removeAttribute('data-und-act');
+        if (e.getAttribute('data-und-secret') === command.nonce) e.removeAttribute('data-und-secret');
+        n++;
+      }
+      return n;
     }
     case 'adopt': {
       const adopted: string[] = [];
