@@ -84,7 +84,7 @@ describe('und CLI', () => {
     const r = await run('engines', '--json');
     const list = JSON.parse(r.out) as { name: string; available: boolean }[];
     expect(list.find((e) => e.name === 'lite')?.available).toBe(true);
-    expect(list.map((e) => e.name)).toEqual(['lite', 'cdp', 'chromium']);
+    expect(list.map((e) => e.name)).toEqual(['lite', 'obscura', 'lightpanda', 'cdp', 'chromium']);
   });
 
   it('scrape respects robots.txt by default and can be told not to', async () => {

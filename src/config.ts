@@ -24,6 +24,18 @@ export interface EnvConfig {
   chromiumExecutable?: string;
   auditLog?: string;
   headless: boolean;
+  obscuraBinary?: string;
+  lightpandaBinary?: string;
+  poolSize?: number;
+  poolIdleMs?: number;
+  /** Engines to treat as unavailable (UND_DISABLE_ENGINES=obscura,lightpanda). */
+  disabledEngines: string[];
+}
+
+function int(v: string | undefined): number | undefined {
+  if (v === undefined || v.trim() === '') return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
 }
 
 function truthy(v: string | undefined): boolean {
@@ -39,5 +51,10 @@ export function readEnvConfig(env: NodeJS.ProcessEnv = process.env): EnvConfig {
     chromiumExecutable: env.UND_CHROMIUM_EXECUTABLE || undefined,
     auditLog: env.UND_AUDIT_LOG || undefined,
     headless: env.UND_HEADLESS === undefined ? true : truthy(env.UND_HEADLESS),
+    obscuraBinary: env.UND_OBSCURA_BIN || undefined,
+    lightpandaBinary: env.UND_LIGHTPANDA_BIN || undefined,
+    poolSize: int(env.UND_POOL_SIZE),
+    poolIdleMs: int(env.UND_POOL_IDLE_MS),
+    disabledEngines: (env.UND_DISABLE_ENGINES ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean),
   };
 }

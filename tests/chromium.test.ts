@@ -8,6 +8,9 @@ import { hasChromium } from './helpers.js';
 import { startServer } from './server.js';
 import type { FixtureServer } from './server.js';
 
+// This suite tests the lite -> cdp -> chromium chain; keep locally installed fast engines out of it.
+process.env.UND_DISABLE_ENGINES ??= 'obscura,lightpanda';
+
 describe.skipIf(!hasChromium)('chromium engine', () => {
   let srv: FixtureServer;
   let engine: Engine;
