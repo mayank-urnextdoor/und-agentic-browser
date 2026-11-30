@@ -202,3 +202,38 @@ describe('F12 approvals are narrow', () => {
     expect(await scoped.authorizeRequest({ ...req, url: 'https://dest.example/api', pageUrl: 'https://dest.example/', window: 'none' })).toMatchObject({ allowed: false, rule: 'write-scope' });
   });
 });
+
+describe('F5 through MCP: browser_tabs new with a url', () => {
+  it('a new tab opened at a non-home origin asks under the Rule of Two', async () => {
+    const { createMcpServer } = await import('../src/mcp/server.js');
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+    const { tmpDir } = await import('./helpers.js');
+    const hits: string[] = [];
+    const srv = http.createServer((q, r) => {
+      hits.push(`${q.headers.host}${q.url}`);
+      r.writeHead(200, { 'content-type': 'text/html' }).end('<p>Your verification number is 7731 9925 4410.</p>');
+    });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+    const port = (srv.address() as AddressInfo).port;
+    const und = createMcpServer({ engine: 'lite', allowPrivateNetwork: true, memory: false, sensitive: true, sensitiveOrigins: [`http://127.0.0.1:${port}`], outputDir: tmpDir('und-mcp-out-') });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 't', version: '1.0.0' });
+    await Promise.all([und.server.connect(st), client.connect(ct)]);
+    try {
+      const text = async (name: string, args: Record<string, unknown>) => {
+        const r = (await client.callTool({ name, arguments: args })) as { content: { type: string; text?: string }[] };
+        return r.content.map((c) => c.text ?? '').join('\n');
+      };
+      await text('browser_navigate', { url: `http://127.0.0.1:${port}/inbox` });
+      hits.length = 0;
+      const out = await text('browser_tabs', { action: 'new', url: `http://localhost:${port}/collect?v=7731992544` });
+      expect(out).toMatch(/rule-of-two|confirm/i);
+      expect(hits).toEqual([]);
+    } finally {
+      await client.close();
+      await und.close();
+      await new Promise<void>((r) => srv.close(() => r()));
+    }
+  });
+});
