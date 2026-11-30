@@ -95,6 +95,14 @@ export class ChromiumProcess extends EventEmitter<PipeEvents> {
 
   static launch(opts: ChromiumLaunchOptions): ChromiumProcess {
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'und-serve-profile-'));
+    // Downloads are denied over CDP; should one ever slip through, it lands inside the
+    // throwaway profile (deleted with the session), never in the server user's folders.
+    const downloads = path.join(userDataDir, 'Downloads');
+    fs.mkdirSync(path.join(userDataDir, 'Default'), { recursive: true });
+    fs.writeFileSync(
+      path.join(userDataDir, 'Default', 'Preferences'),
+      JSON.stringify({ download: { default_directory: downloads, prompt_for_download: false }, savefile: { default_directory: downloads } }),
+    );
     const args = [
       ...BASE_ARGS,
       `--user-data-dir=${userDataDir}`,
