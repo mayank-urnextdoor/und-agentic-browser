@@ -24,7 +24,7 @@ export interface AgentState {
 }
 
 export type AgentCommand = (
-  | { cmd: 'snapshot'; layout: boolean; includeHidden: boolean; maxTextLength: number; baseUrl: string; seed: number; prefix?: string }
+  | { cmd: 'snapshot'; layout: boolean; includeHidden: boolean; maxTextLength: number; baseUrl: string; seed: number; prefix?: string; maxNodes?: number }
   | { cmd: 'markdown'; layout: boolean; baseUrl: string }
   | { cmd: 'links'; layout: boolean; baseUrl: string }
   | { cmd: 'text'; layout: boolean }
@@ -150,6 +150,9 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
    * order, no specificity, @-rules skipped) plus inline styles.
    */
   let sheetStyles: Map<Element, Record<string, string>> | undefined;
+  /** Properties the no-layout visibility check reads; rules setting none of them are skipped (one selector query less each). */
+  const VIS_PROPS =
+    /^(display|visibility|opacity|font-size|position|left|top|right|text-indent|overflow|overflow-x|overflow-y|height|max-height|width|clip|clip-path|color|background|background-color)$/;
   function styleRules(): Map<Element, Record<string, string>> {
     if (sheetStyles) return sheetStyles;
     sheetStyles = new Map();
@@ -161,8 +164,10 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       const re = /([^{}]+)\{([^{}]*)\}/g;
       let m: RegExpExecArray | null;
       while ((m = re.exec(flat))) {
+        const all: Record<string, string> = {};
+        parseDecls(m[2]!, all);
         const decls: Record<string, string> = {};
-        parseDecls(m[2]!, decls);
+        for (const k of Object.keys(all)) if (VIS_PROPS.test(k)) decls[k] = all[k]!;
         if (!Object.keys(decls).length) continue;
         for (const sel of m[1]!.split(',')) {
           const s = sel.trim();
@@ -185,10 +190,13 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     return sheetStyles;
   }
 
+  const EMPTY_STYLE: Record<string, string> = {};
   function staticStyle(el: Element): Record<string, string> {
-    const out: Record<string, string> = { ...(styleRules().get(el) ?? {}) };
+    const sheet = styleRules().get(el);
     const s = attr(el, 'style');
-    if (s) parseDecls(s, out);
+    if (!s) return sheet ?? EMPTY_STYLE;
+    const out: Record<string, string> = sheet ? { ...sheet } : {};
+    parseDecls(s, out);
     return out;
   }
 
@@ -260,8 +268,18 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     return res;
   }
 
+  /** isHiddenSelf results for this call (snapshot, markdown and name computation ask about the same elements many times). */
+  const hiddenCache = new Map<Element, boolean>();
   /** True if the element itself (not counting ancestors) makes its subtree non-rendered. */
   function isHiddenSelf(el: Element): boolean {
+    const hit = hiddenCache.get(el);
+    if (hit !== undefined) return hit;
+    const res = computeHiddenSelf(el);
+    hiddenCache.set(el, res);
+    return res;
+  }
+
+  function computeHiddenSelf(el: Element): boolean {
     if (el.hasAttribute('hidden')) return true;
     if (attr(el, 'aria-hidden') === 'true') return true;
     const t = tagOf(el);
@@ -312,6 +330,76 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       const bg = parseColor((st['background-color'] ?? st['background'])!);
       if (fg && bg && bg[3] >= 0.9 && contrast(fg, bg) < 1.25) return true;
     }
+    return conventionallyHidden(el);
+  }
+
+  /**
+   * No-layout engines cannot evaluate external stylesheets. These are the hiding conventions
+   * that do not depend on the stylesheet's content and that real pages use heavily: utility
+   * classes (`hidden`, `d-none`, ...; not when a breakpoint class shows the element again), CSS checkbox-hack popups (an unchecked
+   * `aria-haspopup` checkbox followed by its menu), disclosure content whose controller says
+   * `aria-expanded="false"`, and "skip to content" links.
+   */
+  // Screen-reader-only classes are deliberately absent: that text is part of accessible names.
+  const HIDDEN_CLASS = /^(hidden|d-none|hide|is-hidden|u-hidden|invisible)$/;
+  const SHOWN_AT_BREAKPOINT = /^(d-(sm|md|lg|xl|xxl)-|(sm|md|lg|xl|2xl):)(block|flex|inline|inline-block|inline-flex|grid|inline-grid|table|table-cell|contents|flow-root|list-item)$/;
+  let collapsedIds: Set<string> | undefined;
+  let popupClosed: Set<Element> | undefined;
+  let autocollapse: number | undefined;
+  function collapsedTable(table: Element): boolean {
+    const tokens = (attr(table, 'class') ?? '').split(/\s+/);
+    if (!tokens.includes('mw-collapsible')) return false;
+    if (tokens.includes('mw-collapsed')) return true;
+    if (!tokens.includes('autocollapse')) return false;
+    // MediaWiki collapses "autocollapse" boxes when the page has more than one.
+    if (autocollapse === undefined) autocollapse = doc.querySelectorAll('.autocollapse').length;
+    return autocollapse > 1;
+  }
+  function conventionallyHidden(el: Element): boolean {
+    const cls = attr(el, 'class');
+    if (cls) {
+      const tokens = cls.split(/\s+/);
+      if (tokens.some((c) => HIDDEN_CLASS.test(c)) && !tokens.some((c) => SHOWN_AT_BREAKPOINT.test(c))) return true;
+      // Bootstrap collapse panels are display:none until `.show` (`.in` in Bootstrap 3); a navbar's collapse shows on desktop.
+      if (tokens.includes('collapse') && !tokens.includes('show') && !tokens.includes('in') && !tokens.includes('navbar-collapse')) return true;
+    }
+    const t = tagOf(el);
+    // MediaWiki collapsible tables (navboxes): only the title row shows until expanded.
+    if (t === 'tr') {
+      const table = el.closest('table');
+      if (table && collapsedTable(table) && el !== table.querySelector('tr')) return true;
+    }
+    if (t !== 'label' && t !== 'input') {
+      if (!popupClosed) {
+        // Elements after an unchecked aria-haspopup checkbox (`:not(:checked) ~ .menu`), built once.
+        popupClosed = new Set();
+        const boxes = doc.querySelectorAll('input[aria-haspopup]');
+        for (let i = 0; i < boxes.length; i++) {
+          const b = boxes[i]!;
+          const hp = attr(b, 'aria-haspopup');
+          if ((attr(b, 'type') ?? '').toLowerCase() !== 'checkbox' || hp === 'false' || isChecked(b)) continue;
+          for (let s = b.nextElementSibling; s; s = s.nextElementSibling) {
+            if (popupClosed.has(s)) break;
+            popupClosed.add(s);
+          }
+        }
+      }
+      if (popupClosed.has(el)) return true;
+    }
+    const id = attr(el, 'id');
+    if (id) {
+      if (!collapsedIds) {
+        collapsedIds = new Set();
+        const ctl = doc.querySelectorAll('[aria-expanded="false"][aria-controls]');
+        for (let i = 0; i < ctl.length; i++) {
+          const c = ctl[i]!;
+          if (roleOf(c) === 'combobox' || tagOf(c) === 'input') continue;
+          for (const x of (attr(c, 'aria-controls') ?? '').split(/\s+/)) if (x) collapsedIds.add(x);
+        }
+      }
+      if (collapsedIds.has(id)) return true;
+    }
+    if (t === 'a' && /^#/.test(attr(el, 'href') ?? '') && /^(skip|jump) to\b/i.test(collapse(el.textContent))) return true;
     return false;
   }
 
@@ -439,16 +527,25 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     return out;
   }
 
+  /** `label[for]` elements by target id, built once per call. */
+  let labelsFor: Map<string, Element[]> | undefined;
   function labelText(el: Element): string {
     const id = attr(el, 'id');
     if (id) {
-      const labels = doc.querySelectorAll('label[for]');
-      for (let i = 0; i < labels.length; i++) {
-        const l = labels[i]!;
-        if (attr(l, 'for') === id) {
-          const t = collapse(textOf(l, true));
-          if (t) return t;
+      if (!labelsFor) {
+        labelsFor = new Map();
+        const labels = doc.querySelectorAll('label[for]');
+        for (let i = 0; i < labels.length; i++) {
+          const l = labels[i]!;
+          const f = attr(l, 'for') ?? '';
+          const list = labelsFor.get(f);
+          if (list) list.push(l);
+          else labelsFor.set(f, [l]);
         }
+      }
+      for (const l of labelsFor.get(id) ?? []) {
+        const t = collapse(textOf(l, true));
+        if (t) return t;
       }
     }
     const wrap = el.closest('label');
@@ -523,13 +620,45 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     return SECRET_HINT.test(hints);
   }
 
+  /** How many elements carry each id (built once per call; a path may only anchor on a unique id). */
+  let idCounts: Map<string, number> | undefined;
+  function uniqueId(id: string): boolean {
+    if (!idCounts) {
+      idCounts = new Map();
+      const all = doc.querySelectorAll('[id]');
+      for (let i = 0; i < all.length; i++) {
+        const v = attr(all[i]!, 'id') ?? '';
+        idCounts.set(v, (idCounts.get(v) ?? 0) + 1);
+      }
+    }
+    return idCounts.get(id) === 1;
+  }
+  /** `:nth-of-type` index of every element, filled one parent at a time (linear in the page, not per element). */
+  const typeIndex = new Map<Element, number>();
+  function nthOfType(el: Element): number {
+    const hit = typeIndex.get(el);
+    if (hit !== undefined) return hit;
+    const p = el.parentElement;
+    if (!p) return 1;
+    const seen = new Map<string, number>();
+    const kids = p.children;
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i]!;
+      const t = tagOf(k);
+      const n = (seen.get(t) ?? 0) + 1;
+      seen.set(t, n);
+      typeIndex.set(k, n);
+    }
+    return typeIndex.get(el) ?? 1;
+  }
+  /** Structural CSS path used to re-locate the element in another engine's DOM (see `adopt`). */
   function cssPath(el: Element): string | undefined {
     const parts: string[] = [];
     let cur: Element | null = el;
     while (cur && cur.nodeType === 1) {
       const t = tagOf(cur);
       const id = attr(cur, 'id');
-      if (id && /^[A-Za-z][\w-]*$/.test(id) && doc.querySelectorAll('#' + id).length === 1) {
+      if (id && /^[A-Za-z][\w-]*$/.test(id) && uniqueId(id)) {
         parts.unshift('#' + id);
         return parts.join(' > ');
       }
@@ -542,13 +671,7 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
         // Detached or inside a shadow root: not addressable by a document-level path.
         return undefined;
       }
-      let idx = 1;
-      let sib = cur.previousElementSibling;
-      while (sib) {
-        if (tagOf(sib) === t) idx++;
-        sib = sib.previousElementSibling;
-      }
-      parts.unshift(`${t}:nth-of-type(${idx})`);
+      parts.unshift(`${t}:nth-of-type(${nthOfType(cur)})`);
       cur = parent;
     }
     return parts.length ? parts.join(' > ') : undefined;
@@ -581,6 +704,15 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     const hidden = { count: 0, samples: [] as string[] };
     const base = baseFor(cmd.baseUrl);
     const BREAK: RawNode = { role: '#break', tag: '#break' };
+    // Hard caps so a pathological page (tens of thousands of nodes) stays near-linear and
+    // bounded; the snapshot says where it stopped.
+    const MAX_OUT = cmd.maxNodes ?? 20000;
+    const MAX_VISIT = MAX_OUT * 10;
+    let produced = 0;
+    let visited = 0;
+    let truncatedAt = 0;
+    /** Ordinal of each interactive element among those with the same tag, name and href (fallback key for `adopt`). */
+    const ordinals = new Map<string, number>();
 
     function noteHidden(el: Element) {
       const s = collapse(el.textContent);
@@ -679,10 +811,16 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
     }
 
     function walk(node: Node, out: RawNode[], hiddenCtx: boolean, textAllowed: boolean) {
+      if (truncatedAt) return;
+      if (produced >= MAX_OUT || visited >= MAX_VISIT) {
+        truncatedAt = produced;
+        return;
+      }
       if (node.nodeType === 3) {
         if (!textAllowed) return;
         const s = collapse(node.nodeValue);
         if (!s) return;
+        produced++;
         const tn: RawNode = { role: 'text', tag: '#text', text: s };
         if (hiddenCtx) tn.hidden = true;
         const pe = node.parentElement;
@@ -694,6 +832,7 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
         return;
       }
       if (node.nodeType !== 1) return;
+      visited++;
       const el = node as Element;
       const t = tagOf(el);
       if (SKIP_TAGS.has(t)) return;
@@ -725,6 +864,7 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
         return;
       }
 
+      produced++;
       const n = describeElement(el, effRole, interactive, isHidden);
       const kids: RawNode[] = [];
       if (LEAF_ROLES.has(effRole) || t === 'select' || t === 'textarea') {

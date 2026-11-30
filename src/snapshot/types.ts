@@ -70,6 +70,10 @@ export interface RawSnapshot {
   nodes: RawNode[];
   /** Non-rendered text that was dropped (count + a few samples for injection checks). */
   hiddenText: { count: number; samples: string[] };
+  /** The walk stopped after this many nodes (pathologically large page); the rest is missing. */
+  truncatedAt?: number;
+  /** The page looks like a client-rendered app shell whose scripts have not rendered it ("Loading..."). */
+  appShell?: boolean;
   viewport?: { width: number; height: number; scrollX: number; scrollY: number; scrollHeight: number };
 }
 
