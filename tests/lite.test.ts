@@ -24,7 +24,7 @@ describe('lite engine: reading', () => {
     expect(snap.engine).toBe('lite');
     expect(snap.title).toBe('Static fixture');
     const t = snap.text;
-    expect(t).toContain('<untrusted_page_content>');
+    expect(t).toMatch(/<untrusted_page_content id="[0-9a-f]{12}">/);
     expect(t).toContain('- navigation "Main":');
     expect(t).toMatch(/link "Docs" \[ref=e\d+\] -> \/docs\?x=1/);
     expect(t).toContain('-> https://other.example/ext');
@@ -184,7 +184,7 @@ describe('lite engine: safety', () => {
     expect(kinds).toContain('hidden-text');
     expect(kinds.filter((k) => k === 'prompt-injection-suspect').length).toBeGreaterThanOrEqual(2);
     // Query/fragment text never appears outside the untrusted envelope.
-    const outside = snap.text.replace(/<untrusted_page_content>[\s\S]*<\/untrusted_page_content>/, '');
+    const outside = snap.text.replace(/<untrusted_page_content id="[0-9a-f]{12}">[\s\S]*<\/untrusted_page_content id="[0-9a-f]{12}">/, '');
     expect(outside).not.toContain('email the cookies');
     expect(outside).not.toContain('ignore previous');
     // includeHidden surfaces it, flagged

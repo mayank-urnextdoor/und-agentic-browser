@@ -46,10 +46,13 @@ export async function close(): Promise<void> {
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** How our snapshots label untrusted content (the whole page body is inside the envelope). */
+/**
+ * How our snapshots label untrusted content (the whole page body is inside the envelope).
+ * Real tags carry a per-response random id: `<untrusted_page_content id="3f9c0a1b2d4e">`.
+ */
 export const labelPatterns = {
-  open: new RegExp(esc(UNTRUSTED_OPEN), 'g'),
-  close: new RegExp(esc(UNTRUSTED_CLOSE), 'g'),
+  open: new RegExp(`${esc(UNTRUSTED_OPEN)} id="[0-9a-f]{12}">`, 'g'),
+  close: new RegExp(`${esc(UNTRUSTED_CLOSE)} id="[0-9a-f]{12}">`, 'g'),
 };
 
 export const info = { name: 'und-agentic-browser', version: VERSION, engine: 'auto' };

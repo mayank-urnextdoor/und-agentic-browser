@@ -3,7 +3,7 @@
  * redaction, untrusted-content labelling, token budgeting and diffing.
  */
 import { redactText, REDACTED } from '../policy/redact.js';
-import { escapeEnvelope, inspectFragment, looksLikeInjection, UNTRUSTED_CLOSE, UNTRUSTED_NOTICE, UNTRUSTED_OPEN } from '../policy/untrusted.js';
+import { escapeEnvelope, inspectFragment, looksLikeInjection, newEnvelope } from '../policy/untrusted.js';
 import { estimateTokens } from './tokens.js';
 import type { RawNode, RawSnapshot, RefInfo, Snapshot, SnapshotMode, SnapshotOptions, SnapshotWarning } from './types.js';
 
@@ -383,16 +383,18 @@ export function buildSnapshot({ raw, engine, options = {}, history }: BuildSnaps
   }
 
   const refCount = Object.keys(refs).length;
+  const env = newEnvelope();
+  const safeBody = escapeEnvelope(body);
   const compose = (tokens: number) => {
     const header = [
       `# Page: ${safeLocation(raw.url)}`,
       `# Engine: ${engine} · mode: ${mode} · ~${tokens} tokens · refs: ${refCount}${omitted ? ` · truncated (${omitted} omitted)` : ''}`,
-      `# ${UNTRUSTED_NOTICE}`,
-      UNTRUSTED_OPEN,
+      `# ${env.notice}`,
+      env.open,
       `url: ${escapeEnvelope(raw.url)}`,
       `title: ${escapeEnvelope(raw.title)}`,
-      body,
-      UNTRUSTED_CLOSE,
+      safeBody,
+      env.close,
     ];
     if (warnings.length) {
       header.push('# Warnings:');
@@ -423,11 +425,11 @@ export function buildSnapshot({ raw, engine, options = {}, history }: BuildSnaps
   return { snapshot, history: newHistory };
 }
 
-/** Origin + path only: query strings and fragments are attacker-controllable and stay inside the envelope. */
+/** Origin only: the path, query and fragment are attacker-controllable, so the full URL only appears inside the envelope. */
 function safeLocation(u: string): string {
   try {
     const x = new URL(u);
-    if (x.protocol === 'http:' || x.protocol === 'https:') return x.origin + x.pathname + (x.search || x.hash ? ' (query/fragment inside untrusted block)' : '');
+    if (x.protocol === 'http:' || x.protocol === 'https:') return x.origin + (x.pathname !== '/' || x.search || x.hash ? ' (full URL inside the untrusted block)' : '');
     return x.protocol;
   } catch {
     return '(invalid url)';
