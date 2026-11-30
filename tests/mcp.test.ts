@@ -153,7 +153,11 @@ describe('MCP server: tools and reading (lite)', () => {
       }
       const click = tools.find((t) => t.name === 'browser_click')!;
       expect(Object.keys(click.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(['ref', 'confirm_token']));
-      expect(s.client.getInstructions()).toContain('untrusted_page_content');
+      const instructions = s.client.getInstructions() ?? '';
+      expect(instructions).toContain('untrusted_page_content');
+      // Confirmations are explained once, concisely: tokens, navigation, Rule of Two, scope, hard blocks.
+      for (const k of ['confirm_token', 'browser_navigate', 'Rule of Two', 'write scope', 'Blocked by policy', 'do not retry']) expect(instructions).toContain(k);
+      expect(instructions.length).toBeLessThan(2600);
     } finally {
       await s.close();
     }
