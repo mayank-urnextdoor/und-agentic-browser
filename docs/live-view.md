@@ -98,17 +98,18 @@ Treat the URL like a password while the process runs: anyone who can open it on 
 
 - `startLiveView(opts)` -> `LiveView { url, origin, token, hub, policyOptions(base), attach(browserOrPage), close() }`
 - `createLiveBrowser(browserOptions & { live? })` -> `{ browser, live }`
-- `LiveHub`: `confirm` (ConfirmHandler), `handoff` (HandoffHandler), `auditSink`, `decide(id, approve)`, `finishHandoff(id)`, `input(handoffId, event)`, `state()`, `events` (`state`, `frame`, `human`).
+- `LiveHub`: `confirm` (ConfirmHandler), `ask(action, reason, safety?)` (same, resolving `approved` / `denied` / `timeout` / `shutdown`), `handoff` (HandoffHandler), `auditSink`, `decide(id, approve)`, `finishHandoff(id)`, `input(handoffId, event)`, `state()`, `events` (`state`, `frame`, `human`, `pending` when an approval starts waiting, `handoff` when a hand-off starts).
+- `LiveServer`: `url`, `origin`, `token`, `watching` (someone has the view open: an event stream, or a poll in the last 10 s).
 - `UndPage` additions: `handoff(reason, { timeoutMs?, snapshot? })`, `handoffActive`, `events` (`action`, `navigate`, `snapshot`, `handoff`, `engine`, `close`), `onBeforeAction(hook)`, `handoffHandler`. `UndBrowser`: `events` (`page`), `handoffHandler`, `openPages()`.
 
-HTTP routes (all need the cookie or bearer token): `GET /`, `GET /assets/app.js`, `GET /assets/app.css`, `GET /api/state`, `GET /api/events` (server-sent events: `state`, `frame`), `POST /api/confirm {id, decision: 'approve'|'deny'}`, `POST /api/handoff/done {id}`, `POST /api/handoff/input {id, event}`.
+HTTP routes (all need the cookie or bearer token): `GET /`, `GET /assets/app.js`, `GET /assets/app.css`, `GET /api/state`, `GET /api/events` (server-sent events: `state`, `frame`), `GET /api/frame` (latest frame, for polling), `POST /api/confirm {id, decision: 'approve'|'deny'}`, `POST /api/handoff/done {id}`, `POST /api/handoff/input {id, event}`.
 
 ## Limitations
 
 - The screencast and input forwarding need a Chromium CDP session (`chromium` or `cdp` engines). The live view reads the Playwright page behind a session structurally (`playwrightPageOf`) so the engine contract did not change; a future `Session.cdp()` hook would make that explicit.
 - Human clicks inside cross-origin iframes reach the page but are not described on the timeline or recorded as steps.
 - One hand-off per page at a time. The view follows the most recently active page.
-- The MCP server can call `page.handoff()` once it wires a live view; no MCP tool is registered here.
+- Browsers without `EventSource` (some embedded or agent browsers), or where the event stream keeps failing, fall back to polling `/api/state` and `/api/frame` once a second; the status pill then reads "Live (polling)".
 
 ## With the safety layer
 
@@ -116,4 +117,4 @@ The live view's confirm handler is a regular `ConfirmHandler`: it receives the P
 
 The audit tail shows the hash-chained entries exactly as the JSONL log wrote them (`#seq` and the start of each entry's hash); without a log file the hub chains them in memory the same way. `und audit verify <file>` checks the file.
 
-`und mcp --live` starts the same live view next to an MCP server: watch the agent, read the audit tail, and take over for `browser_handoff`. Confirmations stay in the MCP client (elicitation or confirm tokens).
+`und mcp --live` starts the same live view next to an MCP server, at startup: watch the agent, read the audit tail, and take over for `browser_handoff`. Approvals go to the MCP client when it supports elicitation; otherwise they appear here (a person clicks Approve), and confirm tokens are the last resort. The URL is printed on stderr and written owner-only to `<cache>/live/mcp-<pid>.url` because MCP clients usually hide stderr; `--live-open` opens it in the default browser when something is waiting. While an approval waits, the console prints `waiting for approval in the live view: <url>` (also for `und live`). See [mcp.md](mcp.md#live-view).

@@ -1,7 +1,13 @@
 #!/usr/bin/env node
-import { runCli } from './run.js';
+const argv = process.argv.slice(2);
+const io = { stdout: process.stdout, stderr: process.stderr };
 
-runCli(process.argv.slice(2)).then(
+// `und mcp` is started by MCP clients that wait for `initialize`: go straight to the MCP
+// command without loading the rest of the CLI (the browser layer loads on the first tool call).
+const main: Promise<number> =
+  argv[0] === 'mcp' ? import('./commands/mcp.js').then((m) => m.runMcpCommand(argv.slice(1), io)) : import('./run.js').then((m) => m.runCli(argv, io));
+
+main.then(
   (code) => {
     process.exitCode = code;
   },

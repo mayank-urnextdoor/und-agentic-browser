@@ -2,6 +2,7 @@
  * Configuration of the MCP server (`und mcp`). Everything here is set by the operator
  * (CLI flags / embedding code), never by the model or by page content.
  */
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { LiveHub } from '../live/hub.js';
@@ -70,8 +71,19 @@ export interface McpServerOptions {
   sensitiveOrigins?: string[];
   /** Treat the whole session as having sensitive access (Rule of Two). */
   sensitive?: boolean;
-  /** Serve a loopback live view (screencast, confirmations, hand-off). */
+  /**
+   * Serve a loopback live view (screencast, audit tail, hand-off; approvals when the client has
+   * no elicitation). `open`: open it in the system browser when a hand-off or approval waits
+   * and nobody has it open.
+   */
   live?: boolean | { port?: number; open?: boolean };
+  /** File the live view URL was written to (`und mcp --live`); the model is told to point the user there. */
+  liveUrlFile?: string;
+  /**
+   * How long a hand-off or a live view approval waits for someone to open the live view before
+   * the model is told to send the user there (ms). Default 10000.
+   */
+  liveWaitMs?: number;
   /**
    * One live view shared by several MCP sessions (`und mcp --http --live`): the hub lists the
    * pages of every session and the server runs once, so a fixed `--live-port` works with any
@@ -84,7 +96,8 @@ export interface McpServerOptions {
   cacheDir?: string;
 }
 
-export interface ResolvedOptions extends Required<Omit<McpServerOptions, 'profileDir' | 'cdpEndpoint' | 'auditLog' | 'cacheDir' | 'allowedOrigins' | 'allowedWriteOrigins' | 'blockedHosts' | 'scope' | 'live' | 'liveShared'>> {
+export interface ResolvedOptions extends Required<Omit<McpServerOptions, 'profileDir' | 'cdpEndpoint' | 'auditLog' | 'cacheDir' | 'allowedOrigins' | 'allowedWriteOrigins' | 'blockedHosts' | 'scope' | 'live' | 'liveShared' | 'liveUrlFile'>> {
+  liveUrlFile?: string;
   liveShared?: McpServerOptions['liveShared'];
   scope?: McpServerOptions['scope'];
   live?: { port?: number; open?: boolean };
@@ -97,6 +110,22 @@ export interface ResolvedOptions extends Required<Omit<McpServerOptions, 'profil
   blockedHosts: string[];
 }
 
+/**
+ * Absolute path with the real (long) names: on Windows the temp directory is often reported in
+ * 8.3 form (C:\Users\MAYANK~1\...), which is confusing in messages. Paths that do not exist
+ * yet keep their resolved form below the nearest existing parent.
+ */
+export function realPath(p: string): string {
+  const abs = path.resolve(p);
+  try {
+    return fs.realpathSync.native(abs);
+  } catch {
+    const parent = path.dirname(abs);
+    if (parent === abs) return abs;
+    return path.join(realPath(parent), path.basename(abs));
+  }
+}
+
 export function resolveOptions(o: McpServerOptions = {}): ResolvedOptions {
   return {
     engine: o.engine ?? 'auto',
@@ -106,8 +135,8 @@ export function resolveOptions(o: McpServerOptions = {}): ResolvedOptions {
     allowedWriteOrigins: o.allowedWriteOrigins ?? [],
     blockedHosts: o.blockedHosts ?? [],
     allowPrivateNetwork: o.allowPrivateNetwork ?? false,
-    outputDir: path.resolve(o.outputDir ?? path.join(os.tmpdir(), 'und-mcp-output')),
-    profileDir: o.profileDir ? path.resolve(o.profileDir) : undefined,
+    outputDir: realPath(o.outputDir ?? path.join(os.tmpdir(), 'und-mcp-output')),
+    profileDir: o.profileDir ? realPath(o.profileDir) : undefined,
     snapshotMode: o.snapshotMode ?? 'full',
     snapshotMaxTokens: o.snapshotMaxTokens ?? 5000,
     actionSnapshot: o.actionSnapshot ?? 'diff',
@@ -127,5 +156,7 @@ export function resolveOptions(o: McpServerOptions = {}): ResolvedOptions {
     sensitive: o.sensitive ?? false,
     live: o.live === true ? {} : o.live || (o.liveShared ? {} : undefined),
     liveShared: o.liveShared,
+    liveUrlFile: o.liveUrlFile,
+    liveWaitMs: o.liveWaitMs ?? 10_000,
   };
 }

@@ -118,3 +118,8 @@ export function userFunctionExpression(fnSource: string, ref?: string): InPage {
   return Promise.resolve(v).then((r) => { try { return JSON.parse(JSON.stringify(r === undefined ? null : r)); } catch (e) { return String(r); } });`,
   );
 }
+
+/** Size of the document (element count and scroll height), to notice content still being added (lazy loading). */
+export function domSizeExpression(): InPage {
+  return withRef(undefined, null, `return document.getElementsByTagName('*').length + ':' + (document.body ? document.body.scrollHeight : 0);`);
+}
