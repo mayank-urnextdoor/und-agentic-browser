@@ -16,7 +16,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { readEnvConfig } from './config.js';
-import { ConfirmationRequiredError, EngineCapabilityError, EngineUnavailableError, PolicyViolationError, UndError } from './errors.js';
+import { ActionError, ConfirmationRequiredError, EngineCapabilityError, EngineUnavailableError, EvaluationError, NavigationError, NetworkError, PolicyViolationError, UndError } from './errors.js';
 import { detectEngines, getEngineFactory } from './engines/registry.js';
 import type { EngineInfo } from './engines/registry.js';
 import type {
@@ -45,11 +45,24 @@ import type { PolicyOptions } from './policy/policy.js';
 import { Policy } from './policy/policy.js';
 import type { RouterAttempt, RouterDecision } from './router.js';
 import { Router, RouterMemory } from './router.js';
+import { suggest } from './suggest.js';
 import type { LinkInfo, RefInfo, Snapshot, SnapshotOptions } from './snapshot/types.js';
 
+/** Built-in engine names; registered custom engines are accepted too (any string). */
+export type EngineName = 'auto' | 'lite' | 'obscura' | 'lightpanda' | 'cdp' | 'chromium';
+
+/**
+ * Options for `createBrowser`. The browser owns engine processes (Chromium, Obscura,
+ * Lightpanda) and connection pools: always `await browser.close()` when done (in a
+ * `finally`), or the Node process will not exit.
+ */
 export interface BrowserOptions {
-  /** 'auto' (default) or an engine name: 'lite' | 'cdp' | 'chromium' | custom. */
-  engine?: string;
+  /**
+   * 'auto' (default) or an engine name. An unknown name throws EngineUnavailableError
+   * (`known: false`, with `suggestions`); a known engine that is not usable here (Chromium not
+   * installed, no CDP endpoint) throws EngineUnavailableError saying why.
+   */
+  engine?: EngineName | (string & {});
   /** Allow automatic escalation to more capable engines. Default true. */
   escalate?: boolean;
   /** Policy instance or options. Default: SSRF protection on, everything else open. */
@@ -270,6 +283,11 @@ export class UndBrowser {
     this.pages.delete(page);
   }
 
+  /**
+   * Close every page and stop every engine this browser started (browser processes,
+   * managed Obscura / Lightpanda processes, proxies). Required: until it runs, child
+   * processes and sockets keep the Node process alive.
+   */
   async close(): Promise<void> {
     await Promise.all([...this.pages].map((p) => p.close()));
     await Promise.all([...this.engines.values()].map((e) => e.close()));
@@ -277,6 +295,13 @@ export class UndBrowser {
   }
 }
 
+/**
+ * Create a browser. Call `browser.close()` when done (engines run child processes that keep
+ * Node alive otherwise):
+ *
+ *   const browser = await createBrowser();
+ *   try { ... } finally { await browser.close(); }
+ */
 export async function createBrowser(options: BrowserOptions = {}): Promise<UndBrowser> {
   const env = readEnvConfig();
   const engineConfig: EngineConfig = {
@@ -297,6 +322,15 @@ export async function createBrowser(options: BrowserOptions = {}): Promise<UndBr
     return e;
   });
   const usable = available.filter((e) => e.available);
+  if (engine !== 'auto' && !usable.some((e) => e.name === engine)) {
+    const info = available.find((e) => e.name === engine);
+    if (!info) {
+      const names = ['auto', ...available.map((e) => e.name)];
+      const near = suggest(engine, names);
+      throw new EngineUnavailableError(engine, `unknown engine "${engine}"${near.length ? ` (did you mean "${near[0]}"?)` : ''}; known engines: ${names.join(', ')}`, { known: false, suggestions: near });
+    }
+    throw new EngineUnavailableError(engine, `engine "${engine}" is not available: ${info.detail}`);
+  }
   const cacheDir = options.cacheDir ?? env.cacheDir;
   let memory: RouterMemory | undefined;
   if (options.memory !== false) {
@@ -392,11 +426,13 @@ export class UndPage {
     try {
       await this.policy.authorize({ kind: 'goto', sessionId: this.id, pageUrl, url, destination: url });
       await this.policy.assertUrl(url, 'navigation').catch(async (err: unknown) => {
-        await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: 'denied', url, reason: (err as Error).message });
+        // A name that does not resolve is a network failure, not a policy decision.
+        if (err instanceof NetworkError) await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: 'error', url, error: err.message });
+        else await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: 'denied', url, reason: (err as Error).message });
         throw err;
       });
     } catch (err) {
-      report(err instanceof ConfirmationRequiredError ? 'rejected' : 'denied', err);
+      report(err instanceof ConfirmationRequiredError ? 'rejected' : err instanceof NetworkError ? 'error' : 'denied', err);
       throw err;
     }
     try {
@@ -497,14 +533,15 @@ export class UndPage {
       let result: GotoResult;
       try {
         result = await session.goto(url, opts);
-      } catch (err) {
+      } catch (e) {
+        const err = this.networkCause(e, url);
         attempt.ms = Date.now() - t0;
         attempt.outcome = 'failed';
         attempt.reason = (err as Error).message;
         if (session !== this.session) await session.close().catch(() => undefined);
         lastErr = err;
-        // Policy violations and plain network failures on `lite` will not improve elsewhere.
-        if (err instanceof PolicyViolationError || engineName === 'lite') break;
+        // Policy violations and network failures (DNS, refused) will not improve elsewhere.
+        if (err instanceof PolicyViolationError || err instanceof NetworkError || engineName === 'lite') break;
         engineName = router.next(engineName);
         if (engineName) decision.escalations++;
         continue;
@@ -560,6 +597,18 @@ export class UndPage {
     await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: 'error', url, error: (lastErr as Error)?.message });
     if (lastErr) throw lastErr;
     throw new UndError('NO_ENGINE', `no engine could load ${url}`);
+  }
+
+  /**
+   * A browser engine behind the pinning proxy only sees "tunnel connection failed" / "empty
+   * response" when a host does not resolve or refuses the connection; the proxy recorded the
+   * real cause on the policy. Report it as a NetworkError naming that cause.
+   */
+  private networkCause(err: unknown, url: string): unknown {
+    if (!(err instanceof NavigationError) || err instanceof NetworkError) return err;
+    const n = this.policy.recentNetworkError(err.url) ?? this.policy.recentNetworkError(url);
+    if (!n) return err;
+    return new NetworkError(err.url, `navigation to ${err.url} failed: net::${n.code} (${n.reason})`, { cause: err });
   }
 
   private assertOpen(): void {
@@ -819,8 +868,9 @@ export class UndPage {
     } catch (err) {
       await this.policy.audit({ action: kind, sessionId: this.id, outcome: err instanceof PolicyViolationError ? 'blocked' : 'error', engine: this.engine, url: this.url(), ref: t.ref, selector: t.selector, target: auditTarget, valueLength: extra.valueLength, secretRef: extra.secretRef, rules: err instanceof PolicyViolationError ? [err.rule] : undefined, error: (err as Error).message, durationMs: Date.now() - t0 });
       if (err instanceof Error) err.message = this.policy.safety.secrets.scrub(err.message);
-      report('error', err);
-      throw err;
+      const wrapped = wrapEngineError(kind, err);
+      report('error', wrapped);
+      throw wrapped;
     }
   }
 
@@ -995,6 +1045,19 @@ export class UndPage {
     this.emit('close');
     this.events.removeAllListeners();
   }
+}
+
+/**
+ * Errors from the engine layer (Playwright, CDP) become UndError subclasses with a code, the
+ * original kept as `cause`: ActionError (`ACTION_FAILED` / `ACTION_TIMEOUT`) or, for
+ * `evaluate`, EvaluationError (`EVALUATION_FAILED`). Errors that are already ours pass through.
+ */
+function wrapEngineError(kind: ActionKind, err: unknown): unknown {
+  if (err instanceof UndError || !(err instanceof Error)) return err;
+  const message = err.message;
+  if (kind === 'evaluate') return new EvaluationError(`evaluate failed: ${message}`, { cause: err });
+  const timeout = err.name === 'TimeoutError' || /Timeout \d+ms exceeded/.test(err.message);
+  return new ActionError(kind, `${kind} failed: ${message}`, { cause: err, code: timeout ? 'ACTION_TIMEOUT' : 'ACTION_FAILED' });
 }
 
 /**

@@ -9,8 +9,8 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { allowAll, autoDeny, chromiumFactory, ConfirmationRequiredError, createBrowser, JsonlAuditLog, Policy, PolicyViolationError, verifyAuditFile } from '../src/index.js';
-import type { Engine, PlaywrightSession } from '../src/index.js';
+import { allowAll, autoDeny, chromiumFactory, ConfirmationRequiredError, createBrowser, JsonlAuditLog, Policy, PolicyViolationError, verifyAuditFile } from '../src/advanced.js';
+import type { Engine, PlaywrightSession } from '../src/advanced.js';
 import { hasChromium, tmpDir } from './helpers.js';
 
 interface Srv {

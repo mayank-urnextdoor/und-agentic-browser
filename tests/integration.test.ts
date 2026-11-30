@@ -11,7 +11,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseMcpArgs } from '../src/cli/commands/mcp.js';
-import { createBrowser, JsonlAuditLog, LiveHub, Policy, startPolicyProxy, verifyAuditFile } from '../src/index.js';
+import { createBrowser, JsonlAuditLog, LiveHub, Policy, startPolicyProxy, verifyAuditFile } from '../src/advanced.js';
 import { createMcpServer } from '../src/mcp/server.js';
 import type { McpServerOptions } from '../src/mcp/options.js';
 import { hasChromium, tmpDir } from './helpers.js';

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildSnapshot, estimateTokens, LiteEngine, Policy } from '../src/index.js';
-import type { RawSnapshot } from '../src/index.js';
+import { buildSnapshot, estimateTokens, LiteEngine, Policy } from '../src/advanced.js';
+import type { RawSnapshot } from '../src/advanced.js';
 import { startServer } from './server.js';
 import type { FixtureServer } from './server.js';
 

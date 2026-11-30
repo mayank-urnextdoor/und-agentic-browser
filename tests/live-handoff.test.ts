@@ -5,9 +5,9 @@
  */
 import http from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { UndBrowser, UndPage } from '../src/index.js';
-import type { PlaywrightSession } from '../src/index.js';
-import { sensitiveActionGate } from '../src/index.js';
+import type { UndBrowser, UndPage } from '../src/advanced.js';
+import type { PlaywrightSession } from '../src/advanced.js';
+import { sensitiveActionGate } from '../src/advanced.js';
 import { createLiveBrowser } from '../src/live/index.js';
 import type { LiveView } from '../src/live/index.js';
 import { Recorder } from '../src/record/index.js';
