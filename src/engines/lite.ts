@@ -92,21 +92,27 @@ export function withExplicitStructure(html: string): string {
 export class LiteSession extends BaseSession {
   readonly engine = 'lite';
   readonly capabilities = LITE_CAPABILITIES;
-  private readonly jar = new CookieJar();
+  private readonly jar: CookieJar;
+  /** localStorage handed in by storageState: lite cannot use it, but passes it on (escalation). */
+  private origins: StorageState['origins'] = [];
   private readonly userAgent: string;
   private currentUrl = '';
   private html = '';
   private doc: Document | undefined;
   private agentState: AgentState = createAgentState();
 
-  constructor(opts: SessionOptions) {
+  constructor(opts: SessionOptions, jar: CookieJar = new CookieJar()) {
     super(opts);
     this.userAgent = opts.userAgent ?? DEFAULT_USER_AGENT;
+    this.jar = jar;
   }
 
-  static async create(opts: SessionOptions): Promise<LiteSession> {
-    const s = new LiteSession(opts);
-    if (opts.storageState) await s.setCookies(opts.storageState.cookies);
+  static async create(opts: SessionOptions, jar?: CookieJar): Promise<LiteSession> {
+    const s = new LiteSession(opts, jar);
+    if (opts.storageState) {
+      await s.setCookies(opts.storageState.cookies);
+      s.origins = opts.storageState.origins ?? [];
+    }
     return s;
   }
 
@@ -274,7 +280,7 @@ export class LiteSession extends BaseSession {
   }
 
   async storageState(): Promise<StorageState> {
-    return { cookies: await this.cookies(), origins: [] };
+    return { cookies: await this.cookies(), origins: this.origins };
   }
 
   async close(): Promise<void> {
@@ -286,11 +292,20 @@ export class LiteEngine implements Engine {
   readonly name = 'lite';
   readonly cost = 0;
   readonly capabilities = LITE_CAPABILITIES;
+  /** One cookie jar per context group (SessionOptions.contextGroup). */
+  private readonly jars = new Map<string, CookieJar>();
   async launch(): Promise<void> {}
   async newSession(opts: SessionOptions): Promise<Session> {
-    return LiteSession.create(opts);
+    let jar: CookieJar | undefined;
+    if (opts.contextGroup !== undefined) {
+      jar = this.jars.get(opts.contextGroup) ?? new CookieJar();
+      this.jars.set(opts.contextGroup, jar);
+    }
+    return LiteSession.create(opts, jar);
   }
-  async close(): Promise<void> {}
+  async close(): Promise<void> {
+    this.jars.clear();
+  }
 }
 
 export const liteFactory: EngineFactory = {

@@ -276,8 +276,10 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
     if (delta !== 0 && (target < 0 || target >= tab.history.length)) {
       throw new ToolError(delta < 0 ? 'No previous page in this tab.' : 'No next page in this tab.');
     }
-    const url = delta === 0 ? tab.page.url() : tab.history[target]!;
-    const nav = await tab.page.goto(url);
+    // Back/forward use the engine's real history where it has one (bfcache, form state); the
+    // tab's own list covers engines without history (lite) and pages before an engine switch.
+    const real = delta !== 0 ? await tab.page.goHistory(delta) : undefined;
+    const nav = real ?? (await tab.page.goto(delta === 0 ? tab.page.url() : tab.history[target]!));
     if (delta !== 0) tab.index = target;
     c.noteUrl(tab, { replace: true });
     call.r.line(`${delta < 0 ? 'Went back' : delta > 0 ? 'Went forward' : 'Reloaded'}. HTTP status: ${nav.status ?? 'n/a'}`);
@@ -641,7 +643,7 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
     'browser_tabs',
     {
       title: 'Tabs',
-      description: 'Manage tabs. list: show tabs. new: open a tab (optionally at url; starts with a copy of the current tab\'s cookies). select: switch to tab id. close: close tab id (default current).',
+      description: 'Manage tabs. list: show tabs. new: open a tab (optionally at url; tabs share cookies and storage like one browser window). select: switch to tab id. close: close tab id (default current).',
       inputSchema: {
         action: z.enum(['list', 'new', 'select', 'close']),
         id: z.number().int().min(1).optional().describe('Tab id (from list) for select / close'),
@@ -653,8 +655,10 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
     async ({ action, id, url }, call) => {
       if (action === 'new') {
         const cur = c.currentTab;
+        // Tabs share one context per engine; the seed also brings the current tab's state to a
+        // new tab that starts on another engine (e.g. lite while the current tab is on chromium).
         const seed = cur?.page.engine ? await cur.page.storageState().catch(() => undefined) : undefined;
-        const tab = await c.newTab(seed ? { cookies: seed.cookies, origins: [] } : undefined);
+        const tab = await c.newTab(seed);
         call.begin(tab);
         call.r.line(`Opened tab ${tab.id} (now current).`);
         if (url) {

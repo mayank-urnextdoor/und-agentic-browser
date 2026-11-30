@@ -155,7 +155,116 @@ const FILE_INPUT_SRC = `(el) => {
   return input;
 }`;
 
+/**
+ * One browser context and everything bound to it: the DNS-pinning proxy, the route handler
+ * (dispatching each request to the session that owns its page), downloads and the clipboard
+ * guard. Shared by the sessions of one context group (tabs), otherwise owned by one session.
+ */
+export interface SharedContext {
+  context: BrowserContext;
+  proxy: PinningProxy | undefined;
+  policy: Policy;
+  guarded: boolean;
+  sessions: Set<PlaywrightSession>;
+  group?: { key: string; registry: Map<string, Promise<SharedContext>> };
+  dispose(): Promise<void>;
+}
+
+async function openContext(browser: Browser, ua: string, opts: SessionOptions, pinDns: boolean | undefined): Promise<SharedContext> {
+  const policy = opts.policy;
+  const sessions = new Set<PlaywrightSession>();
+  /** The session a request or download belongs to: its page's owner, else (popups) the first. */
+  const owner = (p: Page | undefined): PlaywrightSession | undefined => {
+    for (const s of sessions) if (p && s.ownsPage(p)) return s;
+    return sessions.values().next().value;
+  };
+  let proxy: PinningProxy | undefined;
+  let proxyUrl: string | undefined;
+  if (pinDns ?? true) {
+    // Connections carry no page: a refused one is reported to every session of the context.
+    proxy = new PinningProxy(policy, { onBlock: (b) => sessions.forEach((s) => s.noteBlocked(`${b.host}:${b.port}`, b.rule, b.reason, true)) });
+    proxyUrl = await proxy.start();
+  }
+  const downloadsDir = policy.options.downloads?.dir;
+  let context: BrowserContext;
+  try {
+    context = await browser.newContext({
+      userAgent: opts.userAgent ? withUndToken(opts.userAgent) : ua,
+      viewport: opts.viewport ?? { width: 1280, height: 800 },
+      locale: opts.locale,
+      storageState: opts.storageState,
+      serviceWorkers: 'block',
+      acceptDownloads: !!downloadsDir,
+      proxy: proxyUrl ? { server: proxyUrl, bypass: '<-loopback>' } : undefined,
+    });
+  } catch (err) {
+    await proxy?.close();
+    throw err;
+  }
+  let guarded = policy.options.clipboard === 'allow';
+  if (!guarded) {
+    try {
+      await context.addInitScript(CLIPBOARD_GUARD);
+      guarded = true;
+    } catch (err) {
+      // Only managed non-Chromium engines may lack init scripts; never ignore it for Chromium.
+      if (pinDns !== false) {
+        await context.close().catch(() => undefined);
+        await proxy?.close();
+        throw err;
+      }
+    }
+  }
+  if (downloadsDir) {
+    const attached = new WeakSet<Page>();
+    const attach = (p: Page) => {
+      if (attached.has(p)) return;
+      attached.add(p);
+      p.on('download', (d) => void owner(p)?.onDownload(d, downloadsDir));
+    };
+    context.on('page', attach);
+  }
+  await context.route('**/*', async (route: Route) => {
+    let p: Page | undefined;
+    try {
+      p = route.request().frame().page();
+    } catch {
+      p = undefined;
+    }
+    const s = owner(p);
+    if (s) return s.handleRoute(route);
+    await route.abort('blockedbyclient').catch(() => undefined);
+  });
+  let disposing: Promise<void> | undefined;
+  const shared: SharedContext = {
+    context,
+    proxy,
+    policy,
+    guarded,
+    sessions,
+    dispose() {
+      disposing ??= (async () => {
+        if (shared.group) shared.group.registry.delete(shared.group.key);
+        // A crashed/disconnected browser never answers: do not wait on it.
+        if (context.browser()?.isConnected() !== false) {
+          // Route handlers still waiting on the network must not hold the close.
+          await bounded(context.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined), 1000, undefined);
+          await bounded(context.close().catch(() => undefined), CONTEXT_CLOSE_MS, undefined);
+        }
+        await proxy?.close().catch(() => undefined);
+      })();
+      return disposing;
+    },
+  };
+  return shared;
+}
+
 export interface PlaywrightSessionExtras extends PlaywrightQuirks {
+  /**
+   * Context groups of the engine (SessionOptions.contextGroup): sessions of one group share
+   * a context. Without it every session gets its own context.
+   */
+  groups?: Map<string, Promise<SharedContext>>;
   /**
    * Route all traffic through the DNS-pinning proxy. Default true; pass false for browsers
    * we did not launch (remote CDP endpoints, managed non-Chromium engines).
@@ -224,8 +333,11 @@ export class PlaywrightSession extends BaseSession {
   /** Whether the page clipboard guard is active (false only if a managed engine refused init scripts). */
   clipboardGuarded = false;
 
-  private constructor(engine: string, caps: EngineCapabilities, context: BrowserContext, page: Page, opts: SessionOptions, proxy: PinningProxy | undefined, quirks: PlaywrightQuirks) {
+  private readonly shared: SharedContext;
+
+  private constructor(engine: string, caps: EngineCapabilities, context: BrowserContext, page: Page, opts: SessionOptions, proxy: PinningProxy | undefined, quirks: PlaywrightQuirks, shared: SharedContext) {
     super(opts);
+    this.shared = shared;
     this.quirks = quirks;
     this.engine = engine;
     this.capabilities = caps;
@@ -240,50 +352,43 @@ export class PlaywrightSession extends BaseSession {
 
   static async create(engine: string, caps: EngineCapabilities, browser: Browser, ua: string, opts: SessionOptions, extras: PlaywrightSessionExtras = {}): Promise<PlaywrightSession> {
     const policy = opts.policy;
-    let proxy: PinningProxy | undefined;
-    let proxyUrl: string | undefined;
-    const holder: { s?: PlaywrightSession } = {};
-    if (extras.pinDns ?? true) {
-      proxy = new PinningProxy(policy, { onBlock: (b) => holder.s?.noteBlocked(`${b.host}:${b.port}`, b.rule, b.reason, true) });
-      proxyUrl = await proxy.start();
+    const { pinDns, groups, ...quirks } = extras;
+    const group = opts.contextGroup !== undefined && groups ? opts.contextGroup : undefined;
+    let shared: SharedContext;
+    if (group !== undefined && groups) {
+      let pending = groups.get(group);
+      if (!pending) {
+        pending = openContext(browser, ua, opts, pinDns).then((c) => {
+          c.group = { key: group, registry: groups };
+          return c;
+        });
+        groups.set(group, pending);
+        pending.catch(() => groups.delete(group));
+      }
+      shared = await pending;
+      if (shared.policy !== policy) throw new Error(`context group "${group}" is already used with a different Policy; sessions in one group must share it`);
+      // Joining an existing context: its own (newer) state wins; only cookies it lacks are added.
+      if (shared.sessions.size && opts.storageState?.cookies.length) {
+        const key = (c: { name: string; domain?: string; path?: string }) => `${c.name}|${(c.domain ?? '').replace(/^\./, '')}|${c.path ?? '/'}`;
+        const have = new Set((await shared.context.cookies()).map(key));
+        const missing = opts.storageState.cookies.filter((c) => !have.has(key(c)));
+        if (missing.length) await shared.context.addCookies(missing.map((c) => ({ ...c, domain: c.domain || undefined })));
+      }
+    } else {
+      shared = await openContext(browser, ua, opts, pinDns);
     }
-    const downloadsDir = policy.options.downloads?.dir;
-    let context: BrowserContext;
+    let page: Page;
     try {
-      context = await browser.newContext({
-        userAgent: opts.userAgent ? withUndToken(opts.userAgent) : ua,
-        viewport: opts.viewport ?? { width: 1280, height: 800 },
-        locale: opts.locale,
-        storageState: opts.storageState,
-        serviceWorkers: 'block',
-        acceptDownloads: !!downloadsDir,
-        proxy: proxyUrl ? { server: proxyUrl, bypass: '<-loopback>' } : undefined,
-      });
+      page = await shared.context.newPage();
     } catch (err) {
-      await proxy?.close();
+      if (!shared.sessions.size) await shared.dispose();
       throw err;
     }
-    const { pinDns, ...quirks } = extras;
-    let guarded = policy.options.clipboard === 'allow';
-    if (!guarded) {
-      try {
-        await context.addInitScript(CLIPBOARD_GUARD);
-        guarded = true;
-      } catch (err) {
-        // Only managed non-Chromium engines may lack init scripts; never ignore it for Chromium.
-        if (pinDns !== false) {
-          await context.close().catch(() => undefined);
-          await proxy?.close();
-          throw err;
-        }
-      }
-    }
-    const page = await context.newPage();
-    const session = new PlaywrightSession(engine, caps, context, page, opts, proxy, quirks);
-    session.clipboardGuarded = guarded;
-    holder.s = session;
+    const session = new PlaywrightSession(engine, caps, shared.context, page, opts, shared.proxy, quirks, shared);
+    session.clipboardGuarded = shared.guarded;
+    shared.sessions.add(session);
     try {
-      session.cdp = await context.newCDPSession(page);
+      session.cdp = await shared.context.newCDPSession(page);
       // Probe the isolated world once: engines without Page.createIsolatedWorld fall back.
       await session.evalIn(await session.getMainFrameId(), '1', true);
     } catch {
@@ -291,13 +396,6 @@ export class PlaywrightSession extends BaseSession {
       session.worlds.clear();
       session.mainFrameId = undefined;
     }
-    if (downloadsDir) {
-      const s = session;
-      const attach = (p: Page) => p.on('download', (d) => void s.onDownload(d, downloadsDir));
-      attach(page);
-      context.on('page', attach);
-    }
-    await session.installPolicy(policy);
     return session;
   }
 
@@ -306,7 +404,13 @@ export class PlaywrightSession extends BaseSession {
     return this.cdp !== undefined;
   }
 
-  private noteBlocked(url: string, rule: string, reason: string, surface: boolean): void {
+  /** @internal */
+  ownsPage(p: Page): boolean {
+    return p === this.page;
+  }
+
+  /** @internal Record a refused request or connection. */
+  noteBlocked(url: string, rule: string, reason: string, surface: boolean): void {
     this.blocked.push({ url, rule, reason, surface });
     if (this.blocked.length > 200) this.blocked.shift();
   }
@@ -316,8 +420,10 @@ export class PlaywrightSession extends BaseSession {
     return Date.now() < this.windowUntil ? 'action' : 'none';
   }
 
-  private async installPolicy(policy: Policy): Promise<void> {
-    const handler = async (route: Route) => {
+  /** @internal Policy enforcement for one intercepted request of this session's page (see the module doc). */
+  async handleRoute(route: Route): Promise<void> {
+    const policy = this.policy;
+    {
       const req = route.request();
       const url = req.url();
       const method = req.method().toUpperCase();
@@ -401,8 +507,7 @@ export class PlaywrightSession extends BaseSession {
           }
         }
       }
-    };
-    await this.context.route('**/*', handler);
+    }
   }
 
   /**
@@ -423,7 +528,8 @@ export class PlaywrightSession extends BaseSession {
     await route.abort('blockedbyclient');
   }
 
-  private async onDownload(d: Download, dir: string): Promise<void> {
+  /** @internal */
+  async onDownload(d: Download, dir: string): Promise<void> {
     let ok: boolean;
     try {
       ok = await this.policy.authorizeDownload(this.id, this.page.url(), d.url(), d.suggestedFilename());
@@ -512,6 +618,44 @@ export class PlaywrightSession extends BaseSession {
     const respHeaders = resp ? await resp.allHeaders() : {};
     if (respHeaders['content-type']) result.contentType = respHeaders['content-type'];
     if (respHeaders['retry-after']) result.retryAfter = respHeaders['retry-after'];
+    return result;
+  }
+
+  async historyEntries(): Promise<{ entries: string[]; index: number } | undefined> {
+    if (!this.cdp) return undefined;
+    const h = (await this.cdp.send('Page.getNavigationHistory')) as { currentIndex: number; entries: { url: string }[] };
+    return { entries: h.entries.map((e) => e.url), index: h.currentIndex };
+  }
+
+  async goHistory(delta: -1 | 1, opts: GotoOptions = {}): Promise<GotoResult | null> {
+    const before = this.page.url();
+    this.blocked = [];
+    this.hops = [];
+    this.pageErrors = 0;
+    let resp;
+    try {
+      this.inGoto = true;
+      const o = { waitUntil: opts.waitUntil ?? 'load', timeout: effectiveTimeout(opts.timeoutMs, this.timeoutMs) } as const;
+      resp = delta < 0 ? await this.page.goBack(o) : await this.page.goForward(o);
+    } catch (err) {
+      const b = this.blocked[0];
+      if (b) throw new PolicyViolationError(b.rule, b.url, b.reason);
+      throw new NavigationError(before, `history navigation failed: ${(err as Error).message.split('\n')[0]}`, { cause: err });
+    } finally {
+      this.inGoto = false;
+    }
+    const landed = this.page.url();
+    if (!resp && landed === before) return null;
+    // Pages restored from the back/forward cache make no request: check where we landed.
+    const d = await this.policy.checkUrl(landed, 'navigation');
+    if (!d.allowed) {
+      await this.page.goto('about:blank').catch(() => undefined);
+      throw new PolicyViolationError(d.rule, landed, d.reason);
+    }
+    this.onNavigated();
+    const result: GotoResult = { url: landed, finalUrl: landed, status: resp ? resp.status() : null, redirects: [] };
+    const ct = resp ? (await resp.allHeaders())['content-type'] : undefined;
+    if (ct) result.contentType = ct;
     return result;
   }
 
@@ -972,12 +1116,14 @@ export class PlaywrightSession extends BaseSession {
    */
   close(): Promise<void> {
     this.closing ??= (async () => {
-      // A crashed/disconnected browser never answers: do not wait on it.
-      if (this.context.browser()?.isConnected() !== false) {
-        await bounded(this.context.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined), 1000, undefined);
-        await bounded(this.context.close().catch(() => undefined), CONTEXT_CLOSE_MS, undefined);
+      const shared = this.shared;
+      shared.sessions.delete(this);
+      if (shared.sessions.size) {
+        // Other tabs still use the context: close only this page.
+        if (this.context.browser()?.isConnected() !== false) await bounded(this.page.close().catch(() => undefined), CONTEXT_CLOSE_MS, undefined);
+      } else {
+        await shared.dispose();
       }
-      await this.proxy?.close().catch(() => undefined);
       await this.quirks.onClose?.().catch(() => undefined);
     })();
     return this.closing;
@@ -1005,6 +1151,8 @@ export class PlaywrightEngine implements Engine {
   private browser: Browser | undefined;
   private launching: Promise<void> | undefined;
   private ua = '';
+  /** Shared contexts by SessionOptions.contextGroup. */
+  private readonly groups = new Map<string, Promise<SharedContext>>();
   /** OS process id of a browser we launched (for the kill fallback on close). */
   private pid: number | undefined;
 
@@ -1049,7 +1197,7 @@ export class PlaywrightEngine implements Engine {
     await this.launch();
     // A remote browser (connect mode) may not be able to reach a proxy on this machine, so
     // DNS pinning is only applied to browsers we launch ourselves.
-    return PlaywrightSession.create(this.name, this.capabilities, this.browser!, this.ua, opts, { pinDns: this.mode === 'launch' });
+    return PlaywrightSession.create(this.name, this.capabilities, this.browser!, this.ua, opts, { pinDns: this.mode === 'launch', groups: this.groups });
   }
 
   /**
@@ -1063,6 +1211,7 @@ export class PlaywrightEngine implements Engine {
     const b = this.browser;
     const pid = this.pid;
     this.browser = undefined;
+    this.groups.clear();
     this.pid = undefined;
     if (!b) return;
     const exited = await bounded(

@@ -168,7 +168,8 @@ export class BrowserController {
   async newTab(seed?: StorageState): Promise<Tab> {
     const browser = await this.getBrowser();
     const storageState = seed ?? this.loadProfile();
-    const page = await browser.newPage(storageState ? { storageState } : {});
+    // All tabs of one MCP session share one browser context per engine (cookies, localStorage).
+    const page = await browser.newPage({ contextGroup: 'mcp-tabs', ...(storageState ? { storageState } : {}) });
     const tab: Tab = { id: this.nextTabId++, page, history: [], index: -1, approvals: { secretOrigins: new Set() }, refs: {} };
     this.tabs.push(tab);
     this.current = tab;
@@ -293,27 +294,41 @@ export class BrowserController {
     if (!f || !fs.existsSync(f)) return undefined;
     try {
       const s = JSON.parse(fs.readFileSync(f, 'utf8')) as StorageState;
-      return Array.isArray(s.cookies) ? { cookies: s.cookies, origins: [] } : undefined;
+      if (!Array.isArray(s.cookies)) return undefined;
+      return { cookies: s.cookies, origins: Array.isArray(s.origins) ? s.origins : [] };
     } catch {
       return undefined;
     }
   }
 
-  /** Merge this tab's cookies into the profile file (persistent profiles only). */
+  /**
+   * Merge this tab's storage state (cookies and localStorage) into the profile file
+   * (persistent profiles only). The file holds login state: it is written owner-only (0600,
+   * directory 0700; on Windows it inherits the directory's ACL, see docs/mcp.md).
+   */
   async saveProfile(tab: Tab): Promise<void> {
     const f = this.profileFile;
     if (!f || !tab.page.engine) return;
     const state = await tab.page.storageState();
+    const prev = this.loadProfile();
     const key = (c: Cookie) => `${c.name}\u0000${c.domain}\u0000${c.path}`;
     const merged = new Map<string, Cookie>();
-    for (const c of this.loadProfile()?.cookies ?? []) merged.set(key(c), c);
+    for (const c of prev?.cookies ?? []) merged.set(key(c), c);
     for (const c of state.cookies) merged.set(key(c), c);
     const now = Date.now() / 1000;
     const cookies = [...merged.values()].filter((c) => c.expires === -1 || c.expires > now);
-    fs.mkdirSync(path.dirname(f), { recursive: true });
+    const origins = new Map<string, StorageState['origins'][number]>();
+    for (const o of prev?.origins ?? []) origins.set(o.origin, o);
+    for (const o of state.origins) origins.set(o.origin, o);
+    fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
     const tmp = `${f}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ cookies, origins: [] }, null, 2), { mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify({ cookies, origins: [...origins.values()] }, null, 2), { mode: 0o600 });
     fs.renameSync(tmp, f);
+    try {
+      fs.chmodSync(f, 0o600);
+    } catch {
+      /* not supported on this file system */
+    }
   }
 
   async closeBrowser(): Promise<void> {

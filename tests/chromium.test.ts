@@ -214,6 +214,80 @@ async function freePort(): Promise<number> {
   });
 }
 
+describe.skipIf(!hasChromium)('pages: storage state, shared contexts and real history', () => {
+  let srv: FixtureServer;
+  beforeAll(async () => {
+    srv = await startServer();
+  });
+  afterAll(async () => {
+    await srv.close();
+  });
+  const policy = new Policy({ allowPrivateNetwork: true });
+
+  it('restores localStorage from storageState and carries it across an engine switch', { timeout: 120_000 }, async () => {
+    const b = await createBrowser({ memory: false, policy });
+    try {
+      const p = await b.newPage();
+      await p.goto(`${srv.url}/dynamic`);
+      await p.useEngine('chromium');
+      await p.evaluate("localStorage.setItem('k', 'v1')");
+      const state = await p.storageState();
+      expect(state.origins.find((o) => o.origin === srv.url)?.localStorage).toEqual([{ name: 'k', value: 'v1' }]);
+      // A new page from that state, served first by lite, then moved to chromium: localStorage survives.
+      const q = await b.newPage({ storageState: state });
+      expect((await q.goto(`${srv.url}/static`)).engine).toBe('lite');
+      expect((await q.storageState()).origins).toHaveLength(1);
+      await q.useEngine('chromium');
+      expect(await q.evaluate("localStorage.getItem('k')")).toBe('v1');
+    } finally {
+      await b.close();
+    }
+  });
+
+  it('pages in one context group share cookies and localStorage; closing one keeps the others', { timeout: 120_000 }, async () => {
+    const b = await createBrowser({ engine: 'chromium', memory: false, policy });
+    try {
+      const a = await b.newPage({ contextGroup: 'tabs' });
+      const c = await b.newPage({ contextGroup: 'tabs' });
+      const alone = await b.newPage();
+      await a.goto(`${srv.url}/set-cookie`);
+      await a.evaluate("localStorage.setItem('shared', 'yes')");
+      await c.goto(`${srv.url}/echo-cookie`);
+      expect(await c.text()).toContain('sid=abc123');
+      expect(await c.evaluate("localStorage.getItem('shared')")).toBe('yes');
+      await alone.goto(`${srv.url}/echo-cookie`);
+      expect(await alone.text()).not.toContain('sid=abc123');
+      await a.close();
+      await c.goto(`${srv.url}/static`);
+      expect(await c.text()).toContain('Hello fixture');
+      const other = await b.newPage({ contextGroup: 'tabs', policy: { allowPrivateNetwork: true } });
+      await expect(other.goto(`${srv.url}/static`)).rejects.toThrow(/different Policy/);
+    } finally {
+      await b.close();
+    }
+  });
+
+  it('back and forward use the browser history (gated like goto)', { timeout: 120_000 }, async () => {
+    const b = await createBrowser({ engine: 'chromium', memory: false, policy });
+    try {
+      const p = await b.newPage();
+      await p.goto(`${srv.url}/static`);
+      await p.goto(`${srv.url}/dynamic`);
+      const back = await p.goHistory(-1);
+      expect(back?.finalUrl).toBe(`${srv.url}/static`);
+      expect(back?.decision.reason).toMatch(/back in chromium's own history/);
+      expect(p.url()).toBe(`${srv.url}/static`);
+      const fwd = await p.goHistory(1);
+      expect(fwd?.finalUrl).toBe(`${srv.url}/dynamic`);
+      expect(await p.goHistory(1)).toBeUndefined();
+      await p.goHistory(-1);
+      expect(await p.goHistory(-1)).toBeUndefined(); // the entry before is about:blank
+    } finally {
+      await b.close();
+    }
+  });
+});
+
 describe.skipIf(!hasChromium)('cdp engine slot (against a local Chromium with remote debugging)', () => {
   let remote: Browser;
   let endpoint: string;

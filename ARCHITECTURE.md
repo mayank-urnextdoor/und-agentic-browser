@@ -181,7 +181,7 @@ page.lastDecision;   // RouterDecision: engine, initial, reason, attempts[], esc
 await browser.close();
 ```
 
-`UndPage` also has `markdown`, `links`, `text`, `content`, `evaluate`, `type`, `press`, `select`, `scroll`, `screenshot`, `pdf`, `cookies`, `setCookies`, `storageState`, `useEngine(name)` and `can(capability)`.
+`UndPage` also has `markdown`, `links`, `text`, `content`, `evaluate`, `type`, `press`, `select`, `scroll`, `screenshot`, `pdf`, `cookies`, `setCookies`, `storageState`, `hover`, `upload`, `goHistory(-1|1)` (browser history), `prepareToAct(reason)`, `useEngine(name)` and `can(capability)`. `newPage({ contextGroup })` makes pages share one browser context per engine (tabs); `storageState` (cookies and localStorage) is restored on the first session and carried across engine switches.
 
 ## How the router decides
 

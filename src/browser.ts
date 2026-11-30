@@ -96,6 +96,12 @@ export interface NavigationResult extends GotoResult {
 export interface PageOptions {
   policy?: Policy | PolicyOptions;
   storageState?: StorageState;
+  /**
+   * Pages with the same group share one browser context per engine (cookies, localStorage,
+   * cache), like tabs of one browser window. They must use the same Policy. Default: each page
+   * gets its own isolated context.
+   */
+  contextGroup?: string;
 }
 
 // ---------------------------------------------------------------- events and hooks
@@ -244,7 +250,7 @@ export class UndBrowser {
 
   async newPage(opts: PageOptions = {}): Promise<UndPage> {
     const policy = opts.policy ? toPolicy(opts.policy, this.defaultPolicy.options) : this.defaultPolicy;
-    const page = new UndPage(this, policy, opts.storageState);
+    const page = new UndPage(this, policy, opts.storageState, opts.contextGroup);
     this.pages.add(page);
     try {
       this.events.emit('page', page);
@@ -325,10 +331,13 @@ export class UndPage {
   handoffHandler: HandoffHandler | undefined;
 
   /** Use `browser.newPage()`. */
-  constructor(browser: UndBrowser, policy: Policy, storageState?: StorageState) {
+  private readonly contextGroup: string | undefined;
+
+  constructor(browser: UndBrowser, policy: Policy, storageState?: StorageState, contextGroup?: string) {
     this.browser = browser;
     this.policy = policy;
     this.initialStorage = storageState;
+    this.contextGroup = contextGroup;
   }
 
   /** Router decision for the latest navigation (or escalation). */
@@ -358,7 +367,9 @@ export class UndPage {
       timeoutMs: this.timeoutMs,
       viewport: this.browser.options.viewport,
       userAgent: this.browser.options.userAgent,
-      storageState: carried && carried.cookies.length ? { cookies: carried.cookies, origins: [] } : undefined,
+      // Cookies and localStorage both move with the page (escalation, engine switch, first session).
+      storageState: carried && (carried.cookies.length || carried.origins.length) ? carried : undefined,
+      contextGroup: this.contextGroup,
     });
     return s;
   }
@@ -396,6 +407,60 @@ export class UndPage {
       report(err instanceof PolicyViolationError ? 'denied' : 'error', err);
       throw err;
     }
+  }
+
+  /**
+   * Back (-1) / forward (+1) through the engine's real history, where it has one (browser
+   * engines): bfcache, scroll and form state come back like in a browser. Gated like `goto`
+   * (the target entry is authorised before the move). Resolves undefined when the engine has
+   * no history or no entry in that direction (the caller can fall back to `goto`).
+   */
+  async goHistory(delta: -1 | 1): Promise<NavigationResult | undefined> {
+    this.assertOpen();
+    if (this.handoffWait) await this.handoffWait;
+    const s = this.requireSession();
+    if (!s.historyEntries || !s.goHistory) return undefined;
+    const h = await s.historyEntries().catch(() => undefined);
+    const url = h?.entries[h.index + delta];
+    if (!url || !/^https?:/i.test(url)) return undefined;
+    const pageUrl = this.url();
+    await this.refreshSensitive();
+    const started = Date.now();
+    const report = (outcome: PageActionOutcome, err?: unknown) =>
+      this.emitAction({ kind: 'goto', pageUrl, url, engine: s.engine, outcome, error: err ? (err as Error).message : undefined, durationMs: Date.now() - started });
+    try {
+      await this.policy.authorize({ kind: 'goto', sessionId: this.id, pageUrl, url, destination: url });
+      await this.policy.assertUrl(url, 'navigation');
+    } catch (err) {
+      await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: 'denied', url, reason: (err as Error).message });
+      report(err instanceof ConfirmationRequiredError ? 'rejected' : 'denied', err);
+      throw err;
+    }
+    let result: GotoResult | null;
+    try {
+      result = await s.goHistory(delta, this.lastGoto);
+    } catch (err) {
+      await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: err instanceof PolicyViolationError ? 'blocked' : 'error', url, error: (err as Error).message });
+      report(err instanceof PolicyViolationError ? 'denied' : 'error', err);
+      throw err;
+    }
+    if (!result) return undefined;
+    this.refs = {};
+    const decision: RouterDecision = {
+      engine: s.engine,
+      initial: s.engine,
+      reason: `${delta < 0 ? 'back' : 'forward'} in ${s.engine}'s own history`,
+      forced: false,
+      fromMemory: false,
+      escalations: 0,
+      attempts: [{ engine: s.engine, outcome: 'ok', ms: Date.now() - started }],
+    };
+    this._lastDecision = decision;
+    await this.policy.audit({ action: 'goto', sessionId: this.id, outcome: 'ok', engine: s.engine, url: result.finalUrl, reason: decision.reason, durationMs: Date.now() - started });
+    this.policy.safety.taint.ingestPageUrl(result.finalUrl);
+    report('ok');
+    this.emit('navigate', { ts: new Date().toISOString(), pageId: this.id, url: result.url, finalUrl: result.finalUrl, status: result.status, engine: s.engine, decision });
+    return { ...result, engine: s.engine, decision };
   }
 
   private async navigate(url: string, opts: GotoOptions): Promise<NavigationResult> {

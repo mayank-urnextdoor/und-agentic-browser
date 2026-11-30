@@ -515,6 +515,50 @@ describe.skipIf(!hasChromium)('MCP server: interaction (chromium)', () => {
     }
   });
 
+  it('tabs share one context; back uses real history; --profile keeps cookies and localStorage owner-only', { timeout: 180_000 }, async () => {
+    const profileDir = tmpDir('und-mcp-profile-');
+    const s = await connect({ profileDir, caps: ['evaluate'] });
+    try {
+      await s.call('browser_navigate', { url: `${srv.url}/set-cookie` });
+      const t2 = await s.call('browser_tabs', { action: 'new', url: `${srv.url}/echo-cookie` });
+      expect(t2.text).toContain('sid=abc123');
+      // A cookie set later in one tab is visible in the other (shared context, not a copy).
+      await s.call('browser_engine', { engine: 'chromium' });
+      await s.call('browser_evaluate', { function: "() => { document.cookie = 'late=1; path=/'; localStorage.setItem('pk', 'pv'); return true; }" });
+      await s.call('browser_tabs', { action: 'select', id: 1 });
+      await s.call('browser_engine', { engine: 'chromium' });
+      await s.call('browser_navigate', { url: `${srv.url}/echo-cookie` });
+      const seen = await s.call('browser_navigate', { url: `${srv.url}/echo-cookie` });
+      expect(seen.text).toContain('late=1');
+      // In auto mode a static page goes back to lite: back/forward then use the tab's own list.
+      await s.call('browser_navigate', { url: `${srv.url}/static` });
+      const back = await s.call('browser_back', {});
+      expect(back.text).toContain('Went back');
+    } finally {
+      await s.close();
+    }
+    const file = path.join(profileDir, 'storage-state.json');
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as { cookies: { name: string }[]; origins: { origin: string; localStorage: { name: string; value: string }[] }[] };
+    expect(saved.cookies.map((c) => c.name)).toEqual(expect.arrayContaining(['sid', 'late']));
+    expect(saved.origins.find((o) => o.origin === srv.url)?.localStorage).toEqual(expect.arrayContaining([{ name: 'pk', value: 'pv' }]));
+    if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    // The next session starts from it, localStorage included.
+    const again = await connect({ profileDir, caps: ['evaluate'], engine: 'chromium' });
+    try {
+      await again.call('browser_navigate', { url: `${srv.url}/static` });
+      const ls = await again.call('browser_evaluate', { function: "() => localStorage.getItem('pk')" });
+      expect(ls.text).toContain('pv');
+      // On a browser engine, back goes through the browser's own history.
+      await again.call('browser_navigate', { url: `${srv.url}/dynamic` });
+      const back = await again.call('browser_back', {});
+      expect(back.text).toContain('Went back');
+      expect(again.und.controller.currentTab!.page.lastDecision?.reason).toMatch(/back in chromium's own history/);
+      expect(again.und.controller.currentTab!.page.url()).toBe(`${srv.url}/static`);
+    } finally {
+      await again.close();
+    }
+  });
+
   it('file upload: roots enforced, confirmation required, files attached', { timeout: 180_000 }, async () => {
     const root = tmpDir('und-mcp-upload-');
     const file = path.join(root, 'report.csv');

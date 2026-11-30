@@ -122,6 +122,13 @@ export interface SessionOptions {
   locale?: string;
   /** Default timeout for navigation and actions. */
   timeoutMs?: number;
+  /**
+   * Sessions with the same group (and the same Policy) share one browser context on engines
+   * that support it (chromium, cdp: one context, one page per session; lite: one cookie jar),
+   * so cookies and localStorage are shared like tabs of one window. A session joining an
+   * existing group context adds its `storageState` cookies to it.
+   */
+  contextGroup?: string;
 }
 
 export interface Engine {
@@ -143,6 +150,13 @@ export interface Session {
   /** Current URL ('' before the first navigation). */
   url(): string;
   goto(url: string, opts?: GotoOptions): Promise<GotoResult>;
+  /** The engine's own session history (URLs, current index). Optional: browser engines. */
+  historyEntries?(): Promise<{ entries: string[]; index: number } | undefined>;
+  /**
+   * Go back (-1) or forward (+1) in the engine's real history (bfcache, form state and
+   * scroll restored like a browser does). Resolves null when there is no such entry.
+   */
+  goHistory?(delta: -1 | 1, opts?: GotoOptions): Promise<GotoResult | null>;
   /** Serialized HTML (secret input values redacted). */
   content(): Promise<string>;
   /** Run JavaScript in the page. Requires `js`. */
