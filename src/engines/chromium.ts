@@ -42,6 +42,7 @@ import { chromium } from 'playwright-core';
 import { EngineUnavailableError, NavigationError, PolicyViolationError, StaleRefError } from '../errors.js';
 import { signatureHeaders } from '../identity/registry.js';
 import { honestUserAgent as withUndToken } from '../identity/user-agent.js';
+import { scrubbedBrowserEnv } from '../net/browser-env.js';
 import { PinningProxy } from '../net/pinning-proxy.js';
 import type { Policy } from '../policy/policy.js';
 import { redactDeep, redactHtml } from '../policy/redact.js';
@@ -944,6 +945,7 @@ export class PlaywrightEngine implements Engine {
           headless: opts.headless ?? this.config.headless ?? true,
           executablePath: opts.executablePath ?? this.config.chromiumExecutable,
           args: opts.args ?? this.config.args,
+          env: scrubbedBrowserEnv(), // no und secrets / API credentials in the browser process
         });
       }
     } catch (err) {

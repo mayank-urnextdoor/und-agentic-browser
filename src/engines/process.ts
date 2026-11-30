@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { scrubbedBrowserEnv } from '../net/browser-env.js';
 
 // ------------------------------------------------------------------ binary lookup
 
@@ -202,7 +203,9 @@ export async function spawnServer(o: SpawnServerOptions): Promise<ManagedServer>
   installExitHooks();
   const cmd = commandFor(o.bin, o.args);
   const child = spawn(cmd.file, cmd.args, {
-    env: o.env ?? process.env,
+    // Browsers run untrusted page code: never hand them und secrets or API credentials
+    // (the engine's own OBSCURA_* / LIGHTPANDA_* settings, e.g. its CDP token, are kept).
+    env: { ...scrubbedBrowserEnv(o.env ?? process.env), ...Object.fromEntries(Object.entries(o.env ?? {}).filter(([k]) => /^(OBSCURA|LIGHTPANDA)_/i.test(k))) },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
     detached: process.platform !== 'win32',
