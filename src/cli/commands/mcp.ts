@@ -11,6 +11,8 @@ import type { ActionSnapshot, Cap, ConfirmMode, McpServerOptions } from '../../m
 import { CAPS } from '../../mcp/options.js';
 import { createMcpServer } from '../../mcp/server.js';
 import { readAuditHead } from '../../policy/audit.js';
+import { LiveHub } from '../../live/hub.js';
+import { LiveServer } from '../../live/server.js';
 import { VERSION } from '../../version.js';
 
 export interface McpIO {
@@ -234,12 +236,25 @@ export async function runMcpCommand(argv: string[], io: McpIO): Promise<number> 
       io.stderr.write('und mcp: --token must be at least 16 characters\n');
       return 2;
     }
-    const running = await startHttpServer(() => withLiveUrl(createMcpServer(cfg.options)), { host: cfg.http.host, port: cfg.http.port, token, allowedOrigins: cfg.http.allowedOrigins });
+    // --live over HTTP: one live view for every session (fixed --live-port works with any number of sessions).
+    const shared = cfg.options.live ? await startSharedLive(typeof cfg.options.live === 'object' ? (cfg.options.live.port ?? 0) : 0) : undefined;
+    let running;
+    try {
+      running = await startHttpServer(() => withLiveUrl(createMcpServer(shared ? { ...cfg.options, liveShared: shared } : cfg.options)), { host: cfg.http.host, port: cfg.http.port, token, allowedOrigins: cfg.http.allowedOrigins });
+    } catch (err) {
+      await shared?.server.close().catch(() => undefined);
+      throw err;
+    }
+    if (shared) liveLog(shared.server.url);
     io.stderr.write(`und mcp ${VERSION}: Streamable HTTP on ${running.url}\n`);
     if (generated) io.stderr.write(`bearer token (set UND_MCP_TOKEN or --token to fix it): ${token}\n`);
     if (!['127.0.0.1', 'localhost', '::1'].includes(cfg.http.host)) io.stderr.write(`warning: bound to ${cfg.http.host}; the endpoint is reachable from the network (token still required)\n`);
     await waitForSignal();
     await running.close();
+    if (shared) {
+      await shared.server.close().catch(() => undefined);
+      await shared.hub.close();
+    }
     printAuditHead(cfg.options.auditLog, io);
     return 0;
   }
@@ -257,6 +272,19 @@ export async function runMcpCommand(argv: string[], io: McpIO): Promise<number> 
   await mcp.close();
   printAuditHead(cfg.options.auditLog, io);
   return 0;
+}
+
+/** Start the live view shared by all `--http` sessions. Exported for tests. */
+export async function startSharedLive(port: number): Promise<{ hub: LiveHub; server: LiveServer }> {
+  const hub = new LiveHub({});
+  const server = new LiveServer(hub, { port });
+  try {
+    await server.start();
+  } catch (err) {
+    await hub.close();
+    throw err;
+  }
+  return { hub, server };
 }
 
 /**

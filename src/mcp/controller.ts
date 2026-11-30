@@ -57,7 +57,8 @@ export class BrowserController {
   constructor(options: ResolvedOptions) {
     this.options = options;
     this.broker = new ConfirmBroker(options.confirmTokenTtlMs);
-    this.liveHub = options.live ? new LiveHub({}) : undefined;
+    this.liveHub = options.liveShared?.hub ?? (options.live ? new LiveHub({}) : undefined);
+    this.liveServer = options.liveShared?.server;
     const fileAudit = options.auditLog ? new JsonlAuditLog(options.auditLog) : undefined;
     // With a live view, the audit tail there shows the same (hash-chained) entries.
     const audit = this.liveHub ? this.liveHub.policyOptions({ audit: fileAudit }).audit : fileAudit;
@@ -119,10 +120,12 @@ export class BrowserController {
         async (b) => {
           if (this.liveHub) {
             try {
-              this.liveServer ??= new LiveServer(this.liveHub, { port: this.options.live?.port ?? 0 });
-              await this.liveServer.start();
+              if (!this.options.liveShared) {
+                this.liveServer ??= new LiveServer(this.liveHub, { port: this.options.live?.port ?? 0 });
+                await this.liveServer.start();
+                this.onLiveUrl?.(this.liveServer.url);
+              }
               this.liveHub.attach(b);
-              this.onLiveUrl?.(this.liveServer.url);
             } catch (err) {
               await b.close().catch(() => undefined);
               throw err;
@@ -337,8 +340,10 @@ export class BrowserController {
     this.current = undefined;
     const b = this.browser ?? (this.launching ? await this.launching.catch(() => undefined) : undefined);
     this.browser = undefined;
+    if (b && this.options.liveShared) this.liveHub?.detach(b);
     if (b) await b.close();
-    if (this.liveServer) {
+    // A shared live view belongs to its owner (the HTTP server); a session's own one closes here.
+    if (this.liveServer && !this.options.liveShared) {
       await this.liveServer.close().catch(() => undefined);
       this.liveServer = undefined;
     }

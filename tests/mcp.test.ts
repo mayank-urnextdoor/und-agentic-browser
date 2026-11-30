@@ -13,6 +13,7 @@ import type { CallToolResult, ElicitRequest, ElicitResult } from '@modelcontextp
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createMcpServer } from '../src/mcp/server.js';
+import { startSharedLive } from '../src/cli/commands/mcp.js';
 import type { McpServerOptions } from '../src/mcp/options.js';
 import { REMINDER } from '../src/mcp/format.js';
 import { hasChromium, tmpDir } from './helpers.js';
@@ -269,6 +270,37 @@ describe('MCP server: tools and reading (lite)', () => {
       expect((await s.call('browser_tabs', { action: 'select', id: 9 })).isError).toBe(true);
     } finally {
       await s.close();
+    }
+  });
+});
+
+describe('MCP over HTTP with a live view: one shared live view for all sessions', () => {
+  it('serves several sessions on one fixed live port and lists their pages', { timeout: 120_000 }, async () => {
+    const port = await new Promise<number>((resolve) => {
+      const s = http.createServer().listen(0, '127.0.0.1', () => {
+        const p = (s.address() as AddressInfo).port;
+        s.close(() => resolve(p));
+      });
+    });
+    const shared = await startSharedLive(port);
+    try {
+      expect(shared.server.url).toContain(`:${port}/`);
+      const a = await connect({ liveShared: shared });
+      const b = await connect({ liveShared: shared });
+      await a.call('browser_navigate', { url: `${srv.url}/static` });
+      await b.call('browser_navigate', { url: `${srv.url}/dynamic` });
+      const urls = () => shared.hub.state().pages.map((p) => p.url);
+      expect(urls()).toEqual(expect.arrayContaining([`${srv.url}/static`, `${srv.url}/dynamic`]));
+      await a.close();
+      expect(urls()).toEqual([`${srv.url}/dynamic`]);
+      // The shared server outlives a session.
+      const res = await fetch(new URL('/', shared.server.url).href);
+      expect(res.status).toBeLessThan(500);
+      await b.close();
+      expect(urls()).toEqual([]);
+    } finally {
+      await shared.server.close();
+      await shared.hub.close();
     }
   });
 });

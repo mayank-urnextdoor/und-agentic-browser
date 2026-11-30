@@ -74,7 +74,7 @@ und mcp --http [--port 8931] [options]   Streamable HTTP on http://127.0.0.1:<po
 | `--engine auto\|lite\|obscura\|lightpanda\|cdp\|chromium` | `auto` | Engine; `auto` starts cheap and escalates |
 | `--no-escalate` | | Never switch engines automatically |
 | `--headed` / `--headless` | headless | Visible window (one way to make `browser_handoff` work; see `--live`) |
-| `--live`, `--live-port N` | off | Loopback live view: watch the pages, hash-chained audit tail, `browser_handoff` in the browser tab (works headless). The URL carries an access token and is printed on stderr only |
+| `--live`, `--live-port N` | off | Loopback live view: watch the pages, hash-chained audit tail, `browser_handoff` in the browser tab (works headless). The URL carries an access token and is printed on stderr only. With `--http` there is one live view for all MCP sessions (it lists every session's pages), so a fixed `--live-port` works with any number of sessions |
 | `--isolated` / `--profile <dir>` | isolated | Persistent profile keeps the full storage state (cookies and localStorage) in `<dir>/storage-state.json`, written owner-only (file 0600, directory 0700 on POSIX; on Windows it inherits the directory's ACL, so put it in your user profile) |
 | `--output-dir <dir>` | `<tmp>/und-mcp-output` | Where screenshots and PDFs are written |
 | `--allowed-origins <list>` | any | Navigation allowlist (`example.com`, `*.example.org`, `https://a.com:8443`) |

@@ -205,6 +205,17 @@ export class LiveHub {
     for (const p of browser.openPages()) this.attachPage(p);
   }
 
+  /** Stop observing a browser (its pages leave the live view); the hub keeps serving others. */
+  detach(browser: UndBrowser): void {
+    const off = this.browsers.get(browser);
+    if (!off) return;
+    off();
+    this.browsers.delete(browser);
+    if (browser.handoffHandler === this.handoff) browser.handoffHandler = undefined;
+    for (const p of browser.openPages()) if (this.pages.has(p.id)) this.detachPage(p.id);
+    this.changed();
+  }
+
   /** Observe one page. */
   attachPage(page: UndPage): void {
     if (this.pages.has(page.id) || this.closed) return;
