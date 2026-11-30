@@ -1,15 +1,47 @@
 /**
  * Policy: what a session may read, where it may act, which network targets it may reach,
- * and how actions are gated and audited. One Policy instance is shared by every engine
- * a page uses, so escalation never widens what the agent is allowed to do.
+ * and how actions are gated, confirmed and audited. One Policy instance is shared by every
+ * engine (and every page created with it), so escalation never widens what the agent is
+ * allowed to do and the Rule-of-Two / taint state follows the agent across tabs.
+ *
+ * Layers, in the order `authorize` applies them:
+ *   1. hard rules (deny): write-origin allowlist, task read scope, dangerous link schemes,
+ *      vault secret origin binding;
+ *   2. confirmation rules: task write scope, taint (exfiltration), Rule of Two, the gate
+ *      (default `sensitiveActionGate()`);
+ *   3. one `confirm` call with a summary of every reason; no handler means "rejected".
+ * The same rules are applied to network requests by browser engines (`authorizeRequest`)
+ * and to raw TCP connects by the pinning proxy (`checkConnectTarget`).
  */
 import { PolicyViolationError, ConfirmationRequiredError } from '../errors.js';
 import type { AuditEntry, AuditSink } from './audit.js';
 import { nullAuditSink } from './audit.js';
-import type { ConfirmHandler, Gate, GateAction } from './gate.js';
-import { allowAllGate, WRITE_ACTIONS } from './gate.js';
+import type { ConfirmationData, ConfirmationSummary, ConfirmHandler, Gate, GateAction } from './gate.js';
+import { sensitiveActionGate, WRITE_ACTIONS } from './gate.js';
+import { effectivePort, hostMatches, matchesAnyOrigin, originMatches, originOf, splitHostPort } from './origin.js';
+import { redact } from './redact.js';
+import type { SafetyStatus } from './risk.js';
+import { SafetyState } from './risk.js';
+import type { SecretEntry } from './secrets.js';
+import { SecretVault } from './secrets.js';
 import type { Resolver } from './ssrf.js';
 import { isIpLiteral, isPublicIp, stripBrackets, systemResolver } from './ssrf.js';
+import type { TaintHit, TaintOptions } from './taint.js';
+
+export { hostMatches, originMatches } from './origin.js';
+
+/**
+ * A declared task capability (Chrome "agent origin sets" / contextual least privilege).
+ * Patterns use the origin syntax: `https://mail.example.com`, `*.example.com`, `http://localhost:3000`.
+ */
+export interface TaskScope {
+  /** Origins the agent may load documents from. Navigation anywhere else is blocked (also when page JS tries). */
+  read: string[];
+  /** Origins where state may change without confirmation. Default []: a read-only task. */
+  write?: string[];
+  /** `'read'`: sub-resources (scripts, images, XHR) must also be in the read set. Default `'any'`. */
+  subresources?: 'any' | 'read';
+}
 
 export interface PolicyOptions {
   /** Allow loopback / private / link-local targets. Default false (SSRF protection on). */
@@ -25,11 +57,27 @@ export interface PolicyOptions {
   allowedWriteOrigins?: string[];
   /** Extra hosts that are always blocked (same pattern syntax). */
   blockedHosts?: string[];
+  /** Declared task scope (read/write origin sets). */
+  scope?: TaskScope;
+  /** Origins whose logged-in state counts as sensitive data for the Rule of Two (bank, mail, admin...). */
+  sensitiveOrigins?: string[];
+  /** Treat the whole session as having sensitive access (Rule of Two property B). */
+  sensitive?: boolean;
+  /** Content from these origins does not count as untrusted input (your own app). */
+  trustedContentOrigins?: string[];
+  /** Exfiltration (taint) check settings. Default: on, 12 chars, confirmation. */
+  taint?: TaintOptions;
+  /** Local secrets for `secret:name` values. Default: `UND_SECRETS_FILE` + `UND_SECRET_*` env. */
+  vault?: SecretVault | Record<string, string | SecretEntry>;
+  /** Opt-in downloads: files are saved under `dir` after confirmation. Default: downloads disabled. */
+  downloads?: { dir: string };
+  /** Page clipboard writes. Default `'deny'` (blocks AI-ClickFix clipboard traps). */
+  clipboard?: 'deny' | 'allow';
   /** DNS resolver (injectable for tests). */
   resolve?: Resolver;
-  /** Action gate. Default: allow everything (phase 2 provides confirmation UIs). */
+  /** Action gate. Default: `sensitiveActionGate()` (pass `allowAllGate` to switch it off). */
   gate?: Gate;
-  /** Called for `needsConfirmation` verdicts. Without it such actions throw ConfirmationRequiredError. */
+  /** Called for confirmation verdicts. Without it such actions throw ConfirmationRequiredError (fail closed). */
   confirm?: ConfirmHandler;
   /** Audit sink. Default: no-op. */
   audit?: AuditSink;
@@ -43,64 +91,85 @@ const ALLOW: PolicyDecision = { allowed: true };
 const NAV_SCHEMES = new Set(['http:', 'https:']);
 /** Schemes sub-resource requests may use inside a browser engine. */
 const REQUEST_SCHEMES = new Set(['http:', 'https:', 'ws:', 'wss:', 'data:', 'blob:']);
+/** Link schemes an agent click may follow. `javascript:` runs page script (the page can do that anyway); mailto/tel do nothing headless. */
+const CLICK_SCHEMES = new Set(['http:', 'https:', 'javascript:', 'mailto:', 'tel:', 'about:']);
 
-export function hostMatches(pattern: string, host: string): boolean {
-  const p = pattern.toLowerCase();
-  const h = host.toLowerCase();
-  if (p.startsWith('*.')) return h.endsWith(p.slice(1)) && h.length > p.length - 1;
-  return h === p;
+/** Information about a network request, from a browser engine's interception layer. */
+export interface NetworkRequestInfo {
+  sessionId: string;
+  url: string;
+  method: string;
+  resourceType: string;
+  /** Document load (navigation) rather than a sub-resource. */
+  document: boolean;
+  /** Top-level document (main frame or popup), not an iframe. */
+  topLevel: boolean;
+  /** URL of the top-level page that made the request. */
+  pageUrl: string;
+  /** Whether an agent action is in progress (or just finished), and which. */
+  window: 'none' | 'action' | 'evaluate';
+  engine?: string;
+  /** Size of the request body, if any. */
+  postDataLength?: number;
 }
 
-/** Match an origin pattern (`https://a.com`, `a.com`, `*.a.com`, `https://*.a.com`, `http://localhost:3000`). */
-export function originMatches(pattern: string, url: URL): boolean {
-  const m = /^([a-z][a-z0-9+.-]*):\/\/(.+)$/i.exec(pattern);
-  if (m) {
-    const scheme = m[1]!.toLowerCase() + ':';
-    if (scheme !== url.protocol) return false;
-    const hostPart = m[2]!.replace(/\/.*$/, '');
-    const [h, port] = splitHostPort(hostPart);
-    if (port && port !== effectivePort(url)) return false;
-    return hostMatches(h, url.hostname);
-  }
-  const [h, port] = splitHostPort(pattern);
-  if (port && port !== effectivePort(url)) return false;
-  return hostMatches(h, url.hostname);
+interface Finding {
+  rule: string;
+  reason: string;
 }
 
-function splitHostPort(s: string): [string, string | undefined] {
-  if (s.startsWith('[')) {
-    const end = s.indexOf(']');
-    const host = s.slice(0, end + 1);
-    const rest = s.slice(end + 1);
-    return [host, rest.startsWith(':') ? rest.slice(1) : undefined];
-  }
-  const i = s.lastIndexOf(':');
-  if (i > 0 && /^\d+$/.test(s.slice(i + 1))) return [s.slice(0, i), s.slice(i + 1)];
-  return [s, undefined];
-}
+const NON_STATE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-function effectivePort(u: URL): string {
-  if (u.port) return u.port;
-  if (u.protocol === 'https:' || u.protocol === 'wss:') return '443';
-  if (u.protocol === 'http:' || u.protocol === 'ws:') return '80';
-  return '';
+function maskValue(v: string): string {
+  return `•••••• (${v.length} chars)`;
 }
 
 export class Policy {
   readonly options: Readonly<PolicyOptions>;
   readonly gate: Gate;
   readonly auditSink: AuditSink;
+  /** Rule-of-Two, taint and secret-registry state for the agent using this policy. */
+  readonly safety: SafetyState;
   private readonly resolver: Resolver;
+  private vaultCache: SecretVault | undefined;
+  private confirmQueue: Promise<unknown> = Promise.resolve();
+  private readonly rejectedUntil = new Map<string, number>();
 
   constructor(options: PolicyOptions = {}) {
     this.options = { ...options };
-    this.gate = options.gate ?? allowAllGate;
+    this.gate = options.gate ?? sensitiveActionGate();
     this.auditSink = options.audit ?? nullAuditSink;
     this.resolver = options.resolve ?? systemResolver;
+    this.safety = new SafetyState({ taint: options.taint, trustedContentOrigins: options.trustedContentOrigins, sensitive: options.sensitive });
   }
 
   get allowPrivateNetwork(): boolean {
     return this.options.allowPrivateNetwork === true;
+  }
+
+  /** The secret vault (lazy: reads `UND_SECRETS_FILE` / `UND_SECRET_*` on first use). */
+  get vault(): SecretVault {
+    if (!this.vaultCache) {
+      const v = this.options.vault;
+      this.vaultCache = v instanceof SecretVault ? v : v ? new SecretVault(v) : SecretVault.fromEnvironment();
+    }
+    return this.vaultCache;
+  }
+
+  get scope(): TaskScope | undefined {
+    return this.options.scope;
+  }
+
+  inReadScope(url: string): boolean {
+    const s = this.options.scope;
+    if (!s) return true;
+    return matchesAnyOrigin(s.read, url) || matchesAnyOrigin(s.write, url);
+  }
+
+  inWriteScope(url: string): boolean {
+    const s = this.options.scope;
+    if (!s) return true;
+    return matchesAnyOrigin(s.write ?? [], url);
   }
 
   /** Is this host (and port) explicitly trusted to be private? */
@@ -119,13 +188,13 @@ export class Policy {
     return (this.options.trustedHosts ?? []).some((entry) => stripBrackets(splitHostPort(entry.toLowerCase())[0]) === h);
   }
 
-  /** Connect-time check of a resolved address (used by the lite engine's dialer). */
+  /** Connect-time check of a resolved address (used by the lite engine's dialer and the pinning proxy). */
   checkAddress(ip: string, hostname: string, port: string): PolicyDecision {
     if (this.allowPrivateNetwork || isPublicIp(ip) || this.isTrustedHost(hostname, port)) return ALLOW;
     return { allowed: false, rule: 'ssrf', reason: `${hostname} resolves to non-public address ${ip} (set allowPrivateNetwork to permit)` };
   }
 
-  /** Synchronous checks that need no DNS: scheme, origin allowlist, blocked hosts. */
+  /** Synchronous checks that need no DNS: scheme, origin allowlist, task read scope, blocked hosts. */
   checkUrlStatic(raw: string, kind: 'navigation' | 'request'): PolicyDecision {
     let u: URL;
     try {
@@ -146,6 +215,9 @@ export class Policy {
       if (!this.options.allowedOrigins.some((p) => originMatches(p, u))) {
         return { allowed: false, rule: 'origin-not-allowed', reason: `${u.origin} is not in allowedOrigins` };
       }
+    }
+    if (kind === 'navigation' && !this.inReadScope(u.href)) {
+      return { allowed: false, rule: 'read-scope', reason: `${u.origin} is outside the task's read scope` };
     }
     return ALLOW;
   }
@@ -179,52 +251,326 @@ export class Policy {
     return ALLOW;
   }
 
+  /**
+   * Socket-level check for the pinning proxy: resolve once, check every address, and return
+   * the addresses to connect to (the caller connects to exactly these, so a second DNS
+   * answer can never be used: DNS rebinding is defeated).
+   */
+  async checkConnectTarget(hostname: string, port: string): Promise<{ allowed: true; addresses: string[] } | { allowed: false; rule: string; reason: string }> {
+    const host = stripBrackets(hostname).toLowerCase();
+    for (const b of this.options.blockedHosts ?? []) {
+      if (hostMatches(b, host)) return { allowed: false, rule: 'blocked-host', reason: `${host} is on the blocklist` };
+    }
+    const trusted = this.allowPrivateNetwork || this.isTrustedHost(host, port);
+    if (!trusted && (host === 'localhost' || host.endsWith('.localhost'))) {
+      return { allowed: false, rule: 'ssrf', reason: `${host} is a loopback name (set allowPrivateNetwork to permit)` };
+    }
+    let ips: string[];
+    if (isIpLiteral(host)) ips = [host];
+    else {
+      try {
+        ips = await this.resolver(host);
+      } catch (err) {
+        return { allowed: false, rule: 'dns', reason: `could not resolve ${host}: ${(err as Error).message}` };
+      }
+    }
+    if (!ips.length) return { allowed: false, rule: 'dns', reason: `${host} did not resolve` };
+    if (!trusted) {
+      for (const ip of ips) {
+        const d = this.checkAddress(ip, host, port);
+        if (!d.allowed) return { allowed: false, rule: d.rule, reason: `${d.reason} (checked at connect time)` };
+      }
+    }
+    return { allowed: true, addresses: ips };
+  }
+
   /** Throwing variant of `checkUrl`. */
   async assertUrl(raw: string, kind: 'navigation' | 'request' = 'navigation'): Promise<void> {
     const d = await this.checkUrl(raw, kind);
     if (!d.allowed) throw new PolicyViolationError(d.rule, raw, d.reason);
   }
 
+  /** Current Rule-of-Two / scope / taint / secrets status (for MCP tools and UIs). */
+  status(): SafetyStatus {
+    const s = this.options.scope;
+    let vault: string[];
+    try {
+      vault = this.vault.names();
+    } catch {
+      vault = [];
+    }
+    return {
+      ruleOfTwo: this.safety.ruleOfTwo(),
+      scope: s ? { read: [...s.read], write: [...(s.write ?? [])] } : undefined,
+      taint: { enabled: this.safety.taint.enabled, mode: this.safety.taint.mode, minLength: this.safety.taint.minLength, origins: this.safety.taint.origins() },
+      secrets: { registered: this.safety.secrets.size, vault },
+      decisions: [...this.safety.decisions],
+    };
+  }
+
+  /** Does this action change state or communicate outside the current page (Rule of Two property C)? */
+  isExternalAction(a: GateAction): boolean {
+    const page = originOf(a.pageUrl);
+    switch (a.kind) {
+      case 'goto':
+        return !!page && originOf(a.url) !== page;
+      case 'click':
+      case 'press': {
+        const t = a.target;
+        if (t?.submits || t?.download || t?.inputType === 'file') return true;
+        return t?.role === 'link' && !!t.href && !!originOf(t.href) && originOf(t.href) !== page;
+      }
+      case 'evaluate':
+      case 'upload':
+      case 'download':
+      case 'clipboard':
+      case 'request':
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  private allowFlow(destUrl: string): (source: string) => boolean {
+    return (source: string) => !!this.options.scope && this.inReadScope(source) && this.inWriteScope(destUrl);
+  }
+
+  private taintFinding(hit: TaintHit, dest: string): Finding {
+    return {
+      rule: 'taint',
+      reason: `data read on ${hit.sourceOrigin} would be sent to ${originOf(dest) || dest} (${hit.encoding === 'raw' ? '' : hit.encoding + '-encoded '}in ${hit.field}: ${hit.preview})`,
+    };
+  }
+
   /**
-   * Authorise an action: write-origin rules, then the gate, then (if needed) the confirm
-   * handler. Throws PolicyViolationError / ConfirmationRequiredError. Audits denials.
+   * Authorise an action. Throws PolicyViolationError (denied) or ConfirmationRequiredError
+   * (needed a human and none approved). `secret.value` is the literal value for fill/type,
+   * used only for taint checks and the (masked) confirmation summary; gates never see it.
    */
-  async authorize(action: GateAction): Promise<void> {
+  async authorize(action: GateAction, secret: { value?: string } = {}): Promise<void> {
+    const deny: Finding[] = [];
+    const ask: Finding[] = [];
+    const t = action.target;
+
     if (WRITE_ACTIONS.has(action.kind) && this.options.allowedWriteOrigins && this.options.allowedWriteOrigins.length) {
-      let ok: boolean;
+      if (!matchesAnyOrigin(this.options.allowedWriteOrigins, action.pageUrl)) {
+        deny.push({ rule: 'write-origin-not-allowed', reason: `${action.kind} is not allowed on ${action.pageUrl || '(no page)'} (not in allowedWriteOrigins)` });
+      }
+    }
+
+    // Link clicks: dangerous schemes and the read scope are checked before the click.
+    if ((action.kind === 'click' || action.kind === 'press') && t?.role === 'link' && t.href) {
+      let scheme: string;
       try {
-        const u = new URL(action.pageUrl);
-        ok = this.options.allowedWriteOrigins.some((p) => originMatches(p, u));
+        scheme = new URL(t.href).protocol;
       } catch {
-        ok = false;
+        scheme = '';
       }
-      if (!ok) {
-        const reason = `${action.kind} is not allowed on ${action.pageUrl || '(no page)'} (not in allowedWriteOrigins)`;
-        await this.audit({ action: action.kind, sessionId: action.sessionId, outcome: 'denied', url: action.pageUrl, ref: action.ref, reason });
-        throw new PolicyViolationError('write-origin-not-allowed', action.pageUrl, reason);
+      if (scheme && !CLICK_SCHEMES.has(scheme)) deny.push({ rule: 'scheme-denied', reason: `link to a ${scheme} URL` });
+      else if ((scheme === 'http:' || scheme === 'https:') && !this.inReadScope(t.href)) deny.push({ rule: 'read-scope', reason: `link target ${originOf(t.href)} is outside the task's read scope` });
+    }
+
+    // Form submissions: GET is a read (read scope), POST is a write (write scope).
+    if ((action.kind === 'click' || action.kind === 'press') && t?.submits && t.form && this.options.scope) {
+      if (t.form.method === 'post') {
+        if (!this.inWriteScope(t.form.action)) ask.push({ rule: 'write-scope', reason: `form POST to ${originOf(t.form.action)} is outside the task's write scope` });
+      } else if (!this.inReadScope(t.form.action)) {
+        deny.push({ rule: 'read-scope', reason: `form target ${originOf(t.form.action)} is outside the task's read scope` });
       }
     }
+
+    if (action.secretRef) {
+      const v = this.vault;
+      if (!v.has(action.secretRef)) deny.push({ rule: 'secret-missing', reason: `no secret named "${action.secretRef}" in the vault` });
+      else if (!v.allowedOn(action.secretRef, action.pageUrl)) deny.push({ rule: 'secret-origin', reason: `secret "${action.secretRef}" is not bound to ${originOf(action.pageUrl) || action.pageUrl || '(no page)'}` });
+      else if (t && !t.secret) ask.push({ rule: 'secret-target', reason: `secret "${action.secretRef}" would be typed into a non-secret field (${t.name ?? t.role})` });
+    }
+
+    const taint = this.safety.taint;
+    if (taint.enabled) {
+      let hit: TaintHit | null = null;
+      let dest = '';
+      if (action.kind === 'goto' && action.url) {
+        dest = action.url;
+        hit = taint.checkUrl(action.url, this.allowFlow(action.url));
+      } else if ((action.kind === 'fill' || action.kind === 'type') && secret.value && !action.secretRef) {
+        dest = t?.form?.action || action.pageUrl;
+        hit = taint.checkValue(secret.value, originOf(dest), 'value', this.allowFlow(dest));
+      }
+      if (hit) (taint.mode === 'deny' ? deny : ask).push(this.taintFinding(hit, dest));
+    }
+
+    if (this.safety.ruleOfTwo().held === 2 && this.isExternalAction(action)) {
+      const r = this.safety.ruleOfTwo();
+      ask.push({
+        rule: 'rule-of-two',
+        reason: `session has read untrusted content (${r.untrustedSources.slice(-2).join(', ')}) and has sensitive access (${r.sensitiveReasons.slice(0, 2).join('; ')}); this action changes state or communicates externally`,
+      });
+    }
+
     const verdict = await this.gate.beforeAction(action);
-    if (verdict.decision === 'allow') return;
-    if (verdict.decision === 'deny') {
-      await this.audit({ action: action.kind, sessionId: action.sessionId, outcome: 'denied', url: action.pageUrl, ref: action.ref, reason: verdict.reason });
-      throw new PolicyViolationError('gate', action.pageUrl, verdict.reason);
+    if (verdict.decision === 'deny') deny.push({ rule: 'gate', reason: verdict.reason });
+    else if (verdict.decision === 'needsConfirmation') ask.push({ rule: 'gate', reason: verdict.reason });
+
+    const destination = action.destination ?? (action.kind === 'goto' ? action.url : t?.form && t.submits ? t.form.action : t?.href);
+    if (deny.length) {
+      const reason = deny.map((d) => d.reason).join('; ');
+      await this.audit({ action: action.kind, sessionId: action.sessionId, outcome: 'denied', url: action.pageUrl || action.url, destination, ref: action.ref, secretRef: action.secretRef, rules: deny.map((d) => d.rule), reason });
+      throw new PolicyViolationError(deny[0]!.rule, action.url ?? action.pageUrl, reason);
     }
-    const approved = this.options.confirm ? await this.options.confirm(action, verdict.reason) : false;
+    if (!ask.length) return;
+    const summary = this.buildSummary(action, ask, destination, secret.value);
+    const approved = await this.askHuman(action, summary);
     await this.audit({
       action: action.kind,
       sessionId: action.sessionId,
       outcome: approved ? 'confirmed' : 'rejected',
-      url: action.pageUrl,
+      url: action.pageUrl || action.url,
+      destination,
       ref: action.ref,
-      reason: verdict.reason,
+      secretRef: action.secretRef,
+      rules: summary.rules,
+      reason: summary.reasons.join('; '),
     });
-    if (!approved) throw new ConfirmationRequiredError(action, verdict.reason);
+    if (!approved) throw new ConfirmationRequiredError(action, `${summary.reasons.join('; ')} [rules: ${summary.rules.join(', ')}]`);
+    const destOrigin = originOf(destination);
+    if (destOrigin) this.safety.preApprove(destOrigin);
+    if (originOf(action.pageUrl)) this.safety.preApprove(originOf(action.pageUrl));
+  }
+
+  /**
+   * Network-layer authorisation for engines that intercept requests (Chromium): task read
+   * scope for documents, write scope and cross-origin POST for state-changing requests, the
+   * Rule of Two for requests caused by agent actions, and taint for requests made while the
+   * agent's `evaluate()` runs. Never throws; confirmation happens inline.
+   */
+  async authorizeRequest(r: NetworkRequestInfo): Promise<PolicyDecision> {
+    let u: URL;
+    try {
+      u = new URL(r.url);
+    } catch {
+      return { allowed: false, rule: 'invalid-url', reason: `not a valid URL: ${r.url}` };
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:' && u.protocol !== 'ws:' && u.protocol !== 'wss:') return ALLOW;
+    const origin = u.origin;
+    const page = originOf(r.pageUrl);
+    const method = r.method.toUpperCase();
+    const s = this.options.scope;
+    if (s && (r.document || s.subresources === 'read') && !this.inReadScope(r.url)) {
+      return this.blockRequest(r, 'read-scope', `${origin} is outside the task's read scope`);
+    }
+    const ask: Finding[] = [];
+    const pre = this.safety.isPreApproved(origin);
+    if (!NON_STATE_METHODS.has(method) && !pre) {
+      if (s && !this.inWriteScope(r.url)) {
+        if (r.window === 'none') return this.blockRequest(r, 'write-scope', `${method} to ${origin} (outside the write scope) not caused by an agent action`);
+        ask.push({ rule: 'write-scope', reason: `${method} to ${origin} is outside the task's write scope` });
+      }
+      if (r.document && page && origin !== page) ask.push({ rule: 'cross-origin-post', reason: `page submits a ${method} form to another origin (${origin})` });
+      if (r.window !== 'none' && this.safety.ruleOfTwo().held === 2) {
+        ask.push({ rule: 'rule-of-two', reason: `${method} request to ${origin} while the session holds untrusted input and sensitive access` });
+      }
+    }
+    if (r.window === 'evaluate' && origin !== page && this.safety.taint.enabled) {
+      const hit = this.safety.taint.checkUrl(r.url, this.allowFlow(r.url));
+      if (hit) {
+        const f = this.taintFinding(hit, r.url);
+        if (this.safety.taint.mode === 'deny') return this.blockRequest(r, f.rule, f.reason);
+        ask.push(f);
+      }
+    }
+    if (!ask.length) return ALLOW;
+    const key = `${origin}|${ask.map((a) => a.rule).join(',')}`;
+    const until = this.rejectedUntil.get(key);
+    if (until && until > Date.now()) return this.blockRequest(r, 'confirmation-rejected', ask.map((a) => a.reason).join('; '));
+    const action: GateAction = { kind: 'request', sessionId: r.sessionId, pageUrl: r.pageUrl, engine: r.engine, url: r.url, method, destination: r.url };
+    const summary = this.buildSummary(action, ask, r.url, undefined, r.postDataLength);
+    const approved = await this.askHuman(action, summary);
+    await this.audit({ action: 'request', sessionId: r.sessionId, outcome: approved ? 'confirmed' : 'rejected', url: r.pageUrl, destination: r.url, method, rules: summary.rules, reason: summary.reasons.join('; ') });
+    if (approved) {
+      this.safety.preApprove(origin);
+      return ALLOW;
+    }
+    this.rejectedUntil.set(key, Date.now() + 5000);
+    return { allowed: false, rule: ask[0]!.rule, reason: `${summary.reasons.join('; ')} (confirmation rejected)` };
+  }
+
+  /** Confirmation for a download (engines call this before saving anything). */
+  async authorizeDownload(sessionId: string, pageUrl: string, url: string, filename: string): Promise<boolean> {
+    if (!this.options.downloads?.dir) return false;
+    const action: GateAction = { kind: 'download', sessionId, pageUrl, url, destination: url };
+    const verdict = await this.gate.beforeAction(action);
+    if (verdict.decision === 'deny') {
+      await this.audit({ action: 'download', sessionId, outcome: 'denied', url: pageUrl, destination: url, rules: ['gate'], reason: verdict.reason });
+      return false;
+    }
+    if (verdict.decision === 'allow') return true;
+    const summary = this.buildSummary(action, [{ rule: 'gate', reason: verdict.reason }], url);
+    summary.data.push({ field: 'file name', value: filename.slice(0, 200), masked: false });
+    summary.text += `\n  file name: ${filename.slice(0, 200)}`;
+    const ok = await this.askHuman(action, summary);
+    await this.audit({ action: 'download', sessionId, outcome: ok ? 'confirmed' : 'rejected', url: pageUrl, destination: url, rules: ['gate'], reason: verdict.reason });
+    return ok;
+  }
+
+  private async blockRequest(r: NetworkRequestInfo, rule: string, reason: string): Promise<PolicyDecision> {
+    await this.audit({ action: 'request', sessionId: r.sessionId, outcome: 'blocked', url: r.pageUrl, destination: r.url, method: r.method, rules: [rule], reason });
+    return { allowed: false, rule, reason };
+  }
+
+  /** Serialise confirmations (one question at a time) and fail closed without a handler. */
+  private askHuman(action: GateAction, summary: ConfirmationSummary): Promise<boolean> {
+    const run = async (): Promise<boolean> => {
+      let ok = false;
+      if (this.options.confirm) {
+        try {
+          ok = (await this.options.confirm(action, summary.reasons.join('; '), summary)) === true;
+        } catch {
+          ok = false;
+        }
+      }
+      this.safety.recordDecision(action.kind, ok, summary.rules, summary.destination ? originOf(summary.destination) || summary.destination : undefined);
+      return ok;
+    };
+    const p = this.confirmQueue.then(run, run);
+    this.confirmQueue = p.catch(() => undefined);
+    return p;
+  }
+
+  /** Build the human-facing summary: exact destination and data, secrets masked. */
+  buildSummary(action: GateAction, findings: Finding[], destination: string | undefined, value?: string, bodyLength?: number): ConfirmationSummary {
+    const t = action.target;
+    const data: ConfirmationData[] = [];
+    if ((action.kind === 'fill' || action.kind === 'type') && (value !== undefined || action.secretRef)) {
+      const field = t?.name ?? t?.role ?? action.ref ?? 'field';
+      if (action.secretRef) data.push({ field, value: `secret:${action.secretRef} (value hidden)`, masked: true });
+      else if (t?.secret) data.push({ field, value: maskValue(value ?? ''), masked: true });
+      else data.push({ field, value: this.safety.secrets.scrub(redact((value ?? '').slice(0, 300))), masked: false });
+    }
+    if (t?.form?.data && (t.submits || action.kind === 'click')) {
+      for (const d of t.form.data) {
+        data.push(d.secret ? { field: d.name, value: '•••••• (hidden)', masked: true } : { field: d.name, value: this.safety.secrets.scrub(redact(d.value)), masked: false });
+      }
+    }
+    if (bodyLength) data.push({ field: 'request body', value: `${bodyLength} bytes`, masked: true });
+    const target = t ? `${t.role}${t.name ? ` "${t.name}"` : ''}${action.ref ? ` [${action.ref}]` : ''}` : undefined;
+    const rules = [...new Set(findings.map((f) => f.rule))];
+    const reasons = findings.map((f) => f.reason);
+    const lines = [
+      `Confirm ${action.kind}${action.method ? ` ${action.method}` : ''}${target ? ` on ${target}` : ''}`,
+      `  page:        ${action.pageUrl || '(none)'}`,
+    ];
+    if (destination) lines.push(`  destination: ${destination}`);
+    for (const d of data) lines.push(`  data:        ${d.field} = ${d.value}`);
+    for (const f of findings) lines.push(`  why:         [${f.rule}] ${f.reason}`);
+    return { action: action.kind, page: action.pageUrl, destination, method: action.method, target, data, rules, reasons, text: lines.join('\n') };
   }
 
   async audit(entry: Omit<AuditEntry, 'ts'> & { ts?: string }): Promise<void> {
     const e: AuditEntry = { ts: entry.ts ?? new Date().toISOString(), ...entry } as AuditEntry;
     const clean = Object.fromEntries(Object.entries(e).filter(([, v]) => v !== undefined)) as unknown as AuditEntry;
+    if (clean.reason) clean.reason = this.safety.secrets.scrub(clean.reason);
+    if (clean.error) clean.error = this.safety.secrets.scrub(clean.error);
     await this.auditSink.write(clean);
   }
 }

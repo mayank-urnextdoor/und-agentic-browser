@@ -12,6 +12,7 @@ import { readEnvConfig } from '../config.js';
 import { detectEngines } from '../engines/registry.js';
 import type { WaitUntil } from '../engines/types.js';
 import { UndError } from '../errors.js';
+import { cmdAudit } from './commands/audit.js';
 import { HostRateLimiter } from '../net/rate-limit.js';
 import { RobotsCache } from '../net/robots.js';
 import { Policy } from '../policy/policy.js';
@@ -36,6 +37,7 @@ Usage:
   und scrape <urls...> [options]      Load many pages politely (robots.txt, per-host rate limit)
   und engines [--json]                List engines and whether they are available here
   und doctor                          Check the installation
+  und audit verify <file>             Verify a tamper-evident audit log (UND_AUDIT_KEY for HMAC logs)
   und --version | --help
 
 fetch options:
@@ -336,6 +338,8 @@ export async function runCli(argv: string[], io: CliIO = { stdout: process.stdou
         return await cmdEngines(v, io);
       case 'doctor':
         return await cmdDoctor(io);
+      case 'audit':
+        return await cmdAudit(rest, io);
       default:
         throw new UsageError(`unknown command "${cmd}"`);
     }
