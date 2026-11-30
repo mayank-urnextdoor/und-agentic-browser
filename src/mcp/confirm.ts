@@ -58,6 +58,25 @@ export const CATEGORY_LABEL: Record<ConfirmCategory, string> = {
   'rule-of-two': 'act externally after reading untrusted content with sensitive access (Rule of Two)',
 };
 
+/**
+ * Fixed "Why asked" text per category. Gate reasons can quote page labels ("Pay now" looks like
+ * a payment), so they are never shown on this line: page-derived labels only appear quoted on
+ * the Target line, marked as coming from the page.
+ */
+export const CATEGORY_WHY: Record<ConfirmCategory, string> = {
+  'secret-input': 'the target is a password, one-time code or card field',
+  'login-submit': 'the form contains a filled password or secret field',
+  payment: 'the target label looks like a payment or purchase',
+  irreversible: 'the target label looks like an irreversible account or money action',
+  'send-message': 'the target label looks like it sends or publishes a message',
+  'file-upload': 'local files would be read and attached to the page',
+  'cross-origin-form': "the form submits to an origin other than the page's",
+  sensitive: 'the default sensitive-action gate asked (consent, download, clipboard, payment frame or similar)',
+  'write-scope': "the action changes state outside the task's write scope",
+  exfiltration: 'data read on one site appears in what would be sent to another site',
+  'rule-of-two': 'the session read untrusted content, has sensitive access, and this action acts externally',
+};
+
 /** Map Policy rule ids (ConfirmationSummary.rules) to a broker category when the MCP gate did not ask. */
 function categoryFromRules(rules: readonly string[]): ConfirmCategory {
   if (rules.includes('taint')) return 'exfiltration';
@@ -163,8 +182,9 @@ function pathOf(u: string): string {
 /** Page-provided text, made safe for a one-line trusted summary. */
 export function quotePage(s: string | undefined, max = 80): string {
   if (!s) return '(no label)';
-  // eslint-disable-next-line no-control-regex -- strip control characters from page text
-  const one = s.replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // Control, format (bidi / zero-width) and line/paragraph separator characters: none may
+  // break the quoted value onto a fake line of its own.
+  const one = s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/g, ' ').trim();
   return JSON.stringify(one.length > max ? one.slice(0, max - 1) + '…' : one);
 }
 
@@ -277,12 +297,13 @@ function safetyLines(s: ConfirmationSummary, gateCategory: boolean): string[] {
 export function summarize(ctx: CallContext, a: GateAction, category: ConfirmCategory, reason: string): string {
   const lines: string[] = [];
   lines.push(`Action: ${CATEGORY_LABEL[category]}`);
-  lines.push(`Why asked: ${reason.replace(/^[a-z-]+: /, '')}`);
+  void reason; // page-derived (see CATEGORY_WHY); the policy's own reasons are listed quoted below
+  lines.push(`Why asked: ${CATEGORY_WHY[category]}`);
   lines.push(`Agent tool: ${ctx.tool} (tab ${ctx.tabId})`);
   lines.push(`Page origin: ${originOf(a.pageUrl)}`);
   if (a.ref || a.target) {
     const t = a.target;
-    lines.push(`Target: ${a.ref ?? ''} ${t ? `${t.role} ${quotePage(t.name)} (label from the page)` : ''}`.trim());
+    lines.push(`Target: ${a.ref ?? ''} ${t ? `${quotePage(t.role, 30)} ${quotePage(t.name)} (from page)` : ''}`.trim());
   }
   if (a.key) lines.push(`Key: ${a.key}`);
   if (ctx.dataSummary) lines.push(`Data: ${ctx.dataSummary}`);

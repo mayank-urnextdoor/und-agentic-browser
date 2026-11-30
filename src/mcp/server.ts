@@ -23,7 +23,7 @@ import type { CallContext, Elicit } from './confirm.js';
 import { CATEGORY_LABEL, callFingerprint, sha } from './confirm.js';
 import type { Tab } from './controller.js';
 import { BrowserController, ToolError } from './controller.js';
-import { describeError, engineChange, Result } from './format.js';
+import { engineChange, reportError, Result } from './format.js';
 import type { ProbeResult, UploadFile } from './inpage.js';
 import { checkedExpression, hoverExpression, probeExpression, uploadExpression, userFunctionExpression } from './inpage.js';
 import type { McpServerOptions, ResolvedOptions } from './options.js';
@@ -210,7 +210,7 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
             call.r.line(`Not performed: ${ctx.declined} Do not retry this action unless the user asks again.`);
           } else {
             call.r.isError = true;
-            call.r.line(describeError(err));
+            reportError(call.r, err);
             if (ctx?.tokenRejected) call.r.line(ctx.tokenRejected);
           }
         } finally {
@@ -880,20 +880,26 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
         const files: UploadFile[] = [];
         const described: string[] = [];
         let total = 0;
-        for (const p of paths) {
-          let real: string;
-          try {
-            real = fs.realpathSync(path.resolve(p));
-          } catch {
-            throw new ToolError(`File not found: ${p}`);
-          }
-          const inside = roots.some((r) => {
-            const rel = path.relative(r, real);
+        const within = (x: string, rs: string[]) =>
+          rs.some((r) => {
+            const rel = path.relative(r, x);
             return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
           });
-          if (!inside) throw new ToolError(`Path is outside the allowed upload roots: ${p}. Allowed: ${roots.join(', ')}`);
-          const st = fs.statSync(real);
-          if (!st.isFile()) throw new ToolError(`Not a regular file: ${p}`);
+        for (const p of paths) {
+          // One message for "missing", "outside the roots" and "not a file", and no file-system
+          // access at all for paths that are lexically outside the roots: no existence oracle.
+          const unavailable = new ToolError(`Cannot upload ${p}: not a regular file inside the allowed upload roots (${options.uploadRoots.join(', ')}).`);
+          const abs = path.resolve(p);
+          if (!within(abs, options.uploadRoots) && !within(abs, roots)) throw unavailable;
+          let real: string;
+          let st: fs.Stats;
+          try {
+            real = fs.realpathSync(abs);
+            st = fs.statSync(real);
+          } catch {
+            throw unavailable;
+          }
+          if (!within(real, roots) || !st.isFile()) throw unavailable;
           total += st.size;
           if (total > options.maxUploadBytes) throw new ToolError(`Files exceed the upload limit of ${options.maxUploadBytes} bytes.`);
           const data = fs.readFileSync(real);
@@ -912,7 +918,7 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
         if (res.error === 'stale') throw new ToolError(`Ref "${target}" is not on the current page. Take a new snapshot with browser_snapshot and use a ref from it.`);
         if (res.error === 'not-file-input') throw new ToolError(`Ref "${target}" is not a file input (or a label / drop zone containing one).`);
         if (res.error === 'single') throw new ToolError('This file input accepts a single file.');
-        if (res.error) throw new ToolError(`Upload failed: ${res.error}`);
+        if (res.error) throw new Error(`Upload failed: ${String(res.error).slice(0, 200)}`); // page-derived: reported inside the envelope
         call.r.line(`Attached ${res.count ?? files.length} file(s) to ${target}. Submit the form to send them.`);
         await after(call, tab, before);
       },
