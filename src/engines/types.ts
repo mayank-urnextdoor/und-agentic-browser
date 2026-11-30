@@ -170,12 +170,23 @@ export interface Session {
   close(): Promise<void>;
 }
 
+/**
+ * Known, detectable compatibility gaps of an engine. The router treats a page that hits a
+ * declared gap as broken on that engine (so it escalates when a better engine exists).
+ * - `iframes`: frame content is not stitched into snapshots.
+ */
+export type EngineGap = 'iframes';
+
 /** Static description + factory, registered with the engine registry. */
 export interface EngineFactory {
   readonly name: string;
   readonly cost: number;
   readonly capabilities: EngineCapabilities;
   readonly description: string;
+  /** Detectable gaps the router should escalate on (see EngineGap). */
+  readonly gaps?: readonly EngineGap[];
+  /** Human-readable known limitations (docs, `und engines --json`). */
+  readonly knownGaps?: readonly string[];
   /** Can this engine run here? (binary installed, endpoint configured...) */
   detect(config: EngineConfig): Promise<EngineAvailability>;
   create(config: EngineConfig): Engine;
@@ -186,10 +197,25 @@ export interface EngineAvailability {
   detail: string;
 }
 
+/** Process pool for managed engines (obscura, lightpanda). */
+export interface EnginePoolConfig {
+  /** Max engine processes per network mode. Default 1 (env UND_POOL_SIZE). */
+  size?: number;
+  /** Keep an idle process warm this long before killing it (ms). Default 30000 (env UND_POOL_IDLE_MS). */
+  idleMs?: number;
+  /** Spawn another process (up to `size`) once one serves this many sessions. Default 16. */
+  maxSessionsPerProcess?: number;
+}
+
 /** Engine-level configuration shared by all factories. */
 export interface EngineConfig {
   headless?: boolean;
   chromiumExecutable?: string;
   cdpEndpoint?: string;
   args?: string[];
+  /** Obscura binary (default: env UND_OBSCURA_BIN, PATH, common install dirs). */
+  obscuraBinary?: string;
+  /** Lightpanda binary (default: env UND_LIGHTPANDA_BIN, PATH, common install dirs). */
+  lightpandaBinary?: string;
+  pool?: EnginePoolConfig;
 }

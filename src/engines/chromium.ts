@@ -41,6 +41,24 @@ import type {
 
 export const CHROMIUM_CAPABILITIES: EngineCapabilities = { js: true, layout: true, screenshot: true, pdf: true, cdp: true };
 
+/**
+ * Engine-specific deviations from Chromium behaviour (CDP engines such as Obscura).
+ * All optional; the defaults are Chromium's behaviour.
+ */
+export interface PlaywrightQuirks {
+  /**
+   * How intercepted main-frame navigations are policy-checked.
+   * - 'fetch' (default): fetched hop by hop with `route.fetch({ maxRedirects: 0 })`.
+   * - 'continue': the URL is checked and the request continued; the final URL is checked
+   *   again after load. For engines where `route.fetch` cannot work (Obscura blocks other
+   *   CDP commands while a navigation is paused) and redirect hops are not re-intercepted.
+   *   Such engines must enforce SSRF on redirect hops themselves (see obscura.ts).
+   */
+  navigation?: 'fetch' | 'continue';
+  /** Close the whole browser connection when the session closes (one connection per session). */
+  onClose?: () => Promise<void>;
+}
+
 interface Blocked {
   url: string;
   rule: string;
@@ -58,9 +76,11 @@ export class PlaywrightSession extends BaseSession {
   private frameIds = new WeakMap<Frame, string>();
   private framesByPrefix = new Map<string, Frame>();
   private frameCounter = 0;
+  private readonly quirks: PlaywrightQuirks;
 
-  private constructor(engine: string, caps: EngineCapabilities, context: BrowserContext, page: Page, opts: SessionOptions) {
+  private constructor(engine: string, caps: EngineCapabilities, context: BrowserContext, page: Page, opts: SessionOptions, quirks: PlaywrightQuirks = {}) {
     super(opts);
+    this.quirks = quirks;
     this.engine = engine;
     this.capabilities = caps;
     this.context = context;
@@ -71,7 +91,7 @@ export class PlaywrightSession extends BaseSession {
     page.setDefaultTimeout(this.timeoutMs);
   }
 
-  static async create(engine: string, caps: EngineCapabilities, browser: Browser, ua: string, opts: SessionOptions): Promise<PlaywrightSession> {
+  static async create(engine: string, caps: EngineCapabilities, browser: Browser, ua: string, opts: SessionOptions, quirks?: PlaywrightQuirks): Promise<PlaywrightSession> {
     const context = await browser.newContext({
       userAgent: opts.userAgent ?? ua,
       viewport: opts.viewport ?? { width: 1280, height: 800 },
@@ -81,7 +101,7 @@ export class PlaywrightSession extends BaseSession {
       acceptDownloads: false,
     });
     const page = await context.newPage();
-    const s = new PlaywrightSession(engine, caps, context, page, opts);
+    const s = new PlaywrightSession(engine, caps, context, page, opts, quirks);
     await s.installPolicy(opts.policy);
     return s;
   }
@@ -98,7 +118,7 @@ export class PlaywrightSession extends BaseSession {
           await route.abort('blockedbyclient');
           return;
         }
-        if (!req.isNavigationRequest()) {
+        if (!req.isNavigationRequest() || this.quirks.navigation === 'continue') {
           await route.continue();
           return;
         }
@@ -152,6 +172,15 @@ export class PlaywrightSession extends BaseSession {
       const b = this.blocked[0];
       if (b) throw new PolicyViolationError(b.rule, b.url, b.reason);
       throw new NavigationError(url, `navigation to ${url} failed: ${(err as Error).message.split('\n')[0]}`, { cause: err });
+    }
+    if (this.quirks.navigation === 'continue') {
+      // Redirect hops were not intercepted: re-check where we landed.
+      const landed = this.page.url();
+      const d = landed === url ? undefined : await this.policy.checkUrl(landed, 'navigation');
+      if (d && !d.allowed) {
+        await this.page.goto('about:blank').catch(() => undefined);
+        throw new PolicyViolationError(d.rule, landed, d.reason);
+      }
     }
     this.navigated = true;
     this.onNavigated();
@@ -322,6 +351,7 @@ export class PlaywrightSession extends BaseSession {
 
   async close(): Promise<void> {
     await this.context.close().catch(() => undefined);
+    await this.quirks.onClose?.().catch(() => undefined);
   }
 }
 
