@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
+import { scrubbedBrowserEnv } from '../net/browser-env.js';
 
 export interface ChromiumLaunchOptions {
   executablePath: string;
@@ -108,6 +109,8 @@ export class ChromiumProcess extends EventEmitter<PipeEvents> {
     ];
     const proc = spawn(opts.executablePath, args, {
       stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
+      // Page code runs in this process tree: never hand it our token, vault or API keys.
+      env: scrubbedBrowserEnv(),
       windowsHide: true,
       detached: process.platform !== 'win32',
     });
