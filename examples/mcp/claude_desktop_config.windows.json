@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "und": {
+      "command": "node",
+      "args": ["C:/path/to/und-agentic-browser/dist/cli/bin.js", "mcp", "--live", "--live-open"]
+    }
+  }
+}

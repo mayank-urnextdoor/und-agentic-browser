@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "und-http": {
+      "url": "http://127.0.0.1:8931/mcp",
+      "headers": { "Authorization": "Bearer ${env:UND_MCP_TOKEN}" }
+    }
+  }
+}

@@ -5,13 +5,8 @@
   "servers": {
     "und": {
       "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "und-agentic-browser", "mcp"]
-    },
-    "und-local": {
-      "type": "stdio",
       "command": "node",
-      "args": ["${workspaceFolder}/node_modules/und-agentic-browser/dist/cli/bin.js", "mcp"]
+      "args": ["${userHome}/und-agentic-browser/dist/cli/bin.js", "mcp"]
     },
     "und-http": {
       "type": "http",

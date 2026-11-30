@@ -1,13 +1,23 @@
 #!/bin/sh
-# Register und-agentic-browser with Claude Code (pick one).
+# Register und-agentic-browser with Claude Code (macOS / Linux; Windows: see claude-code.ps1).
+# These are ALTERNATIVES: copy and run ONE line. Nothing below runs as is.
+#
+# The package is not on npm yet, so use a local build first:
+#   git clone https://github.com/mayank-urnextdoor/und-agentic-browser && cd und-agentic-browser
+#   npm ci && npm run build && npx playwright-core install chromium
+# then replace /path/to/und-agentic-browser with the clone's absolute path.
 
-# 1. Published package over stdio (user scope = all your projects).
-claude mcp add --scope user und -- npx -y und-agentic-browser mcp
+# A. Local build, available in every project (user scope):
+#   claude mcp add --scope user und -- node /path/to/und-agentic-browser/dist/cli/bin.js mcp
 
-# 2. Local build (clone, `npm ci && npm run build`), with a few options.
-claude mcp add und -- node /path/to/und-agentic-browser/dist/cli/bin.js mcp --snapshot-mode interactive --caps pdf
+# B. Local build with a live view (watch the agent, approve actions, take over for CAPTCHAs/MFA;
+#    the live view URL is printed in the MCP log and written to ~/.cache/und/live/mcp-<pid>.url):
+#   claude mcp add und -- node /path/to/und-agentic-browser/dist/cli/bin.js mcp --live --live-open
 
-# 3. Streamable HTTP: start the server yourself, then point Claude Code at it.
+# C. Once the package is published to npm:
+#   claude mcp add --scope user und -- npx -y und-agentic-browser mcp
+
+# D. Streamable HTTP: start the server yourself in another terminal, then point Claude Code at it.
 #    export UND_MCP_TOKEN="$(node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))")"
-#    npx -y und-agentic-browser mcp --http --port 8931
-claude mcp add --transport http und-http http://127.0.0.1:8931/mcp --header "Authorization: Bearer ${UND_MCP_TOKEN}"
+#    node /path/to/und-agentic-browser/dist/cli/bin.js mcp --http --port 8931
+#   claude mcp add --transport http und-http http://127.0.0.1:8931/mcp --header "Authorization: Bearer ${UND_MCP_TOKEN}"
