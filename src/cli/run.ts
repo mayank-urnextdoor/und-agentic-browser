@@ -47,7 +47,9 @@ Usage:
   und mcp [options]                   MCP server for AI clients, stdio or --http (see und mcp --help)
   und serve [options]                 Policy-enforcing CDP endpoint for Puppeteer/Playwright (und serve --help)
   und identity init|show|directory    Web Bot Auth signing identity (see und identity --help)
-  und audit verify <file>             Verify a hash-chained audit log (UND_AUDIT_KEY for HMAC logs)
+  und audit verify <file> [--expect-head <hash>]
+                                      Verify a hash-chained audit log (UND_AUDIT_KEY for HMAC logs)
+  und audit head <file>               Print the log's head hash (record it to detect truncation)
   und live <url> [options]            Open a page in the live view and take control (und live --help)
   und record <url> --out <flow.json>  Record a flow in the live view; record export --to playwright (--help)
   und replay <flow.json> --var k=v    Replay a flow without an LLM, self-healing locators (--help)
@@ -396,7 +398,7 @@ export async function runCli(argv: string[], io: CliIO = { stdout: process.stdou
   if (argv[0] === 'serve') return (await import('./commands/serve.js')).runServe(argv.slice(1), io);
   if (argv[0] === 'identity') return (await import('./commands/identity.js')).runIdentity(argv.slice(1), io);
   // Commands with their own option sets (live view, record / replay).
-  const own = argv[0] === 'live' ? cmdLive : argv[0] === 'record' ? cmdRecord : argv[0] === 'replay' ? cmdReplay : undefined;
+  const own = argv[0] === 'live' ? cmdLive : argv[0] === 'record' ? cmdRecord : argv[0] === 'replay' ? cmdReplay : argv[0] === 'audit' ? (a: string[], o: typeof io) => cmdAudit(a, o) : undefined;
   if (own) {
     return own(argv.slice(1), io).catch((err: unknown) => {
       const code = (err as { code?: string }).code ?? '';
@@ -431,8 +433,6 @@ export async function runCli(argv: string[], io: CliIO = { stdout: process.stdou
         return await cmdEngines(v, io);
       case 'doctor':
         return await cmdDoctor(io);
-      case 'audit':
-        return await cmdAudit(rest, io);
       default:
         throw new UsageError(`unknown command "${cmd}"`);
     }

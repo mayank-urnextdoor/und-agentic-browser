@@ -10,6 +10,7 @@ import { generateToken, startHttpServer } from '../../mcp/http.js';
 import type { ActionSnapshot, Cap, ConfirmMode, McpServerOptions } from '../../mcp/options.js';
 import { CAPS } from '../../mcp/options.js';
 import { createMcpServer } from '../../mcp/server.js';
+import { readAuditHead } from '../../policy/audit.js';
 import { VERSION } from '../../version.js';
 
 export interface McpIO {
@@ -40,7 +41,8 @@ Policy:
   --allow-private-network             Permit localhost / private IPs (SSRF protection off)
   --confirm auto|token                auto: ask the user via MCP elicitation when the client supports it,
                                       else return a single-use confirm_token (default); token: always tokens
-  --audit <file>                      Append a redacted, hash-chained JSONL audit log (und audit verify <file>)
+  --audit <file>                      Append a redacted, hash-chained JSONL audit log (und audit verify <file>);
+                                      the head hash is printed at exit (und audit verify --expect-head)
                                       (alias: --audit-log)
   --scope-read <list>                 Task read scope: origins the agent may load pages from (comma-separated)
   --scope-write <list>                Task write scope: origins where state may change without confirmation
@@ -238,6 +240,7 @@ export async function runMcpCommand(argv: string[], io: McpIO): Promise<number> 
     if (!['127.0.0.1', 'localhost', '::1'].includes(cfg.http.host)) io.stderr.write(`warning: bound to ${cfg.http.host}; the endpoint is reachable from the network (token still required)\n`);
     await waitForSignal();
     await running.close();
+    printAuditHead(cfg.options.auditLog, io);
     return 0;
   }
 
@@ -252,5 +255,22 @@ export async function runMcpCommand(argv: string[], io: McpIO): Promise<number> 
   io.stderr.write(`und mcp ${VERSION}: ready on stdio (engine ${cfg.options.engine}${cfg.options.headed ? ', headed' : ''}${cfg.options.profileDir ? `, profile ${cfg.options.profileDir}` : ''})\n`);
   await Promise.race([closed, waitForSignal()]);
   await mcp.close();
+  printAuditHead(cfg.options.auditLog, io);
   return 0;
+}
+
+/**
+ * Print the audit chain head at exit. Recorded outside the log, it lets
+ * `und audit verify <file> --expect-head <hash>` detect deletion of the newest entries.
+ */
+export function printAuditHead(file: string | undefined, io: McpIO): void {
+  if (!file) return;
+  try {
+    const h = readAuditHead(file);
+    io.stderr.write(`audit head ${h.head} (${h.entries} entries in ${file}); record it elsewhere and check later with: und audit verify ${JSON.stringify(file)} --expect-head ${h.head}
+`);
+  } catch (err) {
+    io.stderr.write(`audit head unavailable: ${(err as Error).message}
+`);
+  }
 }

@@ -22,6 +22,7 @@ import {
 } from '../src/index.js';
 import type { ActionTarget, ConfirmationSummary, GateAction } from '../src/index.js';
 import { runCli } from '../src/cli/run.js';
+import { printAuditHead } from '../src/cli/commands/mcp.js';
 import { memoryIO, tmpDir } from './helpers.js';
 
 const act = (a: Partial<GateAction> & Pick<GateAction, 'kind'>): GateAction => ({ sessionId: 's1', pageUrl: 'https://shop.example/cart', ...a });
@@ -304,6 +305,64 @@ describe('tamper-evident audit log', () => {
     expect(bad.out).toMatch(/TAMPERED: line 3/);
     const usage = memoryIO();
     expect(await runCli(['audit'], usage.io)).toBe(2);
+  });
+
+  it('head anchoring detects deletion of the newest entries; appends after the anchor are fine', () => {
+    const { file, log } = makeLog();
+    const anchored = log.head();
+    expect(verifyAuditFile(file, undefined, { expectHead: anchored })).toMatchObject({ ok: true, anchor: { seq: 3, entriesAfter: 0 } });
+    log.write({ ts: new Date(0).toISOString(), sessionId: 's', action: 'goto', outcome: 'ok' });
+    expect(verifyAuditFile(file, undefined, { expectHead: anchored })).toMatchObject({ ok: true, anchor: { seq: 3, entriesAfter: 1 } });
+    // Cut the last two entries: still a valid chain, but the anchored entry is gone.
+    const ls = fs.readFileSync(file, 'utf8').trim().split('\n');
+    fs.writeFileSync(file, ls.slice(0, 3).join('\n') + '\n');
+    expect(verifyAuditFile(file).ok).toBe(true);
+    const r = verifyAuditFile(file, undefined, { expectHead: anchored });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toMatch(/not in the log/);
+    expect(verifyAuditFile(file, undefined, { expectHead: 'nothex' })).toMatchObject({ ok: false, reason: expect.stringMatching(/64-character/) });
+  });
+
+  it('several log instances on one file keep a single chain', () => {
+    const file = path.join(tmpDir(), 'shared.jsonl');
+    const a = new JsonlAuditLog(file);
+    const b = new JsonlAuditLog(file);
+    for (let i = 0; i < 3; i++) {
+      a.write({ ts: new Date(0).toISOString(), sessionId: 'a', action: 'click', outcome: 'ok' });
+      b.write({ ts: new Date(0).toISOString(), sessionId: 'b', action: 'click', outcome: 'ok' });
+    }
+    expect(verifyAuditFile(file)).toMatchObject({ ok: true, entries: 6 });
+    expect(a.head()).toBe(b.head());
+    expect(a.entries).toBe(6);
+  });
+
+  it('`und audit head` prints the head and `verify --expect-head` checks it', async () => {
+    const { file, log } = makeLog();
+    const anchored = log.head();
+    const head = memoryIO();
+    expect(await runCli(['audit', 'head', file], head.io)).toBe(0);
+    expect(head.out.trim()).toBe(anchored);
+    const ok = memoryIO();
+    expect(await runCli(['audit', 'verify', file, '--expect-head', anchored], ok.io)).toBe(0);
+    expect(ok.out).toMatch(/Expected head matches/);
+    const ls = fs.readFileSync(file, 'utf8').trim().split('\n');
+    fs.writeFileSync(file, ls.slice(0, -1).join('\n') + '\n');
+    const bad = memoryIO();
+    expect(await runCli(['audit', 'verify', file, `--expect-head=${anchored}`], bad.io)).toBe(1);
+    expect(bad.out).toMatch(/TAMPERED: expected head .* not in the log/);
+    expect(await runCli(['audit', 'verify', file, '--expect-head'], memoryIO().io)).toBe(2);
+    expect(await runCli(['audit', 'head', file, '--expect-head', 'x'], memoryIO().io)).toBe(2);
+  });
+
+  it('`und mcp` prints the audit head at exit', () => {
+    const { file, log } = makeLog();
+    const io = memoryIO();
+    printAuditHead(file, io.io);
+    expect(io.err).toContain(`audit head ${log.head()} (4 entries`);
+    expect(io.err).toContain('--expect-head');
+    const none = memoryIO();
+    printAuditHead(undefined, none.io);
+    expect(none.err).toBe('');
   });
 
   it('policy audit entries carry rule ids and never secret values', async () => {

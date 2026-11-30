@@ -87,7 +87,7 @@ und mcp --http [--port 8931] [options]   Streamable HTTP on http://127.0.0.1:<po
 | `--action-snapshot diff\|interactive\|full\|none` | `diff` | What actions return |
 | `--caps pdf,evaluate,upload\|all` | none | Optional tool groups |
 | `--upload-root <dir>` | none | Directories `browser_file_upload` may read (repeatable) |
-| `--audit <file>` (alias `--audit-log`) | | Redacted, hash-chained JSONL audit log (`und audit verify <file>`) |
+| `--audit <file>` (alias `--audit-log`) | | Redacted, hash-chained JSONL audit log (`und audit verify <file>`). The head hash is printed on stderr at exit; keep it and check later with `und audit verify <file> --expect-head <hash>` to detect deleted newest entries |
 | `--scope-read <list>` | none | Task read scope: origins pages may load from (also enforced when page JS navigates) |
 | `--scope-write <list>` | none | Task write scope: state changes elsewhere need confirmation (needs `--scope-read`) |
 | `--strict-scope` | off | Sub-resources must also be in the read scope |

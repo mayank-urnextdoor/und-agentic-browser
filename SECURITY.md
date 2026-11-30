@@ -18,7 +18,7 @@ Enforced in code, covered by tests (`tests/safety-*.test.ts`):
 - **Task scope.** With `scope`, documents outside the read set are never loaded, whether the agent or page JavaScript asks, and state-changing requests outside the write set never run without confirmation.
 - **Secrets.** Vault secrets (`secret:name`) are typed only on their bound origins and never returned to the agent; secret values are scrubbed from every output, error and audit entry; password/OTP/card values are not in snapshots, HTML, `evaluate()` results or screenshots (masked).
 - **Fail closed.** Every action passes `Policy.authorize`. Anything that needs confirmation (default gate: credentials, payments, consent, messages/posts, uploads, downloads, clipboard, cross-origin POST; plus write scope, taint, Rule of Two) is refused unless a `confirm` handler approves it.
-- **Tamper evidence.** The JSONL audit log is hash-chained (HMAC with `UND_AUDIT_KEY`); `und audit verify <file>` detects edits, deletions, insertions and reordering.
+- **Tamper evidence.** The JSONL audit log is hash-chained (HMAC with `UND_AUDIT_KEY`); `und audit verify <file>` detects edits, deletions, insertions and reordering; with `--expect-head <hash>` (a head recorded earlier with `und audit head`, or printed by `und mcp` at exit) it also detects deletion of the newest entries.
 - **Honest identity.** We never spoof a browser: `lite` sends `und-agentic-browser/<version> (+repo URL)`; Chromium keeps its real UA and appends the same token. robots.txt is honoured by `und scrape` by default.
 
 ## What we do not guarantee
@@ -28,6 +28,6 @@ Enforced in code, covered by tests (`tests/safety-*.test.ts`):
 - **`cdp` engine** (remote browser over CDP) has no DNS pinning; request interception still applies.
 - **Main-world fallback.** If a CDP session cannot be created, the snapshot agent runs in the page's main world (random non-configurable ref slot, but page prototypes are reachable).
 - **Element identity** belongs to the page; a narrow race between marking and clicking exists (see the security model).
-- **Vault file permissions** are checked on POSIX only (not Windows ACLs). Audit truncation of the newest entries is detectable only if you keep the head hash elsewhere.
+- **Vault file permissions** are checked on POSIX only (not Windows ACLs). Audit truncation of the newest entries is detectable only against a head hash you recorded outside the log (`und audit head`, `und audit verify --expect-head`).
 - **`evaluate()`** is a programmatic escape hatch: its results are redacted and its cross-origin requests taint-checked, but code you pass runs with page privileges.
 - **Screenshots** mask secret fields, not secrets drawn as ordinary text or images.
