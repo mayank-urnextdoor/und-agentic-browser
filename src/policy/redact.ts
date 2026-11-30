@@ -72,6 +72,16 @@ function insideToken(text: string, start: number, end: number): boolean {
   return /:\/\/|^www\.|^\/|^[\w.-]+\.[a-z]{2,}\//i.test(token);
 }
 
+/** The label of an OTP match sits in a URL or path (`/pin/12345678`, `?otp=123456`): part of a link, not a code shown to a person. */
+function inUrl(text: string, start: number): boolean {
+  if (start > 0 && /[/?&=#]/.test(text[start - 1]!)) return true;
+  let a = start;
+  while (a > 0 && !/\s/.test(text[a - 1]!)) a--;
+  let b = start;
+  while (b < text.length && !/\s/.test(text[b]!)) b++;
+  return /:\/\/|^www\./i.test(text.slice(a, b));
+}
+
 export interface RedactionResult {
   text: string;
   count: number;
@@ -93,7 +103,7 @@ export function redactText(input: string): RedactionResult {
   });
   text = text.replace(OTP_RE, (m: string, label: string, mid: string, code: string, offset: number, whole: string) => {
     // "/pin/12345678", "?otp=…" in a link: part of a URL, not a code shown to the user.
-    if (insideToken(whole, offset + m.length - code.length, offset + m.length) || insideToken(whole, offset, offset + label.length)) return m;
+    if (inUrl(whole, offset)) return m;
     count++;
     return `${label}${mid}${REDACTED}:code`;
   });

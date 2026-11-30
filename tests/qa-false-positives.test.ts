@@ -18,6 +18,7 @@ describe('false positives', () => {
     expect(redactText('Amex 3782 822463 10005.').text).toBe('Amex [REDACTED]:card.');
     expect(redactText('card 4242-4242-4242-4242').count).toBe(1);
     expect(redactText('Your OTP is 246810.').text).toBe('Your OTP is [REDACTED]:code.');
+    expect(redactText('value="otp-778899-typed"').count).toBe(1); // a code glued to its label still goes
   });
 
   it('a hidden login form (OTP step after sign-in) is not flagged as prompt injection; real exfiltration requests are', () => {
