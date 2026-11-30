@@ -27,6 +27,7 @@ import { SecretVault } from './secrets.js';
 import type { Resolver } from './ssrf.js';
 import { isIpLiteral, isPublicIp, stripBrackets, systemResolver } from './ssrf.js';
 import type { TaintHit, TaintOptions } from './taint.js';
+import { nestedUrls } from './taint.js';
 
 export { hostMatches, originMatches } from './origin.js';
 
@@ -164,6 +165,23 @@ export class Policy {
     const s = this.options.scope;
     if (!s) return true;
     return matchesAnyOrigin(s.read, url) || matchesAnyOrigin(s.write, url);
+  }
+
+  /**
+   * Read-scope check for a raw `host:port` (a proxy CONNECT tunnel: HTTPS, WSS, or WS through
+   * a proxy, where the scheme is not visible). Matches if the read scope admits the
+   * authority under either http or https.
+   */
+  inReadScopeAuthority(host: string, port: string): boolean {
+    if (!this.options.scope) return true;
+    const h = isIpLiteral(host) && host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+    return ['http', 'https'].some((scheme) => {
+      try {
+        return this.inReadScope(new URL(`${scheme}://${h}:${port}/`).href);
+      } catch {
+        return false;
+      }
+    });
   }
 
   inWriteScope(url: string): boolean {
@@ -308,12 +326,41 @@ export class Policy {
     };
   }
 
+  /**
+   * Origins the session is expected to talk to while it holds sensitive access: declared
+   * sensitive origins and trusted-content origins (the user's own app).
+   */
+  private isHomeOrigin(url: string): boolean {
+    return matchesAnyOrigin(this.options.sensitiveOrigins ?? [], url) || matchesAnyOrigin(this.options.trustedContentOrigins ?? [], url);
+  }
+
+  /**
+   * Is `url` somewhere other than the page the action happens on? On a fresh page (no
+   * origin yet: a new tab, about:blank) every origin except the home origins counts as
+   * elsewhere, so `newPage().goto(evil)` is external just like a cross-origin goto.
+   */
+  private isElsewhere(url: string, page: string): boolean {
+    const dest = originOf(url);
+    if (!dest) return false;
+    return page ? dest !== page : !this.isHomeOrigin(url);
+  }
+
   /** Does this action change state or communicate outside the current page (Rule of Two property C)? */
   isExternalAction(a: GateAction): boolean {
     const page = originOf(a.pageUrl);
     switch (a.kind) {
       case 'goto':
-        return !!page && originOf(a.url) !== page;
+        // A same-origin open redirect (`/redirect?to=https://evil/`) goes where its nested URL points.
+        return !!a.url && [a.url, ...nestedUrls(a.url)].some((u) => this.isElsewhere(u, page));
+      case 'fill':
+      case 'type': {
+        // Text typed into a page is readable by that page's script as it is typed, before any
+        // submit: with untrusted input + sensitive access held, typing into anything but a home
+        // origin is communicating with it (a 6-digit OTP or a transformed value carries no taint).
+        if (a.secretRef && this.vault.has(a.secretRef) && this.vault.get(a.secretRef)?.origins) return false; // explicitly origin-bound secret
+        const dest = a.target?.form?.action || a.pageUrl;
+        return !this.isHomeOrigin(dest) || (!!a.target?.form?.action && this.isElsewhere(a.target.form.action, page));
+      }
       case 'click':
       case 'press': {
         const t = a.target;
@@ -393,6 +440,14 @@ export class Policy {
       if (action.kind === 'goto' && action.url) {
         dest = action.url;
         hit = taint.checkUrl(action.url, this.allowFlow(action.url));
+        // Same-origin open redirect: the nested URL is where the data really goes.
+        for (const n of hit ? [] : nestedUrls(action.url)) {
+          hit = taint.checkUrl(n, this.allowFlow(n));
+          if (hit) {
+            dest = n;
+            break;
+          }
+        }
       } else if ((action.kind === 'fill' || action.kind === 'type') && secret.value && !action.secretRef) {
         dest = t?.form?.action || action.pageUrl;
         hit = taint.checkValue(secret.value, originOf(dest), 'value', this.allowFlow(dest));
@@ -433,9 +488,10 @@ export class Policy {
       reason: summary.reasons.join('; '),
     });
     if (!approved) throw new ConfirmationRequiredError(action, `${summary.reasons.join('; ')} [rules: ${summary.rules.join(', ')}]`);
-    const destOrigin = originOf(destination);
-    if (destOrigin) this.safety.preApprove(destOrigin);
-    if (originOf(action.pageUrl)) this.safety.preApprove(originOf(action.pageUrl));
+    // The approval covers requests this action causes towards its destination (or, when it
+    // names none, the page it happens on), during the action window only (authorizeRequest).
+    const approvedOrigin = originOf(destination) || originOf(action.pageUrl);
+    if (approvedOrigin) this.safety.preApprove(approvedOrigin);
   }
 
   /**
@@ -460,7 +516,9 @@ export class Policy {
       return this.blockRequest(r, 'read-scope', `${origin} is outside the task's read scope`);
     }
     const ask: Finding[] = [];
-    const pre = this.safety.isPreApproved(origin);
+    // Pre-approval (a human just approved an agent action towards this origin) only covers
+    // requests made while that action runs, never background requests from the page.
+    const pre = r.window !== 'none' && this.safety.isPreApproved(origin);
     if (!NON_STATE_METHODS.has(method) && !pre) {
       if (s && !this.inWriteScope(r.url)) {
         if (r.window === 'none') return this.blockRequest(r, 'write-scope', `${method} to ${origin} (outside the write scope) not caused by an agent action`);
@@ -471,7 +529,10 @@ export class Policy {
         ask.push({ rule: 'rule-of-two', reason: `${method} request to ${origin} while the session holds untrusted input and sensitive access` });
       }
     }
-    if (r.window === 'evaluate' && origin !== page && this.safety.taint.enabled) {
+    // Taint: requests the agent's evaluate() makes, and documents an agent action loads,
+    // including every redirect hop (a same-origin open redirect to another origin).
+    const taintWindow = r.window === 'evaluate' || (r.window === 'action' && r.document && !pre);
+    if (taintWindow && origin !== page && this.safety.taint.enabled) {
       const hit = this.safety.taint.checkUrl(r.url, this.allowFlow(r.url));
       if (hit) {
         const f = this.taintFinding(hit, r.url);
@@ -579,6 +640,8 @@ export class Policy {
     const e: AuditEntry = { ts: entry.ts ?? new Date().toISOString(), ...entry } as AuditEntry;
     const clean = Object.fromEntries(Object.entries(e).filter(([, v]) => v !== undefined)) as unknown as AuditEntry;
     if (clean.reason) clean.reason = this.safety.secrets.scrub(clean.reason);
+    if (clean.url) clean.url = this.safety.secrets.scrub(clean.url);
+    if (clean.destination) clean.destination = this.safety.secrets.scrub(clean.destination);
     if (clean.error) clean.error = this.safety.secrets.scrub(clean.error);
     await this.auditSink.write(clean);
   }

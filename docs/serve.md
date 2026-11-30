@@ -30,6 +30,9 @@ client ──WS──▶ und serve: token, Host/Origin checks, CDP filter ──
   afterwards. Connections never share cookies, storage, cache, service workers or targets.
   This costs a browser launch per connection (about 0.5-2 s) and memory per session; it buys
   isolation that does not depend on filtering every Target/Browser-context method correctly.
+  Chromium is started with a scrubbed environment: `UND_SERVE_TOKEN`, `UND_SECRET_*`,
+  `UND_SECRETS_FILE`, `UND_AUDIT_KEY` and credential-looking variables (`*_API_KEY`,
+  `*_TOKEN`, `*_SECRET`, `AWS_*`, `ANTHROPIC_*`, `OPENAI_*`, ...) are not passed to it.
 - **No DevTools port.** Chromium is driven over `--remote-debugging-pipe`, so local processes
   cannot bypass the proxy by connecting to Chromium directly.
 - **Network-layer policy.** Chromium runs with `--proxy-server` pointing at a loopback proxy
@@ -38,7 +41,10 @@ client ──WS──▶ und serve: token, Host/Origin checks, CDP filter ──
   library (SSRF ranges with DNS resolution, re-checked at connect time; blocked hosts) and
   dials the checked address itself. WebRTC is limited to proxied UDP
   (`--force-webrtc-ip-handling-policy=disable_non_proxied_udp`). Clients cannot change this:
-  `Target.createBrowserContext` with `proxyServer` is refused.
+  `Target.createBrowserContext` with `proxyServer` is refused, on the root connection and on
+  every session. The proxy only sees what Chromium sends to the network: `file:` and other
+  local schemes never reach it, which is why the CDP allowlist and the watchdog below matter
+  as much as the proxy.
 - **Policy options**: `--allow-private-network`, `--trusted-host host[:port]`, `--block-host`,
   `--allow-origin` (navigation allowlist; checked on `Page.navigate`/`Target.createTarget`,
   the proxy enforces SSRF/blocklist for every request).
@@ -62,39 +68,75 @@ HTTP endpoints: `/json/version` (token; `webSocketDebuggerUrl` points back at us
 `/json` and `/json/list` (token; always `[]`, each connection gets its own browser),
 `/healthz` (no token; `{"status":"ok"}` only).
 
-## Filtered CDP methods
+## CDP allowlist
 
-Default is to forward: Puppeteer and Playwright use a large part of the protocol and most of
-it only affects the client's own pages. Blocked or rewritten (`src/serve/cdp-filter.ts`):
+The filter (`src/serve/cdp-filter.ts`) is **deny-by-default** and applies the same rules to
+the root connection and to every flattened target session (messages carrying `sessionId`).
+Only flattened sessions can exist: `Target.sendMessageToTarget` is refused, and
+`Target.attachToTarget` / `Target.setAutoAttach` with `flatten: false` are refused (a missing
+`flatten` is forced to `true`). Without that, a client could tunnel any command inside
+`sendMessageToTarget` past the filter.
+
+Allowed domains (page-scoped; every method unless listed below): `Accessibility`, `Animation`,
+`Audits`, `CSS`, `CacheStorage`, `Console`, `DOM`, `DOMDebugger`, `DOMSnapshot`, `DOMStorage`,
+`Debugger`, `DeviceOrientation`, `Emulation`, `EventBreakpoints`, `Fetch`,
+`HeadlessExperimental`, `HeapProfiler`, `IO`, `IndexedDB`, `Input`, `Inspector`, `LayerTree`,
+`Log`, `Media`, `Network`, `Overlay`, `Page`, `Performance`, `PerformanceTimeline`, `Profiler`,
+`Runtime`, `Schema`, `Security`, `ServiceWorker`, `Storage`, `Tracing`, `WebAuthn`, `WebMCP`.
+
+Allowed browser-wide methods: `Target.activateTarget`, `attachToTarget`, `autoAttachRelated`,
+`closeTarget`, `createBrowserContext`, `createTarget`, `detachFromTarget`,
+`disposeBrowserContext`, `getBrowserContexts`, `getTargetInfo`, `getTargets`, `setAutoAttach`,
+`setDiscoverTargets`; `Browser.cancelDownload`, `close`, `getVersion`, `getWindowBounds`,
+`getWindowForTarget`, `grantPermissions`, `resetPermissions`, `setContentsSize`,
+`setDownloadBehavior` (rewritten), `setPermission`, `setWindowBounds`.
+
+Everything else is refused, for example `Target.sendMessageToTarget`,
+`Target.exposeDevToolsProtocol`, `Target.setRemoteLocations`, `Target.openDevTools`,
+`Target.attachToBrowserTarget`, `Browser.getBrowserCommandLine`, `Browser.executeBrowserCommand`,
+`Browser.crash`, `SystemInfo.*`, `Tethering.*`, `Extensions.*`, `PWA.*`, `Cast.*`,
+`FileSystem.*`, `Memory.*`, and any domain Chromium adds in the future. The allowlist was
+checked against puppeteer-core and playwright-core (navigation, selectors, evaluate,
+screenshots, PDF, new pages and contexts, request interception and routing, cookies,
+emulation, init scripts, bindings) in `tests/serve-security.test.ts`.
+
+Checked or rewritten inside the allowlist:
 
 | Method | Action | Why |
 |---|---|---|
-| `Page.navigate`, `Target.createTarget` (`url`) | policy check (navigation) | `file:`, `chrome:`, `javascript:`, `data:`, private IPs, blocklist, origin allowlist |
+| `Page.navigate` (any `frameId`), `Target.createTarget` (`url`) | policy check (navigation) | `file:`, `chrome:`, `javascript:`, `data:`, private IPs, blocklist, origin allowlist |
 | `Network.loadNetworkResource`, `Fetch.continueRequest`, `Network.continueInterceptedRequest` (`url`) | policy check (request) | browser-side loads / URL rewrites to `file:` or private targets |
 | `Browser.setDownloadBehavior`, `Page.setDownloadBehavior` | rewritten to `behavior: "deny"` | would write files to arbitrary server paths |
-| `DOM.setFileInputFiles` | refused | uploads files from the server's disk into a page |
+| `DOM.setFileInputFiles`, `DOM.getFileInfo` | refused | upload files from the server's disk into a page / reveal server paths |
+| `Input.dispatchDragEvent` with non-empty `data.files` | refused | drops files from the server's disk into a page |
+| `ServiceWorker.inspectWorker` | refused | opens DevTools |
 | `Target.createBrowserContext` with `proxyServer`, `proxyBypassList` or `originsWithUniversalNetworkAccess` | refused | bypasses the policy proxy or the same-origin policy |
-| `Target.exposeDevToolsProtocol` | refused | gives page JavaScript a CDP channel that skips this filter |
-| `Target.setRemoteLocations` | refused | makes the browser dial arbitrary host:port |
-| `Browser.crash`, `Browser.crashGpuProcess`, `Browser.executeBrowserCommand` | refused | process control |
-| `Browser.getBrowserCommandLine`, `SystemInfo.getProcessInfo` | refused | leaks server paths, flags and processes |
-| `Tethering.*` | refused | binds ports on the server |
-| `Extensions.*`, `PWA.*` | refused | loads unpacked extensions / installs apps from server paths |
-| `Emulation.setUserAgentOverride`, `Network.setUserAgentOverride` | rewritten | product token appended (honest identity) |
+| `Target.attachToTarget`, `Target.setAutoAttach` | `flatten: false` refused, missing `flatten` set to `true` | non-flattened sessions would bypass the filter |
+| `Target.detachFromTarget` | `sessionId` required | the server's private sessions can't be detached |
+| `Emulation.setUserAgentOverride`, `Network.setUserAgentOverride`, a `User-Agent` header in `Network.setExtraHTTPHeaders`, `Fetch.continueRequest` or `Network.continueInterceptedRequest` | rewritten | product token appended (honest identity) |
 
 Refusals come back as normal CDP errors (`und serve: ... is not allowed by und serve` or
 `und serve: blocked by policy (rule): reason`), so client libraries throw a clear error.
+Message ids from 2,100,000,000 up are reserved for the server and refused.
 
-Not filtered, by decision: `Runtime.*`, `Input.*`, `Emulation.*`, `DOM.*` (other than
-`setFileInputFiles`): they act on the client's own pages. `Fetch.*` interception: traffic
-still goes through the proxy. `Network.setBypassServiceWorker`: only changes whether service
-workers see requests, the proxy still sees them. `Security.setIgnoreCertificateErrors`: only
-affects the client's own view of TLS. `Browser.close`: ends the client's own browser and session.
+Attaching to the browser target with `Target.attachToTarget` (Puppeteer's
+`browser.target().createCDPSession()`) is allowed: the session is flattened and filtered like
+the root connection, so it grants nothing the root connection doesn't.
 
-Defence in depth: a private browser-level CDP session (never forwarded to the client)
-watches target URLs and closes any target that ends up on `file:`, `chrome:`,
-`chrome-untrusted:`, `chrome-extension:`, `devtools:`, `view-source:`, `edge:` or
-`filesystem:` however it got there.
+**Downloads.** Before the client can send anything, downloads are denied for the default
+browser context; each context the client creates gets the same before the client sees its id,
+and client calls to `setDownloadBehavior` are rewritten to `deny`. The profile's download
+directory points inside the throwaway profile, so a download that slipped through would be
+deleted with the session and never land in the server user's folders.
+
+**Watchdog.** A private browser-level CDP session (never forwarded to the client) discovers
+every target and auto-attaches every page; each page and out-of-process iframe session watches
+`Page` frame navigation events and auto-attaches its iframes and workers. When a target, a
+frame (same-process or not) or a worker shows up on `file:`, `chrome:`, `chrome-untrusted:`,
+`chrome-extension:`, `chrome-search:`, `devtools:`, `view-source:`, `edge:`, `filesystem:` (or a
+`blob:` URL of one of those), the page it belongs to is closed. This is defence in depth: the
+filter and Chromium itself refuse the known ways onto those URLs, and the watchdog reacts to
+events, so it cannot stop a script that runs in the milliseconds before the close.
 
 ## Limits and caveats
 
@@ -108,6 +150,14 @@ watches target URLs and closes any target that ends up on `file:`, `chrome:`,
 - `--allow-origin` (navigation allowlist) is checked on navigation commands; sub-resources to
   other origins are allowed as long as they pass SSRF/blocklist checks.
 - No per-session CPU/memory quotas beyond `--max-sessions`; run it in a container with limits.
+- The allowed domains still give the client full control of its own pages, including
+  `Runtime.evaluate` in any frame, `Fetch.fulfillRequest` (serve any response body),
+  `Security.setIgnoreCertificateErrors` (the client's own view of TLS) and `Tracing` (trace
+  metadata includes Chromium's command line: the temp profile path and the loopback proxy
+  port). The guarantees are about the server: no local files read or written, no network
+  access around the proxy, no DevTools, extension or process control.
+- A future Chromium could add a dangerous method to an allowed domain; review the allowlist
+  when upgrading Chromium.
 
 ## Task scope and audit
 

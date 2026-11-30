@@ -178,7 +178,7 @@ describe('MCP server: tools and reading (lite)', () => {
       expect(nav.isError).toBe(false);
       expect(nav.text).toContain('HTTP status: 200');
       expect(nav.text).toContain('Engine: "lite"');
-      expect(nav.text).toContain('<untrusted_page_content>');
+      expect(nav.text).toContain('<untrusted_page_content id="');
       expect(nav.text).toMatch(/link "Docs" \[ref=e\d+\]/);
       expect(nav.text.trimEnd().endsWith(REMINDER)).toBe(true);
       const snap = await s.call('browser_snapshot', { mode: 'interactive' });
@@ -186,10 +186,10 @@ describe('MCP server: tools and reading (lite)', () => {
       expect(snap.text).not.toContain('Engine: "lite"'); // decision only when it changes
       const md = await s.call('browser_extract_markdown');
       expect(md.text).toContain('# Hello fixture');
-      expect(md.text).toContain('</untrusted_page_content>');
+      expect(md.text).toContain('</untrusted_page_content id="');
       const links = await s.call('browser_links', { contains: 'docs' });
       expect(links.text).toContain(`Docs -> ${srv.url}/docs?x=1`);
-      expect(links.text).toContain('<untrusted_page_content>');
+      expect(links.text).toContain('<untrusted_page_content id="');
       const eng = await s.call('browser_engine');
       expect(eng.text).toContain('available   lite');
       expect(eng.text).toContain('Last decision: served by "lite"');
@@ -403,7 +403,7 @@ describe.skipIf(!hasChromium)('MCP server: interaction (chromium)', () => {
       expect(token).toMatch(/^uct_/);
       expect(first.text).toContain(token);
       // The summary (page labels) sits inside the untrusted envelope; the token outside it.
-      const env = first.text.slice(first.text.indexOf('<untrusted_page_content>'));
+      const env = first.text.slice(first.text.indexOf('<untrusted_page_content id="'));
       expect(env).not.toContain(token);
 
       // Same token, different value: bound to the exact action → rejected, a new token is minted.
@@ -603,7 +603,18 @@ describe.skipIf(!hasChromium)('MCP server: interaction (chromium)', () => {
       const input = refOf(nav.text, 'button', 'Report file (PDF or CSV, max 2 MB)');
       const out = await s.call('browser_file_upload', { ref: input, paths: [outside] });
       expect(out.isError).toBe(true);
-      expect(out.text).toContain('outside the allowed upload roots');
+      expect(out.text).toContain('not a regular file inside the allowed upload roots');
+      // No existence oracle: an existing file outside the roots, a missing one outside the
+      // roots, a missing one inside and a directory inside all get the same answer.
+      const generic = (t: string, p: string) => t.replace(p, '<path>');
+      const probes = [outside, path.join(path.dirname(outside), 'missing.txt'), path.join(root, 'missing.csv'), root, path.join(root, '..', path.basename(path.dirname(outside)), 'secret.txt')];
+      const answers = new Set<string>();
+      for (const p of probes) {
+        const r = await s.call('browser_file_upload', { ref: input, paths: [p] });
+        expect(r.isError, p).toBe(true);
+        answers.add(generic(r.text, p));
+      }
+      expect([...answers]).toHaveLength(1);
       const up = await s.call('browser_file_upload', { ref: input, paths: [file] });
       expect(up.isError).toBe(false);
       expect(up.text).toContain('Attached 1 file(s)');
@@ -623,7 +634,7 @@ describe.skipIf(!hasChromium)('MCP server: interaction (chromium)', () => {
     try {
       await s.call('browser_navigate', { url: `${srv.url}/login` });
       const ev = await s.call('browser_evaluate', { function: '() => document.body.innerText' });
-      expect(ev.text).toContain('<untrusted_page_content>');
+      expect(ev.text).toContain('<untrusted_page_content id="');
       expect(ev.text).not.toContain('552901');
       const title = await s.call('browser_evaluate', { function: '() => document.title' });
       expect(title.text).toContain('Login');

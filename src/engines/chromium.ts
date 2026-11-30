@@ -43,6 +43,7 @@ import { chromium } from 'playwright-core';
 import { EngineCapabilityError, EngineUnavailableError, NavigationError, PolicyViolationError, StaleRefError, UndError } from '../errors.js';
 import { signatureHeaders } from '../identity/registry.js';
 import { honestUserAgent as withUndToken } from '../identity/user-agent.js';
+import { scrubbedBrowserEnv } from '../net/browser-env.js';
 import { PinningProxy } from '../net/pinning-proxy.js';
 import type { Policy } from '../policy/policy.js';
 import { redactDeep, redactHtml } from '../policy/redact.js';
@@ -78,7 +79,7 @@ export const CHROMIUM_CAPABILITIES: EngineCapabilities = { js: true, layout: tru
 const WORLD_NAME = 'und-agent';
 
 /** Fields that are always masked in screenshots / hidden in PDFs (plus anything the agent flags as secret). */
-const SECRET_CSS = 'input[type="password" i], input[autocomplete*="one-time-code" i], input[autocomplete*="cc-" i], input[autocomplete*="password" i]';
+const SECRET_CSS = 'input[type="password" i], input[autocomplete*="one-time-code" i], input[autocomplete*="cc-" i], input[autocomplete*="password" i], [data-und-secret-filled]';
 
 /** Rules whose blocked requests are reported back to the action that caused them. */
 const SURFACED_RULES = new Set(['read-scope', 'write-scope', 'cross-origin-post', 'rule-of-two', 'taint', 'confirmation-rejected', 'scheme-denied', 'ssrf', 'blocked-host', 'origin-not-allowed']);
@@ -397,8 +398,17 @@ export class PlaywrightSession extends BaseSession {
     try {
       session.cdp = await shared.context.newCDPSession(page);
       // Probe the isolated world once: engines without Page.createIsolatedWorld fall back.
-      await session.evalIn(await session.getMainFrameId(), '1', true);
-    } catch {
+      const frameId = await session.getMainFrameId();
+      await session.evalIn(frameId, '1', true).catch(() => session.evalIn(frameId, '1', true));
+    } catch (err) {
+      if (pinDns !== false) {
+        // A Chromium we launched always has isolated worlds: never silently run the snapshot
+        // agent where page scripts can reach and poison it.
+        shared.sessions.delete(session);
+        await page.close().catch(() => undefined);
+        if (!shared.sessions.size) await shared.dispose().catch(() => undefined);
+        throw new EngineUnavailableError(engine, `isolated world unavailable: ${(err as Error).message.split('\n')[0]}`, { cause: err });
+      }
       session.cdp = undefined; // main-world fallback (documented limitation)
       session.worlds.clear();
       session.mainFrameId = undefined;
@@ -1214,6 +1224,7 @@ export class PlaywrightEngine implements Engine {
           headless: opts.headless ?? this.config.headless ?? true,
           executablePath: opts.executablePath ?? this.config.chromiumExecutable,
           args: opts.args ?? this.config.args,
+          env: scrubbedBrowserEnv(), // no und secrets / API credentials in the browser process
         });
       }
     } catch (err) {

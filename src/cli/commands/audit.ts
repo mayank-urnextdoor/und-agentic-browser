@@ -64,6 +64,6 @@ export async function cmdAudit(args: string[], io: IO, env: NodeJS.ProcessEnv = 
   }
   let anchor = '';
   if (r.anchor) anchor = r.anchor.entriesAfter === 0 ? ' Expected head matches.' : ` Expected head found at seq ${r.anchor.seq}; ${r.anchor.entriesAfter} entries were appended after it.`;
-  io.stdout.write(`OK: ${r.entries} entries, hash chain intact${key ? ' (HMAC)' : ''}. head ${r.head}${anchor}\n`);
+  io.stdout.write(`OK: ${r.entries} entries, hash chain intact${key ? ' (HMAC)' : ' (unkeyed: detects accidental corruption only; anyone who can write the file can rebuild the chain. Set UND_AUDIT_KEY for tamper evidence)'}. head ${r.head}${anchor}\n`);
   return 0;
 }

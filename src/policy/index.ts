@@ -18,7 +18,8 @@ export type { AuditEntry, AuditSink, AuditOutcome, AuditVerifyResult, JsonlAudit
 export { redact, redactText, redactHtml, REDACTED } from './redact.js';
 export { isPublicIp, ipRange, systemResolver } from './ssrf.js';
 export type { Resolver } from './ssrf.js';
-export { looksLikeInjection, inspectFragment, escapeEnvelope, UNTRUSTED_OPEN, UNTRUSTED_CLOSE, UNTRUSTED_NOTICE } from './untrusted.js';
+export { looksLikeInjection, inspectFragment, escapeEnvelope, newEnvelope, wrapUntrusted, UNTRUSTED_TAG, UNTRUSTED_OPEN, UNTRUSTED_CLOSE, UNTRUSTED_NOTICE, ENVELOPE_TAG_REMOVED } from './untrusted.js';
+export type { Envelope } from './untrusted.js';
 export { matchesAnyOrigin, originOf } from './origin.js';
 export { TaintTracker, decodedVariants, normaliseTaint } from './taint.js';
 export type { TaintOptions, TaintHit } from './taint.js';

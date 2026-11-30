@@ -64,6 +64,18 @@ describe('SSRF', () => {
     ['93.184.216.34', true],
     ['2606:4700:4700::1111', true],
     ['not-an-ip', false],
+    // F11: IPv4-compatible ::/96 (::7f00:1 reaches 127.0.0.1), other non-global IPv6 and tunnels
+    ['::7f00:1', false],
+    ['::a9fe:a9fe', false],
+    ['::', false],
+    ['4000::1', false],
+    ['2001:db8::1', false],
+    ['2002:7f00:1::', false],
+    ['2001::1', false],
+    ['64:ff9b::a9fe:a9fe', false],
+    ['64:ff9b::808:808', true],
+    ['::ffff:169.254.169.254', false],
+    ['198.18.0.1', false],
   ])('isPublicIp(%s) = %s', (ip, expected) => {
     expect(isPublicIp(ip)).toBe(expected);
   });

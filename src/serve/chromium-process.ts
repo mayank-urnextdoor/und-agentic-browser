@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
+import { scrubbedBrowserEnv } from '../net/browser-env.js';
 
 export interface ChromiumLaunchOptions {
   executablePath: string;
@@ -94,6 +95,14 @@ export class ChromiumProcess extends EventEmitter<PipeEvents> {
 
   static launch(opts: ChromiumLaunchOptions): ChromiumProcess {
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'und-serve-profile-'));
+    // Downloads are denied over CDP; should one ever slip through, it lands inside the
+    // throwaway profile (deleted with the session), never in the server user's folders.
+    const downloads = path.join(userDataDir, 'Downloads');
+    fs.mkdirSync(path.join(userDataDir, 'Default'), { recursive: true });
+    fs.writeFileSync(
+      path.join(userDataDir, 'Default', 'Preferences'),
+      JSON.stringify({ download: { default_directory: downloads, prompt_for_download: false }, savefile: { default_directory: downloads } }),
+    );
     const args = [
       ...BASE_ARGS,
       `--user-data-dir=${userDataDir}`,
@@ -108,6 +117,8 @@ export class ChromiumProcess extends EventEmitter<PipeEvents> {
     ];
     const proc = spawn(opts.executablePath, args, {
       stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
+      // Page code runs in this process tree: never hand it our token, vault or API keys.
+      env: scrubbedBrowserEnv(),
       windowsHide: true,
       detached: process.platform !== 'win32',
     });

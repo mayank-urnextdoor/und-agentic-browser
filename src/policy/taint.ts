@@ -10,7 +10,18 @@
  * exactly what CometJacking / Comet-style exfiltration and HashJack payloads ask for.
  *
  * Storage is a per-origin set of 53-bit hashes of normalised k-grams (k = minLength), so
- * memory is bounded and lookups are O(length of the candidate value).
+ * memory is bounded and lookups are O(length of the candidate value). A second, "alnum"
+ * set folds away everything but letters and digits; it is used where an attacker must
+ * re-punctuate data anyway (DNS labels, values split across several query parameters).
+ * Short all-digit runs (6 to 11 digits: OTPs, account fragments) are remembered exactly.
+ *
+ * This is a heuristic, not a proof of non-exfiltration. It catches verbatim and simply
+ * encoded copies (URL, base64, hex, reversed, re-punctuated, split across parameters or
+ * DNS labels) of runs of at least `minLength` characters. It does not catch data the
+ * model paraphrases, translates, summarises, re-encodes with a scheme we don't decode,
+ * or leaks a few characters at a time across many requests. The Rule of Two (which asks
+ * before any external action once untrusted input and sensitive access are both held)
+ * is the backstop for those.
  */
 import { originOf } from './origin.js';
 
@@ -29,7 +40,7 @@ export interface TaintHit {
   /** Where in the candidate it was found (`query:d`, `fragment`, `value`, `path`...). */
   field: string;
   /** How the data was encoded in the candidate. */
-  encoding: 'raw' | 'url' | 'base64' | 'hex';
+  encoding: 'raw' | 'url' | 'base64' | 'hex' | 'reversed' | 'alnum' | 'digits';
   /** Short masked preview of the matched run (never the full value). */
   preview: string;
 }
@@ -53,6 +64,46 @@ function hash53(str: string, seed = 0): number {
 /** Lower-case, collapse whitespace. Applied to both sides so formatting can't hide a match. */
 export function normaliseTaint(s: string): string {
   return s.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/** Letters and digits only (NFKC, lower-cased): survives re-punctuation such as `a@b.c` to `a-b-c`. */
+export function alnumTaint(s: string): string {
+  return s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+/** Digit groups such as `482913`, `482 913`, `7731-9925` (6 to 11 digits once separators are removed). */
+const DIGIT_RUN = /(?<![\p{L}\p{N}])\d(?:[ -]?\d){5,10}(?![\p{L}\p{N}])/gu;
+const MIN_DIGITS = 6;
+const MAX_DIGITS = 11;
+
+function reverse(s: string): string {
+  return [...s].reverse().join('');
+}
+
+/** Absolute http(s) URLs nested in a URL's query values or fragment (open-redirect parameters such as `?next=` / `?to=`). */
+export function nestedUrls(url: string, depth = 2): string[] {
+  const out: string[] = [];
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return out;
+  }
+  const values = [...u.searchParams.values()];
+  if (u.hash.length > 1) values.push(tryUrlDecode(u.hash.slice(1)));
+  for (const v of values) {
+    const m = /^\s*((?:https?:)?\/\/\S+)/i.exec(tryUrlDecode(v));
+    if (!m) continue;
+    try {
+      const n = new URL(m[1]!.startsWith('//') ? `${u.protocol}${m[1]}` : m[1]!);
+      if (n.protocol !== 'http:' && n.protocol !== 'https:') continue;
+      out.push(n.href);
+      if (depth > 1) out.push(...nestedUrls(n.href, depth - 1));
+    } catch {
+      /* not a URL */
+    }
+  }
+  return out;
 }
 
 const B64_RUN = /[A-Za-z0-9+/_-]{16,}={0,2}/g;
@@ -132,6 +183,8 @@ export class TaintTracker {
   readonly mode: 'confirm' | 'deny' | 'off';
   private readonly maxGrams: number;
   private readonly grams = new Map<string, Set<number>>();
+  private readonly alnumGrams = new Map<string, Set<number>>();
+  private readonly digitRuns = new Map<string, Set<string>>();
   private total = 0;
   /** URLs the page itself authored (links, the page URL): following them is not exfiltration. */
   private readonly authored = new Set<string>();
@@ -158,6 +211,19 @@ export class TaintTracker {
     for (const m of text.matchAll(B64_RUN)) {
       const d = tryBase64(m[0]);
       if (d) this.addGrams(origin, d);
+    }
+    for (const m of text.matchAll(DIGIT_RUN)) {
+      const digits = m[0].replace(/[ -]/g, '');
+      if (digits.length < MIN_DIGITS || digits.length > MAX_DIGITS) continue;
+      let set = this.digitRuns.get(origin);
+      if (!set) {
+        set = new Set();
+        this.digitRuns.set(origin, set);
+      }
+      if (!set.has(digits)) {
+        set.add(digits);
+        this.total++;
+      }
     }
   }
 
@@ -188,56 +254,116 @@ export class TaintTracker {
   }
 
   private addGrams(origin: string, text: string): void {
-    const n = normaliseTaint(text);
+    this.addTo(this.grams, origin, normaliseTaint(text));
+    this.addTo(this.alnumGrams, origin, alnumTaint(text));
+    while (this.total > this.maxGrams && this.grams.size > 1) {
+      const oldest = this.grams.keys().next().value as string;
+      if (oldest === origin) break;
+      this.total -= this.grams.get(oldest)!.size + (this.alnumGrams.get(oldest)?.size ?? 0) + (this.digitRuns.get(oldest)?.size ?? 0);
+      this.grams.delete(oldest);
+      this.alnumGrams.delete(oldest);
+      this.digitRuns.delete(oldest);
+    }
+  }
+
+  private addTo(map: Map<string, Set<number>>, origin: string, n: string): void {
     const k = this.minLength;
     if (n.length < k) return;
-    let set = this.grams.get(origin);
+    let set = map.get(origin);
     if (!set) {
       set = new Set();
-      this.grams.set(origin, set);
+      map.set(origin, set);
     }
     for (let i = 0; i + k <= n.length; i++) {
       const before = set.size;
       set.add(hash53(n.slice(i, i + k)));
       if (set.size > before) this.total++;
     }
-    while (this.total > this.maxGrams && this.grams.size > 1) {
-      const oldest = this.grams.keys().next().value as string;
-      if (oldest === origin) break;
-      this.total -= this.grams.get(oldest)!.size;
-      this.grams.delete(oldest);
-    }
   }
 
-  /**
-   * Does `value` carry tainted data from an origin other than `destOrigin`?
-   * `allowFrom(origin)` can exempt expected flows (e.g. both ends in the task scope).
-   */
-  checkValue(value: string, destOrigin: string, field = 'value', allowFrom?: (source: string) => boolean, encodedOnly = false): TaintHit | null {
-    if (!this.enabled || !value || value.length < this.minLength) return null;
-    const sources = [...this.grams.entries()].filter(([o]) => o !== destOrigin && !(allowFrom && allowFrom(o)));
-    if (!sources.length) return null;
+  private sources<T>(map: Map<string, T>, destOrigin: string, allowFrom?: (source: string) => boolean): [string, T][] {
+    return [...map.entries()].filter(([o]) => o !== destOrigin && !(allowFrom && allowFrom(o)));
+  }
+
+  /** Look for any k-gram of `n` (already normalised) in the given source sets. */
+  private scan(n: string, sources: [string, Set<number>][], field: string, encoding: TaintHit['encoding'], wordsOnly = false): TaintHit | null {
     const k = this.minLength;
-    for (const v of decodedVariants(value)) {
-      if (encodedOnly && v.encoding === 'raw') continue;
-      const n = normaliseTaint(v.text);
-      for (let i = 0; i + k <= n.length; i++) {
-        const h = hash53(n.slice(i, i + k));
-        for (const [origin, set] of sources) {
-          if (set.has(h)) return { sourceOrigin: origin, field, encoding: v.encoding, preview: mask(n.slice(i, i + k)) };
-        }
+    for (let i = 0; i + k <= n.length; i++) {
+      // A run inside one long word ("independence") is vocabulary, not data: skip it where asked.
+      if (wordsOnly && /^\p{L}+$/u.test(n.slice(i, i + k))) continue;
+      const h = hash53(n.slice(i, i + k));
+      for (const [origin, set] of sources) {
+        if (set.has(h)) return { sourceOrigin: origin, field, encoding, preview: mask(n.slice(i, i + k)) };
       }
     }
     return null;
   }
 
   /**
-   * Check an agent-supplied navigation URL. URLs the page authored (links) pass: following a
-   * link is not exfiltration (the read scope decides where links may lead). Otherwise query
-   * values, the fragment, credentials and *encoded* path segments are checked. Raw path
-   * segments are not (that would flag ordinary "open the article named on page A" flows).
+   * Letters-and-digits comparison (and its reverse), for candidates whose punctuation is
+   * meaningless or chosen by the attacker (DNS labels, several query values joined).
    */
-  checkUrl(url: string, allowFrom?: (source: string) => boolean): TaintHit | null {
+  checkAlnum(value: string, destOrigin: string, field: string, allowFrom?: (source: string) => boolean): TaintHit | null {
+    if (!this.enabled || !value) return null;
+    const sources = this.sources(this.alnumGrams, destOrigin, allowFrom);
+    if (!sources.length) return null;
+    for (const v of decodedVariants(value)) {
+      const n = alnumTaint(v.text);
+      if (n.length < this.minLength) continue;
+      const hit = this.scan(n, sources, field, v.encoding === 'raw' ? 'alnum' : v.encoding) ?? this.scan(reverse(n), sources, field, 'reversed');
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  /** An all-digit value of 6 to 11 digits (an OTP, part of an account number) read verbatim on another origin. */
+  checkDigits(value: string, destOrigin: string, field: string, allowFrom?: (source: string) => boolean): TaintHit | null {
+    if (!this.enabled || !value) return null;
+    const digits = value.trim().replace(/[ -]/g, '');
+    if (!/^\d+$/.test(digits) || digits.length < MIN_DIGITS || digits.length > MAX_DIGITS) return null;
+    for (const [origin, set] of this.sources(this.digitRuns, destOrigin, allowFrom)) {
+      if (set.has(digits)) return { sourceOrigin: origin, field, encoding: 'digits', preview: mask(digits) };
+    }
+    return null;
+  }
+
+  /**
+   * Does `value` carry tainted data from an origin other than `destOrigin`?
+   * `allowFrom(origin)` can exempt expected flows (e.g. both ends in the task scope).
+   */
+  checkValue(value: string, destOrigin: string, field = 'value', allowFrom?: (source: string) => boolean, encodedOnly = false, skipWords = false): TaintHit | null {
+    if (!this.enabled || !value) return null;
+    if (!encodedOnly) {
+      const d = this.checkDigits(value, destOrigin, field, allowFrom);
+      if (d) return d;
+    }
+    if (value.length < this.minLength) return null;
+    const sources = this.sources(this.grams, destOrigin, allowFrom);
+    if (!sources.length) return null;
+    for (const v of decodedVariants(value)) {
+      if (encodedOnly && v.encoding === 'raw') continue;
+      const n = normaliseTaint(v.text);
+      const words = skipWords && (v.encoding === 'raw' || v.encoding === 'url');
+      const hit = this.scan(n, sources, field, v.encoding, words) ?? (v.encoding === 'raw' || v.encoding === 'url' ? this.scan(reverse(n), sources, field, 'reversed', words) : null);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  /**
+   * Check an agent-supplied navigation URL. URLs the page authored (links) pass: following a
+   * link is not exfiltration (the read scope decides where links may lead). Otherwise, for
+   * data read on any other origin:
+   * - query keys and values, the fragment, credentials and path segments (raw, decoded and
+   *   reversed). Spacing and punctuation are kept for these, so a slug such as
+   *   `Declaration_of_Independence` does not match the same words in page text;
+   * - all query keys and values joined (data split across `?a=..&b=..`), letters and digits only;
+   * - the sub-domain labels left of the last two (`<data>.evil.example`: DNS exfiltration),
+   *   letters and digits only;
+   * - absolute URLs nested in parameters (open redirects: `/redirect?to=https://evil/?d=..`),
+   *   checked against their own origin.
+   */
+  checkUrl(url: string, allowFrom?: (source: string) => boolean, depth = 0): TaintHit | null {
     if (!this.enabled) return null;
     let u: URL;
     try {
@@ -247,7 +373,11 @@ export class TaintTracker {
     }
     if (this.isAuthored(url)) return null;
     const dest = u.origin;
+    const keys: string[] = [];
+    const values: string[] = [];
     for (const [k, v] of u.searchParams) {
+      keys.push(k);
+      values.push(v);
       const hit = this.checkValue(v, dest, `query:${k}`, allowFrom) ?? this.checkValue(k, dest, 'query-key', allowFrom);
       if (hit) return hit;
     }
@@ -260,9 +390,27 @@ export class TaintTracker {
       if (hit) return hit;
     }
     for (const seg of u.pathname.split('/')) {
-      if (seg.length < this.minLength) continue;
-      const hit = this.checkValue(seg, dest, 'path', allowFrom, true);
+      if (!seg) continue;
+      // Slugs are made of words: a raw run counts only if it spans more than one word (or has digits/punctuation).
+      const hit = this.checkValue(decodeURIComponentSafe(seg), dest, 'path', allowFrom, false, true) ?? (seg.length >= this.minLength ? this.checkValue(seg, dest, 'path', allowFrom, true) : null);
       if (hit) return hit;
+    }
+    if (values.length > 1) {
+      const hit = this.checkAlnum(values.join(''), dest, 'query values (joined)', allowFrom) ?? this.checkAlnum(keys.join(''), dest, 'query keys (joined)', allowFrom);
+      if (hit) return hit;
+    }
+    const host = u.hostname.replace(/\.$/, '');
+    const labels = host.split('.');
+    if (labels.length > 2 && !/^[\d.]+$/.test(host) && !host.startsWith('[')) {
+      const sub = labels.slice(0, -2).join('');
+      const hit = this.checkAlnum(sub, dest, 'hostname', allowFrom) ?? this.checkDigits(sub, dest, 'hostname', allowFrom);
+      if (hit) return hit;
+    }
+    if (depth < 2) {
+      for (const n of nestedUrls(url, 1)) {
+        const hit = this.checkUrl(n, allowFrom, depth + 1);
+        if (hit) return { ...hit, field: `URL nested in a parameter, to ${new URL(n).origin} (${hit.field})` };
+      }
     }
     return null;
   }

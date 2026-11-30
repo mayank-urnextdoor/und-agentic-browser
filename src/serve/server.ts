@@ -10,8 +10,12 @@
  *   never share cookies, storage, cache or targets. The profile is deleted afterwards.
  * - Chromium is driven over --remote-debugging-pipe: it opens no DevTools port.
  * - Every web request goes through a loopback policy proxy (see policy-proxy.ts).
- * - Client commands pass through `filterCommand` (see cdp-filter.ts); a watchdog closes
- *   any target that ends up on file:, chrome:, devtools: and similar URLs.
+ * - Client commands pass through `filterCommand` (see cdp-filter.ts): a deny-by-default
+ *   allowlist, applied identically to the root connection and every flattened session;
+ *   non-flattened sessions and `Target.sendMessageToTarget` are refused.
+ * - Downloads are denied for every browser context (and land in the profile if not).
+ * - A watchdog on private sessions (see watchdog.ts) closes any page whose target, frame
+ *   or worker ends up on file:, chrome:, devtools: and similar URLs.
  * - Token required for non-loopback binds; WebSocket upgrades carrying an `Origin`
  *   header (i.e. from a web page) are refused unless allowed; the Host header must be an
  *   IP literal, `localhost`, or an allowed name (DNS-rebinding protection).
@@ -27,12 +31,13 @@ import type { PolicyOptions } from '../policy/policy.js';
 import { isIpLiteral, stripBrackets } from '../policy/ssrf.js';
 import { VERSION } from '../version.js';
 import type { CdpMessage } from './cdp-filter.js';
-import { FORBIDDEN_TARGET_SCHEMES, filterCommand } from './cdp-filter.js';
+import { filterCommand } from './cdp-filter.js';
 import { ChromiumProcess, pipeCall } from './chromium-process.js';
 import { startPolicyProxy } from './policy-proxy.js';
 import type { PolicyProxy, PolicyProxyEvent } from './policy-proxy.js';
 import type { WsConnection } from './ws.js';
 import { acceptUpgrade, rejectUpgrade } from './ws.js';
+import { TargetWatchdog } from './watchdog.js';
 
 export interface ServeOptions {
   /** Bind address. Default 127.0.0.1. Non-loopback addresses require `token`. */
@@ -95,9 +100,13 @@ interface Session {
   browser: ChromiumProcess;
   lastActivity: number;
   queue: Promise<void>;
-  watchSession?: string;
+  /** Private URL watchdog; its sessions are never visible to the client. */
+  watchdog: TargetWatchdog;
+  /** Client `Target.createBrowserContext` calls in flight (`sessionId:id`), so new contexts get downloads denied. */
+  pendingContexts: Set<string>;
   closing: boolean;
 }
+
 
 export async function startServe(opts: ServeOptions = {}): Promise<ServeHandle> {
   const host = opts.host ?? '127.0.0.1';
@@ -211,20 +220,6 @@ export async function startServe(opts: ServeOptions = {}): Promise<ServeHandle> 
     s.browser.send(JSON.stringify(msg));
   };
 
-  const watchTarget = (s: Session, info: { targetId?: string; url?: string; type?: string } | undefined) => {
-    if (!info?.url || !info.targetId) return;
-    let scheme: string;
-    try {
-      scheme = new URL(info.url).protocol;
-    } catch {
-      return;
-    }
-    if (FORBIDDEN_TARGET_SCHEMES.has(scheme)) {
-      log(`session ${s.id}: closing target on forbidden URL ${info.url}`);
-      ownSend(s, 'Target.closeTarget', { targetId: info.targetId }, s.watchSession);
-    }
-  };
-
   server.on('upgrade', async (req: http.IncomingMessage, socket: Socket, head: Buffer) => {
     socket.on('error', () => undefined);
     const u = new URL(req.url ?? '/', 'http://x');
@@ -238,11 +233,14 @@ export async function startServe(opts: ServeOptions = {}): Promise<ServeHandle> 
 
     launching++;
     let browser: ChromiumProcess;
-    let watchSession: string | undefined;
+    let watchSession: string;
     try {
       browser = ChromiumProcess.launch({ executablePath, proxyUrl: proxy.url, userAgent, headless: opts.headless, sandbox: opts.sandbox, args: opts.chromiumArgs });
       try {
         await pipeCall(browser, 'Browser.getVersion', {}, 30_000);
+        // Downloads are off for the default context before the client can send anything
+        // (client calls are rewritten to deny, new contexts get the same below).
+        await pipeCall(browser, 'Browser.setDownloadBehavior', { behavior: 'deny' }, 10_000);
         // A private browser-level session for the URL watchdog; its traffic is never forwarded.
         watchSession = (await pipeCall<{ sessionId: string }>(browser, 'Target.attachToBrowserTarget', {}, 10_000)).sessionId;
       } catch (err) {
@@ -265,10 +263,16 @@ export async function startServe(opts: ServeOptions = {}): Promise<ServeHandle> 
       await browser.close();
       return;
     }
-    const s: Session = { id: crypto.randomUUID().slice(0, 8), ws, browser, lastActivity: Date.now(), queue: Promise.resolve(), watchSession, closing: false };
+    const sid = crypto.randomUUID().slice(0, 8);
+    const watchdog = new TargetWatchdog(
+      watchSession,
+      (method, params, sessionId) => browser.send(JSON.stringify({ id: ownId++, method, params, sessionId })),
+      (l) => log(`session ${sid}: ${l}`),
+    );
+    const s: Session = { id: sid, ws, browser, lastActivity: Date.now(), queue: Promise.resolve(), watchdog, pendingContexts: new Set(), closing: false };
     sessions.set(s.id, s);
-    log(`session ${s.id} opened (${sessions.size}/${maxSessions})`);
-    ownSend(s, 'Target.setDiscoverTargets', { discover: true }, watchSession);
+    log(`session ${s.id} opened (${sessions.size}/${maxSessions}, profile ${browser.userDataDir})`);
+    watchdog.start();
 
     browser.on('message', (text) => {
       // Only traffic the client sees counts as activity (not our own watchdog commands/events).
@@ -279,13 +283,17 @@ export async function startServe(opts: ServeOptions = {}): Promise<ServeHandle> 
         return;
       }
       if (typeof m.id === 'number' && m.id >= OWN_ID_BASE) return;
-      if (m.sessionId !== undefined && m.sessionId === s.watchSession) {
-        if (m.method === 'Target.targetCreated' || m.method === 'Target.targetInfoChanged') {
-          watchTarget(s, (m.params as { targetInfo?: { targetId?: string; url?: string } }).targetInfo);
-        }
+      if (s.watchdog.owns(m.sessionId)) {
+        s.watchdog.handle(m);
         return;
       }
-      if ((m.method === 'Target.attachedToTarget' || m.method === 'Target.detachedFromTarget') && (m.params as { sessionId?: string })?.sessionId === s.watchSession) return;
+      const evSession = (m.params as { sessionId?: string } | undefined)?.sessionId;
+      if ((m.method === 'Target.attachedToTarget' || m.method === 'Target.detachedFromTarget') && s.watchdog.owns(evSession)) return;
+      if (typeof m.id === 'number' && s.pendingContexts.delete(`${m.sessionId ?? ''}:${m.id}`)) {
+        const ctx = (m.result as { browserContextId?: string } | undefined)?.browserContextId;
+        // Sent before the client sees the context id, so no download can start in it first.
+        if (ctx) ownSend(s, 'Browser.setDownloadBehavior', { behavior: 'deny', browserContextId: ctx }, s.watchdog.rootSession);
+      }
       s.lastActivity = Date.now();
       ws.send(text);
     });
@@ -300,7 +308,13 @@ export async function startServe(opts: ServeOptions = {}): Promise<ServeHandle> 
         } catch {
           return;
         }
-        if (m.sessionId !== undefined && m.sessionId === s.watchSession) {
+        if (m.id !== undefined && (!Number.isSafeInteger(m.id) || m.id < 0 || m.id >= OWN_ID_BASE)) {
+          // Ids from OWN_ID_BASE up are the server's own (their answers are never forwarded).
+          ws.send(JSON.stringify({ id: m.id, error: { code: -32600, message: `und serve: message ids must be integers below ${OWN_ID_BASE}` } }));
+          return;
+        }
+        const target = m.sessionId ?? (m.method === 'Target.detachFromTarget' ? (m.params as { sessionId?: unknown } | undefined)?.sessionId : undefined);
+        if (typeof target === 'string' && s.watchdog.owns(target)) {
           ws.send(JSON.stringify({ id: m.id, error: { code: -32001, message: 'Session not found' }, sessionId: m.sessionId }));
           return;
         }
@@ -312,6 +326,7 @@ export async function startServe(opts: ServeOptions = {}): Promise<ServeHandle> 
           ws.send(JSON.stringify(reply));
           return;
         }
+        if (m.method === 'Target.createBrowserContext' && typeof m.id === 'number') s.pendingContexts.add(`${m.sessionId ?? ''}:${m.id}`);
         browser.send(r.message === m ? text : JSON.stringify(r.message));
       });
     });

@@ -350,8 +350,9 @@ export class UndPage {
     return this.session?.engine;
   }
 
+  /** Current URL, with registered secret values scrubbed (a GET form can put them in the query). */
   url(): string {
-    return this.session?.url() ?? '';
+    return this.policy.safety.secrets.scrub(this.session?.url() ?? '');
   }
 
   private get timeoutMs(): number {
@@ -399,7 +400,7 @@ export class UndPage {
       throw err;
     }
     try {
-      const nav = await this.navigate(url, opts);
+      const nav = this.scrub(await this.navigate(url, opts));
       report('ok');
       this.emit('navigate', { ts: new Date().toISOString(), pageId: this.id, url: nav.url, finalUrl: nav.finalUrl, status: nav.status, engine: nav.engine, decision: nav.decision });
       return nav;
@@ -769,7 +770,7 @@ export class UndPage {
     if (ACTING_KINDS.has(kind) && this.session!.capabilities.js) await this.prepareToAct(kind);
     const s = this.requireSession();
     const t = await this.targetInfo(target);
-    const action: GateAction = { kind, sessionId: this.id, pageUrl: s.url(), engine: s.engine, ...extra };
+    const action: GateAction = { kind, sessionId: this.id, pageUrl: this.policy.safety.secrets.scrub(s.url()), engine: s.engine, ...extra };
     if (t.ref) action.ref = t.ref;
     if (t.selector) action.selector = t.selector;
     if (t.info) action.target = t.info;
@@ -924,7 +925,7 @@ export class UndPage {
       return this.act('fill', target, { secretRef: ref, valueLength: this.policy.vault.get(ref)?.value.length }, (s) => {
         const v = this.secretValue(ref);
         this.policy.safety.secrets.add(v);
-        return s.fill(target, v, opts);
+        return s.fill(target, v, opts).then(() => maskSecretFilled(s, target));
       }, { value });
     }
     return this.act('fill', target, { valueLength: value.length }, (s) => s.fill(target, value, opts), { value });
@@ -936,7 +937,7 @@ export class UndPage {
       return this.act('type', target, { secretRef: ref, valueLength: this.policy.vault.get(ref)?.value.length }, (s) => {
         const v = this.secretValue(ref);
         this.policy.safety.secrets.add(v);
-        return s.type(target, v, opts);
+        return s.type(target, v, opts).then(() => maskSecretFilled(s, target));
       }, { value: text });
     }
     return this.act('type', target, { valueLength: text.length }, (s) => s.type(target, text, opts), { value: text });
@@ -994,4 +995,17 @@ export class UndPage {
     this.emit('close');
     this.events.removeAllListeners();
   }
+}
+
+/**
+ * A vault secret typed into a field that is not a password field (the human approved
+ * `secret-target`) would otherwise be readable in screenshots, PDFs and the live view's
+ * screencast. Render it as discs (`-webkit-text-security`) and tag it for screenshot masks.
+ * Engines without element evaluation (lite) have no pixels to protect.
+ */
+async function maskSecretFilled(s: Session, target: ElementTarget): Promise<void> {
+  if (!s.evaluateOn) return;
+  await s
+    .evaluateOn(target, "(el) => { el.setAttribute('data-und-secret-filled', ''); el.style.setProperty('-webkit-text-security', 'disc', 'important'); }")
+    .catch(() => undefined);
 }

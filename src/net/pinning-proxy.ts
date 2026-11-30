@@ -99,6 +99,13 @@ export class PinningProxy {
 
   /** Resolve + check once, then connect to one of the checked addresses (never re-resolving). */
   private async dial(host: string, port: string): Promise<net.Socket> {
+    // Strict task scope (`subresources: 'read'`): every connection must target the read scope.
+    // Request interception never sees WebSockets; their CONNECT tunnels are checked here.
+    if (this.policy.scope?.subresources === 'read' && !this.policy.inReadScopeAuthority(host, port)) {
+      const reason = `${host}:${port} is outside the task's read scope`;
+      this.block(host, port, 'read-scope', reason);
+      throw Object.assign(new Error(reason), { blocked: true });
+    }
     const d = await this.policy.checkConnectTarget(host, port);
     if (!d.allowed) {
       this.block(host, port, d.rule, d.reason);

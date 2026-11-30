@@ -10,6 +10,8 @@ docker run --rm und-agentic-browser fetch https://example.com --dump snapshot
 docker run --rm -p 8080:8080 -e UND_HEALTHCHECK_URL=http://127.0.0.1:8080/healthz und-agentic-browser mcp --http   # once the MCP server is merged
 ```
 
+- Base image pinned by digest (`node:22-slim@sha256:…`, override with `--build-arg NODE_IMAGE=…`);
+  Dependabot (`.github/dependabot.yml`) proposes digest, GitHub Actions SHA and npm updates.
 - Multi-stage: `node:22-slim` build stage (`npm ci`, `tsc`, `npm prune --omit=dev`), runtime
   stage with production `node_modules`, `dist`, and Playwright's Chromium build plus its apt
   dependencies (`playwright-core install --with-deps chromium`), matching the bundled
