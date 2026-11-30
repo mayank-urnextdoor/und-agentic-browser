@@ -237,3 +237,29 @@ describe('F5 through MCP: browser_tabs new with a url', () => {
     }
   });
 });
+
+describe('F17: unkeyed audit chains are labelled as such', () => {
+  it('warns on stderr when UND_AUDIT_KEY is unset, and `und audit verify` says what an unkeyed chain proves', async () => {
+    const { JsonlAuditLog } = await import('../src/index.js');
+    const { runCli } = await import('../src/cli/run.js');
+    const { memoryIO, tmpDir } = await import('./helpers.js');
+    const pathMod = await import('node:path');
+    const prev = process.env.UND_AUDIT_KEY;
+    Reflect.deleteProperty(process.env, 'UND_AUDIT_KEY');
+    const writes: string[] = [];
+    const orig = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((s: string | Uint8Array) => (writes.push(String(s)), true)) as typeof process.stderr.write;
+    try {
+      const file = pathMod.join(tmpDir('und-audit-'), 'a.jsonl');
+      const log = new JsonlAuditLog(file);
+      await log.write({ ts: new Date().toISOString(), action: 'goto', sessionId: 's', outcome: 'allowed', url: 'https://example.com/' });
+      expect(writes.join('')).toMatch(/audit log .* is unkeyed.*accidental corruption only/);
+      const io = memoryIO();
+      expect(await runCli(['audit', 'verify', file], io.io)).toBe(0);
+      expect(io.out).toMatch(/unkeyed: detects accidental corruption only/);
+    } finally {
+      process.stderr.write = orig;
+      if (prev !== undefined) process.env.UND_AUDIT_KEY = prev;
+    }
+  });
+});

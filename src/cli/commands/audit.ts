@@ -26,7 +26,7 @@ export async function cmdAudit(args: string[], io: IO, env: NodeJS.ProcessEnv = 
   }
   const r = verifyAuditFile(file, env.UND_AUDIT_KEY || undefined);
   if (r.ok) {
-    io.stdout.write(`OK: ${r.entries} entries, hash chain intact${env.UND_AUDIT_KEY ? ' (HMAC)' : ''}. head ${r.head}\n`);
+    io.stdout.write(`OK: ${r.entries} entries, hash chain intact${env.UND_AUDIT_KEY ? ' (HMAC)' : ' (unkeyed: detects accidental corruption only; anyone who can write the file can rebuild the chain. Set UND_AUDIT_KEY for tamper evidence)'}. head ${r.head}\n`);
     return 0;
   }
   io.stdout.write(`TAMPERED: line ${r.line}: ${r.reason} (${r.entries} entries verified before it)\n`);

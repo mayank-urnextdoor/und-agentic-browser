@@ -107,11 +107,15 @@ export function chainHash(prev: string, entryWithoutHash: Omit<AuditEntry, 'hash
 export interface JsonlAuditOptions {
   /** HMAC key for the chain (default: `UND_AUDIT_KEY` env, else plain SHA-256). */
   key?: string | Buffer;
+  /** Warn on stderr (once per process) when the chain is unkeyed. Default true. */
+  warnUnkeyed?: boolean;
   /** Extra redaction applied to every serialized line (e.g. a SecretRegistry scrub). */
   scrub?: (line: string) => string;
 }
 
 /** Writes one hash-chained JSON object per line. Creates parent directories as needed and continues an existing chain. */
+let warnedUnkeyed = false;
+
 export class JsonlAuditLog implements AuditSink {
   readonly file: string;
   private readonly key: string | Buffer | undefined;
@@ -122,6 +126,10 @@ export class JsonlAuditLog implements AuditSink {
   constructor(file: string, opts: JsonlAuditOptions = {}) {
     this.file = path.resolve(file);
     this.key = opts.key ?? (process.env.UND_AUDIT_KEY || undefined);
+    if (!this.key && opts.warnUnkeyed !== false && !warnedUnkeyed) {
+      warnedUnkeyed = true;
+      process.stderr.write(`und: warning: audit log ${this.file} is unkeyed (UND_AUDIT_KEY not set): it detects accidental corruption only; anyone who can write the file can rewrite the whole chain.\n`);
+    }
     this.scrub = opts.scrub;
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     if (fs.existsSync(this.file)) {
