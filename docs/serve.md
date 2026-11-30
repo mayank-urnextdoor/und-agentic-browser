@@ -108,3 +108,7 @@ watches target URLs and closes any target that ends up on `file:`, `chrome:`,
 - `--allow-origin` (navigation allowlist) is checked on navigation commands; sub-resources to
   other origins are allowed as long as they pass SSRF/blocklist checks.
 - No per-session CPU/memory quotas beyond `--max-sessions`; run it in a container with limits.
+
+## Task scope and audit
+
+`und serve` uses the same Policy as the other commands. `--scope-read <origins>` refuses CDP navigations (`Page.navigate`, `Target.createTarget`) outside the read scope; with `--strict-scope` the policy proxy refuses every request outside it. `--scope-write <origins>` refuses plain-HTTP state-changing requests (POST, PUT, ...) outside the write scope; HTTPS tunnels only expose host and port, so their method is not visible to the proxy. There is no human in the loop here, so anything that would need confirmation is refused. `--audit <file>` writes requests refused by the policy proxy to a hash-chained JSONL log (refused CDP commands go to the server log).

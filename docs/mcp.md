@@ -71,9 +71,10 @@ und mcp --http [--port 8931] [options]   Streamable HTTP on http://127.0.0.1:<po
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--engine auto\|lite\|cdp\|chromium` | `auto` | Engine; `auto` starts cheap and escalates |
+| `--engine auto\|lite\|obscura\|lightpanda\|cdp\|chromium` | `auto` | Engine; `auto` starts cheap and escalates |
 | `--no-escalate` | | Never switch engines automatically |
-| `--headed` / `--headless` | headless | Visible window (needed for `browser_handoff`) |
+| `--headed` / `--headless` | headless | Visible window (one way to make `browser_handoff` work; see `--live`) |
+| `--live`, `--live-port N` | off | Loopback live view: watch the pages, hash-chained audit tail, `browser_handoff` in the browser tab (works headless). The URL carries an access token and is printed on stderr only |
 | `--isolated` / `--profile <dir>` | isolated | Persistent profile keeps cookies in `<dir>/storage-state.json` (mode 0600) |
 | `--output-dir <dir>` | `<tmp>/und-mcp-output` | Where screenshots and PDFs are written |
 | `--allowed-origins <list>` | any | Navigation allowlist (`example.com`, `*.example.org`, `https://a.com:8443`) |
@@ -86,7 +87,11 @@ und mcp --http [--port 8931] [options]   Streamable HTTP on http://127.0.0.1:<po
 | `--action-snapshot diff\|interactive\|full\|none` | `diff` | What actions return |
 | `--caps pdf,evaluate,upload\|all` | none | Optional tool groups |
 | `--upload-root <dir>` | none | Directories `browser_file_upload` may read (repeatable) |
-| `--audit-log <file>` | | Redacted JSONL audit log |
+| `--audit <file>` (alias `--audit-log`) | | Redacted, hash-chained JSONL audit log (`und audit verify <file>`) |
+| `--scope-read <list>` | none | Task read scope: origins pages may load from (also enforced when page JS navigates) |
+| `--scope-write <list>` | none | Task write scope: state changes elsewhere need confirmation (needs `--scope-read`) |
+| `--strict-scope` | off | Sub-resources must also be in the read scope |
+| `--sensitive <list\|all>` | none | Origins whose logged-in state is sensitive for the Rule of Two; `all` = the whole session |
 | `--timeout <s>`, `--cdp-endpoint <url>` | `30` | As in `und fetch` |
 | `--http`, `--port`, `--host`, `--token`, `--allowed-http-origin` | | HTTP transport, see below |
 
@@ -154,9 +159,13 @@ To find the form's destination, method and fields, the server probes the element
 
 If one call needs several approvals (for example a form with two secret fields), each new token covers everything approved so far in that call, so one retry completes the call.
 
+### How this fits the library's safety layer
+
+The server's Policy uses the MCP gate above first and the library's default `sensitiveActionGate()` as a fallback (consent buttons, downloads, clipboard writes, payment-provider frames), so every action gets exactly one gate verdict. The Policy then adds its own rules (task scope, taint / exfiltration, Rule of Two) and calls the server's confirm handler once with a `ConfirmationSummary`: the broker turns that into one elicitation or one token, and the summary shows the destination, the data that would be sent (secrets masked) and every rule that asked (`Safety rules: ...`). Extra categories: `sensitive`, `write-scope`, `exfiltration`, `rule-of-two`. Because the Rule of Two and taint can apply to navigations, `browser_navigate`, `browser_back` / `forward` / `reload`, `browser_tabs` (new) and `browser_evaluate` accept `confirm_token` too. Requests that an action causes (for example a cross-origin POST) are confirmed at the network layer through the same broker and token. After the human approved typing a password on an origin, submitting that login form back to the same origin is not asked again, unless something other than that secret entry made the session sensitive.
+
 ## Hand-off
 
-`browser_handoff` needs `--headed`. The server moves the tab to a real browser window. If the client supports elicitation, it asks the user to do the step and tick "Done", then returns a snapshot. Without elicitation it tells the model to ask the user in chat. When the server runs headless, the tool explains how to restart with `--headed` (and `--profile` to keep the login).
+With `--live`, `browser_handoff` pauses the agent and hands the page to the human in the live view (screencast plus forwarded clicks and keys; works headless); the tool returns when they press Done. Otherwise `browser_handoff` needs `--headed`. The server moves the tab to a real browser window. If the client supports elicitation, it asks the user to do the step and tick "Done", then returns a snapshot. Without elicitation it tells the model to ask the user in chat. When the server runs headless, the tool explains how to restart with `--headed` (and `--profile` to keep the login).
 
 ## HTTP transport
 

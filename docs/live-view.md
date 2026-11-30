@@ -109,3 +109,11 @@ HTTP routes (all need the cookie or bearer token): `GET /`, `GET /assets/app.js`
 - Human clicks inside cross-origin iframes reach the page but are not described on the timeline or recorded as steps.
 - One hand-off per page at a time. The view follows the most recently active page.
 - The MCP server can call `page.handoff()` once it wires a live view; no MCP tool is registered here.
+
+## With the safety layer
+
+The live view's confirm handler is a regular `ConfirmHandler`: it receives the Policy's `ConfirmationSummary` and shows the destination, the data a form or request would send (secret fields masked, typed values only as lengths) and the safety rules that asked (`gate`, `write-scope`, `taint`, `rule-of-two`, ...). The Policy asks once per action with every reason combined.
+
+The audit tail shows the hash-chained entries exactly as the JSONL log wrote them (`#seq` and the start of each entry's hash); without a log file the hub chains them in memory the same way. `und audit verify <file>` checks the file.
+
+`und mcp --live` starts the same live view next to an MCP server: watch the agent, read the audit tail, and take over for `browser_handoff`. Confirmations stay in the MCP client (elicitation or confirm tokens).
