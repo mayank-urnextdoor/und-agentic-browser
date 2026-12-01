@@ -37,6 +37,7 @@ Browser:
                                       lite, obscura, lightpanda, cdp or chromium
   --no-escalate                       Never switch engines automatically
   --headed | --headless               Show a browser window (one way to make browser_handoff work); default headless
+                                      (alias --headful)
   --cdp-endpoint <url>                CDP endpoint for the cdp engine
   --timeout <seconds>                 Navigation/action timeout (default 30; 0 = no limit)
   --isolated                          Fresh cookies every run (default)
@@ -57,8 +58,9 @@ Human in the loop:
 
 Policy:
   --allowed-origins <list>            Only navigate to these origins (comma-separated; e.g. example.com,*.example.org)
+                                      (alias --allow-origin, repeatable)
   --allowed-write-origins <list>      Only act (click/fill/...) on pages from these origins
-  --blocked-hosts <list>              Never visit these hosts
+  --blocked-hosts <list>              Never visit these hosts (alias --block-host, repeatable)
   --allow-private-network             Permit localhost / private IPs (SSRF protection off)
   --audit <file>                      Append a redacted, hash-chained JSONL audit log (und audit verify <file>);
                                       the head hash is printed at exit (und audit verify --expect-head)
@@ -95,6 +97,7 @@ const OPTIONS: ParseArgsConfig['options'] = {
   engine: { type: 'string' },
   'no-escalate': { type: 'boolean' },
   headed: { type: 'boolean' },
+  headful: { type: 'boolean' },
   headless: { type: 'boolean' },
   'cdp-endpoint': { type: 'string' },
   timeout: { type: 'string' },
@@ -102,8 +105,10 @@ const OPTIONS: ParseArgsConfig['options'] = {
   profile: { type: 'string' },
   'output-dir': { type: 'string' },
   'allowed-origins': { type: 'string', multiple: true },
+  'allow-origin': { type: 'string', multiple: true },
   'allowed-write-origins': { type: 'string', multiple: true },
   'blocked-hosts': { type: 'string', multiple: true },
+  'block-host': { type: 'string', multiple: true },
   'allow-private-network': { type: 'boolean' },
   confirm: { type: 'string' },
   'audit-log': { type: 'string' },
@@ -159,6 +164,7 @@ export function parseMcpArgs(argv: string[]): { options: McpServerOptions; http?
   }
   const v = parsed.values as Record<string, unknown>;
   if (v.help) return { options: {}, help: true };
+  if (v.headful) v.headed = true;
   if (v.headed && v.headless) throw new UsageError('use either --headed or --headless');
   if (v.profile && v.isolated) throw new UsageError('use either --profile <dir> or --isolated');
   const env = readEnvConfig();
@@ -179,10 +185,12 @@ export function parseMcpArgs(argv: string[]): { options: McpServerOptions; http?
     timeoutMs: int('timeout', v.timeout, 30) * 1000,
     profileDir: v.profile as string | undefined,
     outputDir: v['output-dir'] as string | undefined,
-    allowedOrigins: list(v['allowed-origins']),
+    allowedOrigins: [...list(v['allowed-origins']), ...list(v['allow-origin'])],
     allowedWriteOrigins: list(v['allowed-write-origins']),
-    blockedHosts: list(v['blocked-hosts']),
+    blockedHosts: [...list(v['blocked-hosts']), ...list(v['block-host'])],
     allowPrivateNetwork: v['allow-private-network'] === true || env.allowPrivateNetwork,
+    // Refusals name `und mcp` flags (--allow-private-network), not library options.
+    hintStyle: 'cli',
     confirm: pick<ConfirmMode>('confirm', v.confirm, ['auto', 'token'], 'auto'),
     auditLog: (v.audit as string | undefined) ?? (v['audit-log'] as string | undefined) ?? env.auditLog,
     snapshotMode: pick<'full' | 'interactive' | 'viewport'>('snapshot-mode', v['snapshot-mode'], ['full', 'interactive', 'viewport'], 'full'),

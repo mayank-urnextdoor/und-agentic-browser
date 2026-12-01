@@ -114,6 +114,36 @@ const CLIPBOARD_GUARD = `(() => {
   } catch {}
 })();`;
 
+/** Playwright `route.abort` code for a `net::ERR_*` code the pinning proxy recorded ('failed' if none). */
+export function abortCode(net: string | undefined): string {
+  switch (net) {
+    case 'ERR_NAME_NOT_RESOLVED':
+      return 'namenotresolved';
+    case 'ERR_CONNECTION_REFUSED':
+      return 'connectionrefused';
+    case 'ERR_CONNECTION_RESET':
+      return 'connectionreset';
+    case 'ERR_ADDRESS_UNREACHABLE':
+      return 'addressunreachable';
+    case 'ERR_CONNECTION_TIMED_OUT':
+      return 'timedout';
+    case 'ERR_CONNECTION_FAILED':
+      return 'connectionfailed';
+    default:
+      return 'failed';
+  }
+}
+
+/** CDP `Fetch.requestPaused` params (the fields the stray-pause handler reads). */
+interface StrayPause {
+  requestId: string;
+  request: { url: string; method: string; headers: Record<string, string>; postData?: string };
+  frameId: string;
+  resourceType: string;
+  responseStatusCode?: number | null;
+  responseErrorReason?: string | null;
+}
+
 interface Blocked {
   url: string;
   rule: string;
@@ -503,7 +533,74 @@ export class PlaywrightSession extends BaseSession {
       this.windowOpens++;
       this.wake();
     });
+    cdp.on('Fetch.requestPaused', (ev: StrayPause) => void this.handleStrayPause(cdp, ev));
     await cdp.send('Page.enable').catch(() => undefined);
+  }
+
+  /**
+   * A `Fetch.requestPaused` that arrived on our own CDP session (the isolated-world one), which
+   * never enabled Fetch. Obscura 0.2.7 sends the pause to whichever CDP session issued the
+   * command that was running when the page started the request: a page timer that fires
+   * inside our `Runtime.evaluate` (the router's settle polling, a snapshot) has its fetch/XHR
+   * paused here instead of on Playwright's session. Nobody answered it, so the request hung
+   * forever and the page stayed on its loading state (bench search-xhr: "Searching...", no
+   * results, about half of the runs). Chromium only sends Fetch events to the session that
+   * enabled Fetch, so this never runs there. Same policy as `handleRoute`; requests that need
+   * hop-by-hop fetching (documents on 'fetch' engines, strict subresource scope) fail closed.
+   */
+  private async handleStrayPause(cdp: CDPSession, ev: StrayPause): Promise<void> {
+    const policy = this.policy;
+    const url = ev.request.url;
+    const method = ev.request.method.toUpperCase();
+    const isDoc = ev.resourceType === 'Document';
+    const topLevel = isDoc && (!this.mainFrameId || ev.frameId === this.mainFrameId);
+    const surface = isDoc || (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS');
+    const refuse = async () => {
+      if (topLevel && !this.inGoto) {
+        const ok = await cdp.send('Fetch.fulfillRequest', { requestId: ev.requestId, responseCode: 204, body: '' }).then(() => true, () => false);
+        if (ok) return;
+      }
+      await cdp.send('Fetch.failRequest', { requestId: ev.requestId, errorReason: 'BlockedByClient' }).catch(() => undefined);
+    };
+    try {
+      // Response stage (never requested by Playwright's request-stage patterns): let it through.
+      if (ev.responseStatusCode != null || ev.responseErrorReason != null) {
+        await cdp.send('Fetch.continueRequest', { requestId: ev.requestId });
+        return;
+      }
+      const d = await policy.checkUrl(url, topLevel ? 'navigation' : 'request');
+      if (!d.allowed) {
+        this.noteBlocked(url, d.rule, d.reason, surface);
+        return await refuse();
+      }
+      const n = await policy.authorizeRequest({
+        sessionId: this.id,
+        url,
+        method,
+        resourceType: ev.resourceType.toLowerCase(),
+        document: isDoc,
+        topLevel,
+        pageUrl: this.page.url(),
+        window: this.currentWindow(),
+        engine: this.engine,
+        postDataLength: ev.request.postData !== undefined ? Buffer.byteLength(ev.request.postData) : undefined,
+      });
+      if (!n.allowed) {
+        this.noteBlocked(url, n.rule, n.reason, surface);
+        return await refuse();
+      }
+      // Mirrors handleRoute: hop-by-hop fetching is impossible here, so whatever it would fetch fails closed.
+      if (!((!isDoc && policy.scope?.subresources !== 'read') || this.quirks.navigation === 'continue')) {
+        this.noteBlocked(url, 'engine', `${this.engine} paused the request outside the interception session; refused because it cannot be fetched hop by hop here`, surface);
+        return await refuse();
+      }
+      const sig = signatureHeaders(policy, method, url);
+      const params: { requestId: string; headers?: { name: string; value: string }[] } = { requestId: ev.requestId };
+      if (Object.keys(sig).length) params.headers = Object.entries({ ...ev.request.headers, ...sig }).map(([name, value]) => ({ name, value }));
+      await cdp.send('Fetch.continueRequest', params);
+    } catch (err) {
+      if (!/closed|detached|Target/i.test(String((err as Error).message))) await cdp.send('Fetch.failRequest', { requestId: ev.requestId, errorReason: 'Failed' }).catch(() => undefined);
+    }
   }
 
   private onPopup(p: Page): void {
@@ -797,7 +894,8 @@ export class PlaywrightSession extends BaseSession {
         // Route may already be handled if the page/context closed; ignore.
         if (!/closed|already handled/i.test(String((err as Error).message))) {
           try {
-            await route.abort('failed');
+            // The pinning proxy recorded why the host failed: give the page Chromium's own code.
+            await route.abort(abortCode(policy.recentNetworkError(url)?.code));
           } catch {
             /* ignore */
           }

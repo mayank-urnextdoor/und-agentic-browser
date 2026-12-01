@@ -1,7 +1,8 @@
 /**
  * Lite engine and network layer QA regressions: non-HTML responses (PDF text, pretty JSON,
  * binary bodies never rendered as text), browser-like Sec-Fetch headers on navigations, and
- * restored cookies for hosts tough-cookie treats as public suffixes.
+ * restored cookies for hosts tough-cookie treats as public suffixes, and the network cause on
+ * Chromium route aborts.
  */
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -132,5 +133,24 @@ describe('lite request headers and cookies', () => {
     } finally {
       process.off('warning', onWarn);
     }
+  });
+});
+
+describe('chromium route aborts carry the network cause', () => {
+  it('maps the net::ERR_* code the pinning proxy recorded to a Playwright abort code', async () => {
+    const { abortCode } = await import('../src/engines/chromium.js');
+    const p = new Policy();
+    p.noteNetworkError('gone.example', 'ERR_NAME_NOT_RESOLVED', 'could not resolve gone.example');
+    p.noteNetworkError('[::1]', 'ERR_CONNECTION_REFUSED', 'refused');
+    expect(abortCode(p.recentNetworkError('https://gone.example/a.js')?.code)).toBe('namenotresolved');
+    expect(abortCode(p.recentNetworkError('http://[::1]:9/x')?.code)).toBe('connectionrefused');
+    expect(abortCode(p.recentNetworkError('https://fine.example/')?.code)).toBe('failed');
+    expect(['ERR_CONNECTION_RESET', 'ERR_ADDRESS_UNREACHABLE', 'ERR_CONNECTION_TIMED_OUT', 'ERR_CONNECTION_FAILED', 'ERR_SOMETHING_NEW'].map(abortCode)).toEqual([
+      'connectionreset',
+      'addressunreachable',
+      'timedout',
+      'connectionfailed',
+      'failed',
+    ]);
   });
 });

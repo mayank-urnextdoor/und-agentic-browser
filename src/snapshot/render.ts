@@ -22,6 +22,8 @@ interface Line {
   role: string;
   /** Inside page chrome (navigation, banner, footer, sidebar, search landmark). */
   chrome: boolean;
+  /** Pagination control (RawNode.pager): kept with the headings when a budget truncates. */
+  pager?: boolean;
 }
 
 /** Per-session memory used by `diff` mode. */
@@ -64,6 +66,11 @@ export function collectRefs(nodes: RawNode[], out: Record<string, RefInfo> = {})
 
 // ------------------------------------------------------------------ redaction
 
+/**
+ * Redact secret-looking values in place. Returns how many values are redacted in the snapshot:
+ * those this pass replaced plus the secret fields the page agent already masked (a password /
+ * OTP field with a value never carries it; it renders as `value=[REDACTED]`).
+ */
 function redactTree(nodes: RawNode[]): number {
   let count = 0;
   const fix = (s: string | undefined): string | undefined => {
@@ -78,6 +85,7 @@ function redactTree(nodes: RawNode[]): number {
       n.name = fix(n.name);
       if (n.secret) {
         delete n.value;
+        if (n.hasValue) count++;
       } else {
         n.value = fix(n.value);
       }
@@ -217,6 +225,7 @@ function toLines(nodes: RawNode[], pageUrl: string, maxText: number): Line[] {
       const idx = lines.length;
       const line: Line = { depth, body, kind, parent, children: [], key: keyFor(n, body), pure: pure && !onlyText, role: n.role, chrome };
       if (n.ref) line.ref = n.ref;
+      if (n.pager) line.pager = true;
       lines.push(line);
       if (parent >= 0) lines[parent]!.children.push(idx);
       if (!onlyText && kids.length) visit(kids, depth + 1, idx, chrome);
@@ -241,7 +250,8 @@ const LINK_ROLES = new Set(['link']);
 /**
  * Keep priority of a line (lower is kept first):
  * 0. headings and form controls / buttons in the page's content, form controls anywhere
- *    (a site search box matters even inside the banner);
+ *    (a site search box matters even inside the banner), and pagination controls anywhere
+ *    ("More", "Next", rel=next, page numbers in a pager: the way to the rest of a listing);
  * 1. the page's own content: prose text, links inside prose, images;
  * 2. link lists in the content (references, "see also", tag clouds) and other structure;
  * 3. page chrome: navigation, banner, footer, sidebars.
@@ -249,7 +259,7 @@ const LINK_ROLES = new Set(['link']);
 function tierOf(lines: Line[], i: number, textParent: boolean[]): number {
   const l = lines[i]!;
   const control = !!l.ref && !LINK_ROLES.has(l.role) && l.role !== 'img';
-  if (control) return 0;
+  if (control || l.pager) return 0;
   if (l.chrome) return 3;
   if (l.kind === 'heading') return 0;
   if (l.ref && LINK_ROLES.has(l.role)) {

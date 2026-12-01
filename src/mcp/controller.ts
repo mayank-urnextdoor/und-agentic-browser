@@ -150,6 +150,7 @@ export class BrowserController {
       const audit = this.hub ? this.hub.policyOptions({ audit: fileAudit }).audit : fileAudit;
       this.policy = new PolicyClass({
         allowPrivateNetwork: options.allowPrivateNetwork,
+        hintStyle: options.hintStyle,
         allowedOrigins: options.allowedOrigins.length ? options.allowedOrigins : undefined,
         allowedWriteOrigins: options.allowedWriteOrigins.length ? options.allowedWriteOrigins : undefined,
         blockedHosts: options.blockedHosts.length ? options.blockedHosts : undefined,

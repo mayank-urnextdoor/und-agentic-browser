@@ -43,7 +43,7 @@ import type { ActionKind, ActionTarget, GateAction } from './policy/gate.js';
 import { matchesAnyOrigin, originOf } from './policy/origin.js';
 import { redactDeep } from './policy/redact.js';
 import type { SafetyStatus } from './policy/risk.js';
-import { parseSecretRef } from './policy/secrets.js';
+import { parseSecretRef, SECRET_MASK } from './policy/secrets.js';
 import { JsonlAuditLog } from './policy/audit.js';
 import type { PolicyOptions } from './policy/policy.js';
 import { Policy } from './policy/policy.js';
@@ -1064,7 +1064,7 @@ export class UndPage {
 
   async snapshot(opts: SnapshotOptions = {}): Promise<Snapshot> {
     const session = this.requireSession();
-    const snap = countRedactions(this.scrub(await session.snapshot(opts)));
+    const snap = countVaultScrubs(await session.snapshot(opts), (s) => this.scrub(s));
     this.refs = snap.refs;
     this.refsDoc = docKey(session.url());
     this.noteRead(snap.text, Object.values(snap.refs).map((r) => r.href));
@@ -1236,23 +1236,25 @@ export class UndPage {
 }
 
 /**
- * The snapshot's "N secret-looking value(s) were redacted" warning counts only the values the
- * renderer itself redacted; values the page agent already masked (password / OTP fields) and
- * secrets scrubbed afterwards were missing from the count. Count what the agent actually gets.
+ * Scrub vault secrets from a snapshot and add the values that removed to its "N secret-looking
+ * value(s) were redacted" warning (the renderer counts its own redactions and the fields the
+ * page agent masked; vault values are only known here).
  */
-function countRedactions(snap: Snapshot): Snapshot {
-  const marker = /\[REDACTED\]/g;
-  const body = snap.text.replace(/^# - \[redacted\].*$/m, '');
-  const n = (body.match(marker) ?? []).length;
+function countVaultScrubs(raw: Snapshot, scrub: (s: Snapshot) => Snapshot): Snapshot {
+  const masks = (t: string) => t.split(SECRET_MASK).length - 1;
+  const before = masks(raw.text);
+  const snap = scrub(raw);
+  const added = masks(snap.text) - before;
+  if (added <= 0) return snap;
   const w = snap.warnings.find((x) => x.kind === 'redacted');
-  if (!n || (w && w.message.startsWith(`${n} `))) return snap;
+  const n = (w ? parseInt(w.message, 10) || 0 : 0) + added;
   const message = `${n} secret-looking value(s) were redacted`;
   if (w) {
-    const old = w.message;
+    snap.text = snap.text.replace(`# - [redacted] ${w.message}`, `# - [redacted] ${message}`);
     w.message = message;
-    snap.text = snap.text.replace(`[redacted] ${old}`, `[redacted] ${message}`);
   } else {
     snap.warnings.push({ kind: 'redacted', message });
+    snap.text += `${snap.text.includes('\n# Warnings:\n') ? '' : '\n# Warnings:'}\n# - [redacted] ${message}`;
   }
   return snap;
 }
