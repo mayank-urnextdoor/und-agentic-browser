@@ -164,6 +164,9 @@ describe.skipIf(!hasChromium)('safety layer in chromium', () => {
     try {
       const p = await b.newPage();
       await p.goto(`${srv.a}/home`);
+      // The page fires a background POST 50 ms after load; let it be refused before acting so the
+      // refusal is not attributed to the next action (on fast machines it would race the click).
+      await new Promise((r) => setTimeout(r, 400));
       await expect(p.goto(`${srv.b}/static`)).rejects.toMatchObject({ rule: 'read-scope' });
       const snap = await p.snapshot();
       const ref = (n: string) => Object.values(snap.refs).find((r) => r.name === n)!.ref;

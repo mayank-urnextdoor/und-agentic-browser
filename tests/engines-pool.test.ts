@@ -33,7 +33,7 @@ const rfIdx = args.indexOf('--ready-file');
 const portIdx = args.indexOf('--port');
 const port = portIdx >= 0 ? args[portIdx + 1] : '0';
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'und-fake-cdp-'));
-const c = spawn(process.env.FAKE_CHROME, ['--headless=new', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + port, '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+const c = spawn(process.env.FAKE_CHROME, ['--headless=new', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + port, '--no-first-run', '--no-default-browser-check', ...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 c.stderr.on('data', (d) => {
   const m = /DevTools listening on ws:\\/\\/[^:]+:(\\d+)\\//.exec(String(d));
   if (m && rfIdx >= 0) fs.writeFileSync(args[rfIdx + 1], JSON.stringify({ port: Number(m[1]) }));
