@@ -34,6 +34,11 @@ export interface McpServerOptions {
   blockedHosts?: string[];
   /** Permit loopback / private targets (SSRF protection off). Default false. */
   allowPrivateNetwork?: boolean;
+  /**
+   * How policy refusals name the setting that would allow a request: library options ('api',
+   * default) or `und mcp` command-line flags ('cli', e.g. "pass --allow-private-network").
+   */
+  hintStyle?: 'api' | 'cli';
   /** Directory for screenshots / PDFs saved to disk. */
   outputDir?: string;
   /**
@@ -96,7 +101,8 @@ export interface McpServerOptions {
   cacheDir?: string;
 }
 
-export interface ResolvedOptions extends Required<Omit<McpServerOptions, 'profileDir' | 'cdpEndpoint' | 'auditLog' | 'cacheDir' | 'allowedOrigins' | 'allowedWriteOrigins' | 'blockedHosts' | 'scope' | 'live' | 'liveShared' | 'liveUrlFile'>> {
+export interface ResolvedOptions extends Required<Omit<McpServerOptions, 'profileDir' | 'cdpEndpoint' | 'auditLog' | 'cacheDir' | 'allowedOrigins' | 'allowedWriteOrigins' | 'blockedHosts' | 'scope' | 'live' | 'liveShared' | 'liveUrlFile' | 'hintStyle'>> {
+  hintStyle?: 'api' | 'cli';
   liveUrlFile?: string;
   liveShared?: McpServerOptions['liveShared'];
   scope?: McpServerOptions['scope'];
@@ -135,6 +141,7 @@ export function resolveOptions(o: McpServerOptions = {}): ResolvedOptions {
     allowedWriteOrigins: o.allowedWriteOrigins ?? [],
     blockedHosts: o.blockedHosts ?? [],
     allowPrivateNetwork: o.allowPrivateNetwork ?? false,
+    hintStyle: o.hintStyle,
     outputDir: realPath(o.outputDir ?? path.join(os.tmpdir(), 'und-mcp-output')),
     profileDir: o.profileDir ? realPath(o.profileDir) : undefined,
     snapshotMode: o.snapshotMode ?? 'full',

@@ -347,7 +347,7 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
 
   const probe = async (tab: Tab, target: string | undefined, kind: 'click' | 'press', key?: string): Promise<ProbeResult | null> => {
     if (target && !/^e\d+$/.test(target)) return null; // frame refs: rely on the snapshot's role/name
-    return c.internal(tab, () => tab.page.evaluateOn<ProbeResult | null>(probeExpression(target, kind, key))).catch(() => null);
+    return tab.page.probe<ProbeResult | null>(probeExpression(target, kind, key)).catch(() => null);
   };
 
   /**
@@ -717,7 +717,7 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
         call.begin(tab, { valueDigest: digest(f), probe: null });
         if (type === 'checkbox' || type === 'radio') {
           const want = /^(true|on|yes|1|checked)$/i.test(f.value.trim());
-          const isChecked = await c.internal(tab, () => tab.page.evaluateOn<boolean | null>(checkedExpression(f.ref))).catch(() => null);
+          const isChecked = await tab.page.probe<boolean | null>(checkedExpression(f.ref)).catch(() => null);
           let click: boolean;
           if (isChecked === null && !/^e\d+$/.test(f.ref)) click = want;
           else if (isChecked === null) throw new ToolError(`Ref "${f.ref}" is not on the current page. Take a new snapshot with browser_snapshot and use a ref from it.`);
@@ -812,7 +812,7 @@ export function createMcpServer(opts: McpServerOptions = {}): UndMcpServer {
     if (!tab.page.can('js')) return;
     const browser = await c.getBrowser();
     if (browser.router.gapsOf(tab.page.engine ?? '').includes('actions')) return; // read tier: probing would move the page
-    const size = () => c.internal(tab, () => tab.page.evaluateOn<string>(domSizeExpression())).catch(() => '');
+    const size = () => tab.page.probe<string>(domSizeExpression()).catch(() => '');
     const t0 = Date.now();
     let prev = await size();
     let stable = 0;

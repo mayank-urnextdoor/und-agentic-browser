@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import type { ParseArgsConfig } from 'node:util';
 import { VERSION } from '../version.js';
 import type { CliIO, Values } from './common.js';
-import { EXIT, EXIT_CODES_HELP, UsageError, exitCodeFor, formatError } from './common.js';
+import { EXIT, EXIT_CODES_HELP, UsageError, exitCodeFor, formatError, sanitizeForTerminal } from './common.js';
 import { SAFETY_HELP, SAFETY_OPTIONS } from './safety-flags.js';
 
 export type { CliIO } from './common.js';
@@ -137,7 +137,19 @@ const OWN: Record<string, () => Promise<OwnCommand>> = {
   },
 };
 
-export async function runCli(argv: string[], io: CliIO = { stdout: process.stdout, stderr: process.stderr }): Promise<number> {
+/**
+ * Terminal safety for every command: diagnostics on stderr often quote page text (titles,
+ * URLs, element names), so stderr never carries control characters; stdout is cleaned when it
+ * is a terminal (commands also clean their text outputs themselves, see fetch). Binary passes.
+ */
+export function terminalSafe(io: CliIO): CliIO {
+  const tty = (io.stdout as { isTTY?: boolean }).isTTY === true;
+  const clean = (w: CliIO['stderr']) => ({ write: (x: string) => w.write(typeof x === 'string' ? sanitizeForTerminal(x) : x) });
+  return { stdout: tty ? Object.assign(clean(io.stdout), { isTTY: true }) : io.stdout, stderr: clean(io.stderr) };
+}
+
+export async function runCli(argv: string[], rawIo: CliIO = { stdout: process.stdout, stderr: process.stderr }): Promise<number> {
+  const io = terminalSafe(rawIo);
   const own = argv[0] !== undefined ? OWN[argv[0]] : undefined;
   if (own) {
     try {

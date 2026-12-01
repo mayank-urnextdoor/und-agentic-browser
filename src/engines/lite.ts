@@ -13,7 +13,9 @@ import type { AgentCommand, AgentState } from '../snapshot/page-agent.js';
 import type { RawNode, RawSnapshot } from '../snapshot/types.js';
 import { createAgentState, pageAgent } from '../snapshot/page-agent.js';
 import { safeFetch } from '../net/http.js';
-import { extractPdfText, isPdf } from '../net/pdf-text.js';
+import type { PdfText } from '../net/pdf-text.js';
+import { isPdf, truncationNote } from '../net/pdf-text.js';
+import { extractPdfTextIsolated } from '../net/pdf-worker.js';
 import { DEFAULT_USER_AGENT } from '../version.js';
 import { BaseSession } from './base-session.js';
 import type {
@@ -67,7 +69,7 @@ function htmlPage(title: string, body: string): string {
 }
 
 /** HTML for a non-HTML response, so every dump (markdown, text, snapshot) reads it sensibly. */
-function nonHtmlDocument(kind: Exclude<LiteContentKind, 'html'>, body: string, raw: Uint8Array, contentType: string, url: string): string {
+function nonHtmlDocument(kind: Exclude<LiteContentKind, 'html'>, body: string, raw: Uint8Array, contentType: string, url: string, pdfText?: PdfText): string {
   let name = url;
   try {
     name = decodeURIComponent(new URL(url).pathname.split('/').pop() || '') || url;
@@ -87,12 +89,14 @@ function nonHtmlDocument(kind: Exclude<LiteContentKind, 'html'>, body: string, r
     case 'text':
       return htmlPage('', `<pre>${escapeHtml(body)}</pre>`);
     case 'pdf': {
-      const pdf = extractPdfText(raw);
+      const pdf = pdfText ?? { pages: [], encrypted: false };
       const pages = pdf.pages.filter((t) => t.trim());
       const title = pdf.title ?? name;
-      if (!pages.length) return htmlPage(title, '');
+      // A hostile or huge file stops early: say so, so nobody mistakes the cut for the end.
+      const note = pdf.truncated ? `<p>${escapeHtml(truncationNote(pdf.truncated))}</p>` : '';
+      if (!pages.length) return htmlPage(title, note);
       const paras = pages.map((t) => t.split(/\n{2,}/).map((para) => `<p>${escapeHtml(para).replace(/\n/g, '<br>')}</p>`).join('')).join('<hr>');
-      return htmlPage(title, `<main>${paras}</main>`);
+      return htmlPage(title, `<main>${paras}${note}</main>`);
     }
     case 'binary':
       return htmlPage(name, `<p>${escapeHtml(contentType || 'binary')} response (${raw.byteLength} bytes) not shown.</p>`);
@@ -235,7 +239,9 @@ export class LiteSession extends BaseSession {
       },
     });
     const kind = liteContentKind(res.contentType, res.raw);
-    const html = kind === 'html' ? res.body : nonHtmlDocument(kind, res.body, res.raw, res.contentType, res.finalUrl);
+    // PDF text is read off the main thread (bounded in time and memory): a hostile file never stalls the process.
+    const pdfText = kind === 'pdf' ? await extractPdfTextIsolated(res.raw) : undefined;
+    const html = kind === 'html' ? res.body : nonHtmlDocument(kind, res.body, res.raw, res.contentType, res.finalUrl, pdfText);
     this.load(res.finalUrl, html);
     const retryAfter = res.headers.get('retry-after') ?? undefined;
     return { url, finalUrl: res.finalUrl, status: res.status, contentType: res.contentType, redirects: res.redirects, ...(retryAfter ? { retryAfter } : {}) };

@@ -35,3 +35,48 @@ describe('false positives', () => {
     expect(s.warnings.some((w) => w.kind === 'prompt-injection-suspect')).toBe(false);
   });
 });
+
+describe('provider tokens are redacted (and only tokens)', () => {
+  // Built at run time so no token-shaped literal sits in the repository (secret scanners).
+  const rnd = (n: number, alphabet = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789') => Array.from({ length: n }, (_, i) => alphabet[(i * 7 + 3) % alphabet.length]).join('');
+  const tokens: Record<string, string> = {
+    stripe: ['sk', 'live', rnd(24)].join('_'),
+    stripeTest: ['rk', 'test', rnd(30)].join('_'),
+    github: 'gh' + 'p_' + rnd(36),
+    githubFine: 'github' + '_pat_' + rnd(22) + '_' + rnd(59),
+    slack: 'xo' + 'xb-' + '1234567890-1234567890123-' + rnd(24),
+    aws: 'AK' + 'IA' + rnd(16, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'),
+    google: 'AI' + 'za' + rnd(35),
+    gitlab: 'gl' + 'pat-' + rnd(20),
+    anthropic: 'sk-' + 'ant-api03-' + rnd(80),
+  };
+
+  it.each(Object.entries(tokens))('%s token in text, a sentence and a URL', (_name, tok) => {
+    for (const s of [tok, `Your key is ${tok}.`, `curl https://api.example.com/v1?key=${tok}&x=1`, `"${tok}"`]) {
+      const r = redactText(s);
+      expect(r.text).not.toContain(tok);
+      expect(r.text).toContain('[REDACTED]:token');
+      expect(r.count).toBe(1);
+    }
+  });
+
+  it('private key blocks', () => {
+    const pem = ['-----BEGIN', 'RSA PRIVATE KEY-----'].join(' ') + '\nMIIEow' + rnd(60) + '\n-----END RSA PRIVATE KEY-----';
+    const r = redactText(`key:\n${pem}\nend`);
+    expect(r.text).toBe('key:\n[REDACTED]:private-key\nend');
+  });
+
+  it('prose about token formats, short prefixes, publishable keys and ordinary URLs stay', () => {
+    const fine = [
+      'Stripe secret keys start with sk_live_ and test keys with sk_test_; never share them.',
+      'Publishable key: pk_live_' + rnd(24) + ' (safe to embed in pages).',
+      'GitHub tokens look like ghp_xxxx or github_pat_xxxx; Slack bot tokens start with xoxb-.',
+      'AWS access key ids begin with AKIA. The bucket is AKIAPOLLO-backups.',
+      'See https://github.com/settings/tokens and https://dashboard.stripe.com/apikeys for details.',
+      'https://example.com/assets/AKIAbundle.js?v=2 and /static/js/main.ghp_x.chunk.js',
+      'The ask-ant-colony model and the desk-ant-api03 rollout notes.',
+      'Order SKU sk-1234 shipped; tracking AIzone-42.',
+    ];
+    for (const s of fine) expect(redactText(s)).toEqual({ text: s, count: 0 });
+  });
+});

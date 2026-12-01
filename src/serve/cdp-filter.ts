@@ -19,6 +19,8 @@
  * | `Input.dispatchDragEvent` with `data.files` | refused | drops files from the server's disk into a page |
  * | `DOM.setFileInputFiles`, `DOM.getFileInfo` | refused | uploads files from the server's disk into a page / reveals server paths |
  * | `Target.createBrowserContext` with `proxyServer`/`proxyBypassList`/`originsWithUniversalNetworkAccess` | refused | bypasses the policy proxy / same-origin policy |
+ * | `Tracing.*` | refused unless `allowTracing` (`--allow-tracing`) | a trace (`Tracing.start` + `IO.read`) contains the browser's command line: user name, home and profile paths, the policy proxy's port |
+ * | `Browser.grantPermissions`, `Browser.setPermission` | clipboard permissions removed / refused | a granted clipboard reaches the real system clipboard (headed, and headless on some platforms) |
  * | `Emulation.setUserAgentOverride`, `Network.setUserAgentOverride`, `User-Agent` in `Network.setExtraHTTPHeaders`, `Fetch.continueRequest`, `Network.continueInterceptedRequest` | rewritten | our product token is appended (honest identity) |
  *
  * Everything else outside the allowlist is refused, including `Target.exposeDevToolsProtocol`,
@@ -37,6 +39,14 @@ export interface CdpMessage {
   sessionId?: string;
   [k: string]: unknown;
 }
+
+export interface FilterOptions {
+  /** Forward `Tracing.*` (`und serve --allow-tracing`). Default false: traces reveal the server's command line. */
+  allowTracing?: boolean;
+}
+
+/** Clipboard permissions (Browser.grantPermissions names and Browser.setPermission descriptor names). */
+const CLIPBOARD_PERMISSIONS = new Set(['clipboardReadWrite', 'clipboardSanitizedWrite', 'clipboard-read', 'clipboard-write']);
 
 export type FilterResult = { action: 'forward'; message: CdpMessage; note?: string } | { action: 'reject'; reason: string };
 
@@ -80,7 +90,6 @@ const ALLOWED_DOMAINS = new Set([
   'Security',
   'ServiceWorker',
   'Storage',
-  'Tracing',
   'WebAuthn',
   // Page-declared agent tools (navigator.modelContext); Puppeteer and Playwright enable it on every page.
   'WebMCP',
@@ -122,6 +131,8 @@ export const FILTERED_METHODS = {
   allowedDomains: [...ALLOWED_DOMAINS],
   allowedMethods: [...ALLOWED_METHODS],
   denied: [...DENIED_METHODS, 'Target.sendMessageToTarget'],
+  /** Allowed only with `allowTracing`. */
+  optIn: ['Tracing.*'],
   navigationChecked: ['Page.navigate', 'Target.createTarget'],
   requestChecked: ['Network.loadNetworkResource', 'Fetch.continueRequest', 'Network.continueInterceptedRequest'],
   rewritten: [
@@ -135,7 +146,7 @@ export const FILTERED_METHODS = {
     'Target.attachToTarget',
     'Target.setAutoAttach',
   ],
-  conditional: ['Target.createBrowserContext', 'Input.dispatchDragEvent', 'Target.detachFromTarget'],
+  conditional: ['Target.createBrowserContext', 'Input.dispatchDragEvent', 'Target.detachFromTarget', 'Browser.grantPermissions', 'Browser.setPermission'],
 };
 
 /** Schemes a frame, worker or target must never end up on (the server's watchdog closes such pages). */
@@ -197,10 +208,17 @@ function honestHeaderArray(h: unknown): unknown[] | undefined {
   return changed ? out : undefined;
 }
 
-export async function filterCommand(msg: CdpMessage, policy: Policy): Promise<FilterResult> {
+export async function filterCommand(msg: CdpMessage, policy: Policy, opts: FilterOptions = {}): Promise<FilterResult> {
   const method = msg.method;
   if (typeof method !== 'string') return { action: 'reject', reason: 'missing method' };
   const params = (msg.params ?? {}) as Record<string, unknown>;
+  if (method.startsWith('Tracing.')) {
+    if (opts.allowTracing) return { action: 'forward', message: msg };
+    return {
+      action: 'reject',
+      reason: `${method} is not allowed by und serve: Chromium traces include the server's command line (user name, home and profile paths, proxy port). Start und serve with --allow-tracing to permit it. (Playwright's context.tracing works without it; browser.startTracing() and Puppeteer page.tracing need it.)`,
+    };
+  }
   if (method === 'Target.sendMessageToTarget') {
     return { action: 'reject', reason: 'Target.sendMessageToTarget is not allowed by und serve (use flattened sessions)' };
   }
@@ -272,6 +290,21 @@ export async function filterCommand(msg: CdpMessage, policy: Policy): Promise<Fi
         if (params[k] !== undefined && params[k] !== '' && !(Array.isArray(params[k]) && (params[k] as unknown[]).length === 0)) {
           return { action: 'reject', reason: `Target.createBrowserContext: ${k} is not allowed by und serve (all traffic goes through the policy proxy)` };
         }
+      }
+      break;
+    }
+    case 'Browser.grantPermissions': {
+      // The clipboard is the machine's, not the session's: never granted to served pages.
+      if (Array.isArray(params.permissions) && params.permissions.some((p) => CLIPBOARD_PERMISSIONS.has(p as string))) {
+        out = { ...params, permissions: params.permissions.filter((p) => !CLIPBOARD_PERMISSIONS.has(p as string)) };
+        return { action: 'forward', message: { ...msg, params: out }, note: 'clipboard permissions are not granted by und serve' };
+      }
+      break;
+    }
+    case 'Browser.setPermission': {
+      const name = (params.permission as { name?: unknown } | undefined)?.name;
+      if (typeof name === 'string' && CLIPBOARD_PERMISSIONS.has(name) && params.setting !== 'denied') {
+        return { action: 'reject', reason: `Browser.setPermission: ${name} is not allowed by und serve (the clipboard is the server machine's)` };
       }
       break;
     }

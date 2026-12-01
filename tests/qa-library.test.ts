@@ -1,10 +1,13 @@
 /**
  * Library QA regressions: DNS failures are NetworkErrors (not policy violations), refusal
  * hints per caller, engine typos, the small root export surface, approveWithin, and record
- * variable naming / replay hints.
+ * variable naming / replay hints, and the redaction warning's count.
  */
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import {
+  buildSnapshot,
   EngineUnavailableError,
   MemoryAuditLog,
   NavigationError,
@@ -17,6 +20,7 @@ import {
 } from '../src/advanced.js';
 import type { ConfirmationSummary, Flow, FlowTarget, GateAction } from '../src/advanced.js';
 import * as root from '../src/index.js';
+import { raw } from './qa-helpers.js';
 
 describe('network errors are not policy violations', () => {
   const failing = async () => {
@@ -76,7 +80,7 @@ describe('approveWithin', () => {
     const policy = new Policy({ audit });
     const approved: string[] = [];
     const h = approveWithin({ origins: ['https://app.example'], audit: policy, onApprove: (a) => approved.push(a.kind) });
-    expect(await h(action('https://app.example/login'), 'r', summary(['gate', 'rule-of-two'], 'https://app.example/session'))).toBe(true);
+    expect(await h(action('https://app.example/login'), 'r', summary(['gate', 'rule-of-two'], 'https://app.example/session'))).toBe('auto'); // approved by rule, not by a person: never pre-approves what the action sends
     expect(await h(action('https://app.example/login'), 'r', summary(['gate'], 'https://evil.example/collect'))).toBe(false);
     expect(await h(action('https://other.example/'), 'r', summary(['gate']))).toBe(false);
     expect(await h(action('https://app.example/login'), 'r', summary(['taint'], 'https://app.example/x'))).toBe(false);
@@ -116,5 +120,35 @@ describe('record: variable names and replay hints', () => {
     expect(h).toContain('--var note=...');
     expect(h).not.toContain('username');
     expect(h).toContain('UND_SECRET_PASSWORD');
+  });
+});
+
+describe('redaction warning counts every redacted value', () => {
+  it('the renderer counts secret fields the page agent masked; the page adds vault values it scrubbed', async () => {
+    const html =
+      '<html><head><title>Secrets</title></head><body><main><h1>Account</h1><p>Card on file 4111 1111 1111 1111. Your recovery word is Vault-Word-7c6b5a.</p>' +
+      '<form><label>Password <input type="password" value="hunter2-secret"></label><label>OTP <input name="otp" value="123456"></label><label>Empty <input type="password"></label></form></main></body></html>';
+    const r = buildSnapshot({ raw: raw(html), engine: 'lite' }).snapshot;
+    // card (renderer) + password + OTP (masked by the page agent); the empty password field has nothing to redact
+    expect(r.warnings.find((w) => w.kind === 'redacted')?.message).toBe('3 secret-looking value(s) were redacted');
+    const server = http.createServer((_req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(html));
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    const policy = new Policy({ allowPrivateNetwork: true });
+    policy.safety.secrets.add('Vault-Word-7c6b5a'); // as after the agent typed secret:word somewhere
+    const b = await createBrowser({ engine: 'lite', memory: false, policy });
+    try {
+      const p = await b.newPage();
+      await p.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
+      const s = await p.snapshot();
+      expect(s.text).toContain('[REDACTED]:secret');
+      expect(s.text).not.toContain('Vault-Word');
+      const shown = (s.text.replace(/^# - \[redacted\].*$/m, '').match(/\[REDACTED\]/g) ?? []).length;
+      expect(shown).toBe(4);
+      expect(s.warnings.filter((w) => w.kind === 'redacted').map((w) => w.message)).toEqual(['4 secret-looking value(s) were redacted']);
+      expect(s.text).toContain('# - [redacted] 4 secret-looking value(s) were redacted');
+    } finally {
+      await b.close();
+      server.close();
+    }
   });
 });

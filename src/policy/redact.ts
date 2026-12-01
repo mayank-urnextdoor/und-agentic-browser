@@ -2,7 +2,8 @@
  * Secret redaction for anything that leaves the engine: snapshots, text, markdown,
  * HTML content and audit entries. Field-level secrets (password / OTP / card inputs)
  * are already stripped in the page agent; this module catches secrets that appear as
- * plain text (e.g. a card number echoed on a confirmation page, an OTP in a message).
+ * plain text (e.g. a card number echoed on a confirmation page, an OTP in a message, an API
+ * token shown on a settings page).
  */
 
 export const REDACTED = '[REDACTED]';
@@ -26,6 +27,28 @@ function luhnValid(digits: string): boolean {
 const CARD_RE = /\b\d(?:[ -]?\d){12,18}\b/g;
 // "code: 123456", "OTP is 4821", "verification code 99812" ...
 const OTP_RE = /\b(otp|one[- ]time (?:pass(?:word|code)|code)|passcode|verification code|security code|auth(?:entication)? code|2fa code|login code|pin)\b([^\d\n]{0,24})(\d{4,8})\b/gi;
+
+/**
+ * Provider credentials with a fixed, documented shape (prefix + long random body). Matched as
+ * whole tokens only, so prose ("sk_live is the Stripe prefix") and ordinary URLs never match;
+ * a real token is redacted wherever it appears, also inside a URL.
+ */
+const TOKEN_PATTERNS: RegExp[] = [
+  /(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,247}/, // Stripe secret / restricted key
+  /whsec_[A-Za-z0-9+/=]{24,}/, // Stripe webhook signing secret
+  /gh[pousr]_[A-Za-z0-9]{36,251}/, // GitHub token (classic PAT, OAuth, user-to-server, server-to-server, refresh)
+  /github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}/, // GitHub fine-grained PAT
+  /xox[abeoprs]-(?:\d+-){1,3}[A-Za-z0-9-]{8,}/, // Slack bot / user / app tokens
+  /xapp-\d-[A-Z0-9]+-\d+-[a-f0-9]{32,}/, // Slack app-level token
+  /(?:AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16}/, // AWS access key id
+  /AIza[0-9A-Za-z_-]{35}/, // Google API key
+  /glpat-[A-Za-z0-9_-]{20,}/, // GitLab PAT
+  /npm_[A-Za-z0-9]{36}/, // npm token
+  /sk-ant-(?:api|admin)\d{2}-[A-Za-z0-9_-]{40,}/, // Anthropic API key
+  /sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,}/, // OpenAI API key
+];
+const TOKEN_RE = new RegExp(`(?<![A-Za-z0-9_-])(?:${TOKEN_PATTERNS.map((r) => r.source).join('|')})(?![A-Za-z0-9_-])`, 'g');
+const PRIVATE_KEY_RE = /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----[\s\S]*?-----END (?:[A-Z]+ )?PRIVATE KEY-----/g;
 
 /** Issuer prefixes (IIN ranges) of the card networks, with their lengths. */
 function plausibleIssuer(d: string): boolean {
@@ -88,13 +111,22 @@ export interface RedactionResult {
 }
 
 /**
- * Redact card numbers and OTP-like codes from free text. A card number must pass Luhn, carry a
+ * Redact private keys, provider API tokens (see TOKEN_PATTERNS), card numbers and OTP-like
+ * codes from free text. A card number must pass Luhn, carry a
  * real issuer prefix and length, be written as one run or in the usual groups, and stand on
  * its own (never inside a URL, path, timestamp or identifier). An OTP needs its label.
  */
 export function redactText(input: string): RedactionResult {
   let count = 0;
-  let text = input.replace(CARD_RE, (m: string, offset: number, whole: string) => {
+  let text = input.replace(PRIVATE_KEY_RE, () => {
+    count++;
+    return `${REDACTED}:private-key`;
+  });
+  text = text.replace(TOKEN_RE, () => {
+    count++;
+    return `${REDACTED}:token`;
+  });
+  text = text.replace(CARD_RE, (m: string, offset: number, whole: string) => {
     const digits = m.replace(/[ -]/g, '');
     if (digits.length < 13 || digits.length > 19 || !luhnValid(digits) || /^(\d)\1+$/.test(digits)) return m;
     if (!plausibleIssuer(digits) || !plausibleGrouping(m) || insideToken(whole, offset, offset + m.length)) return m;

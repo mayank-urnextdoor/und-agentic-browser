@@ -3,10 +3,15 @@
  *
  * Security model:
  * - Binds to 127.0.0.1 / ::1 only; any other bind address is refused.
- * - A random 192-bit token is required. The printed URL carries it once (`/?token=...`);
- *   the server swaps it for an HttpOnly, SameSite=Strict cookie and redirects to `/` so the
- *   token leaves the address bar. Programmatic clients may send `Authorization: Bearer`.
- *   No credentials: 401. Wrong credentials: 403.
+ * - Access needs a secret. Programmatic clients send `Authorization: Bearer <token>` (the
+ *   `token`, never put in a URL). People open `url`, which carries a separate one-time link
+ *   token (`/?token=...`): the first use swaps it for a fresh random session cookie and a new
+ *   link token is minted (`url` then returns the new one, `onUrl` is told), so a URL left in
+ *   browser history or a log is dead once opened. Opening a used link again in a browser that
+ *   already holds a session simply continues that session.
+ * - The session cookie (HttpOnly, SameSite=Strict) is scoped to a random path (`/s/<random>`)
+ *   the UI is served under: cookies are not port-specific, and without the path every other
+ *   server on 127.0.0.1 the browser visits would receive it. No credentials: 401. Wrong: 403.
  * - Host header must be the loopback address and port we listen on (DNS-rebinding guard).
  * - State-changing requests are POST with a JSON body, same Origin, and are rejected for
  *   cross-site Sec-Fetch-Site values (CSRF guard on top of SameSite=Strict).
@@ -75,6 +80,14 @@ export class LiveServer {
   private heartbeat: NodeJS.Timeout | undefined;
   /** Last authenticated state / frame poll (clients without EventSource poll instead). */
   private lastPoll = 0;
+  /** One-time token of the current `url`. */
+  private linkToken = randomBytes(24).toString('base64url');
+  /** Live browser sessions (cookie values), oldest first. */
+  private readonly sessions = new Set<string>();
+  /** Random path the UI is served under; the session cookie is scoped to it. */
+  readonly basePath = `/s/${randomBytes(16).toString('base64url')}/`;
+  /** Called with the new `url` whenever the previous one was used. */
+  onUrl: ((url: string) => void) | undefined;
 
   constructor(hub: LiveHub, opts: LiveServerOptions = {}) {
     const host = opts.host ?? '127.0.0.1';
@@ -90,9 +103,9 @@ export class LiveServer {
     return `http://${this.host.includes(':') ? `[${this.host}]` : this.host}:${this.port}`;
   }
 
-  /** URL to open in a browser (carries the token once). */
+  /** URL to open in a browser: single use (a fresh one is minted once it has been opened). */
   get url(): string {
-    return `${this.origin}/?token=${this.token}`;
+    return `${this.origin}/?token=${this.linkToken}`;
   }
 
   /** True while someone has the live view open (an event stream, or a poll in the last 10 s). */
@@ -156,7 +169,22 @@ export class LiveServer {
     const prefix = this.cookieName + '=';
     const c = cookies.find((x) => x.startsWith(prefix));
     if (!c) return 'missing';
-    return safeEqual(c.slice(prefix.length), this.token) ? 'ok' : 'wrong';
+    return this.hasSession(c.slice(prefix.length)) ? 'ok' : 'wrong';
+  }
+
+  private hasSession(value: string): boolean {
+    let ok = false;
+    for (const s of this.sessions) if (safeEqual(value, s)) ok = true;
+    return ok;
+  }
+
+  private sessionFrom(req: http.IncomingMessage): boolean {
+    const prefix = this.cookieName + '=';
+    const c = (req.headers.cookie ?? '')
+      .split(';')
+      .map((x) => x.trim())
+      .find((x) => x.startsWith(prefix));
+    return !!c && this.hasSession(c.slice(prefix.length));
   }
 
   private async readJson(req: http.IncomingMessage): Promise<unknown> {
@@ -178,17 +206,35 @@ export class LiveServer {
     const host = (req.headers.host ?? '').toLowerCase();
     if (!this.allowedHosts().has(host)) return this.send(res, 403, 'forbidden: unexpected Host header');
     const url = new URL(req.url ?? '/', this.origin);
-    const path = url.pathname;
+    // The UI lives under the random base path (the cookie's scope); the API answers at both.
+    const path = url.pathname.startsWith(this.basePath) ? `/${url.pathname.slice(this.basePath.length)}` : url.pathname;
 
-    // Token exchange: /?token=... -> cookie, then redirect to drop the token from the URL.
-    if (req.method === 'GET' && path === '/' && url.searchParams.has('token')) {
-      if (!safeEqual(url.searchParams.get('token') ?? '', this.token)) return this.send(res, 403, 'forbidden: wrong token');
+    // Link exchange: /?token=<one-time> -> new session cookie, redirect to drop the token.
+    if (req.method === 'GET' && url.pathname === '/' && url.searchParams.has('token')) {
       const theme = url.searchParams.get('theme');
-      const next = theme && /^(light|dark|system)$/.test(theme) ? `/?theme=${theme}` : '/';
+      const next = `${this.basePath}${theme && /^(light|dark|system)$/.test(theme) ? `?theme=${theme}` : ''}`;
+      if (!safeEqual(url.searchParams.get('token') ?? '', this.linkToken)) {
+        // A used link opened again in a browser that already has a session: carry on.
+        if (this.sessionFrom(req)) {
+          res.writeHead(303, { ...SECURITY_HEADERS, location: next });
+          res.end();
+          return;
+        }
+        return this.send(res, 403, 'forbidden: wrong or already used link (each live view link works once; und prints a fresh one when an approval or hand-off is waiting)');
+      }
+      const session = randomBytes(24).toString('base64url');
+      this.sessions.add(session);
+      if (this.sessions.size > 32) this.sessions.delete(this.sessions.values().next().value!);
+      this.linkToken = randomBytes(24).toString('base64url');
+      try {
+        this.onUrl?.(this.url);
+      } catch {
+        /* observers never break the exchange */
+      }
       res.writeHead(303, {
         ...SECURITY_HEADERS,
         location: next,
-        'set-cookie': `${this.cookieName}=${this.token}; HttpOnly; SameSite=Strict; Path=/`,
+        'set-cookie': `${this.cookieName}=${session}; HttpOnly; SameSite=Strict; Path=${this.basePath.slice(0, -1)}`,
       });
       res.end();
       return;

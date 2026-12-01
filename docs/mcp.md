@@ -90,7 +90,7 @@ und mcp --http [--port 8931] [options]   Streamable HTTP on http://127.0.0.1:<po
 | `--output-dir <dir>` | `<tmp>/und-mcp-output` | Where screenshots and PDFs are written |
 | `--allowed-origins <list>` | any | Navigation allowlist (`example.com`, `*.example.org`, `https://a.com:8443`) |
 | `--allowed-write-origins <list>` | any | Clicks, typing and so on only on pages from these origins |
-| `--blocked-hosts <list>` | | Never visit these hosts |
+| `--blocked-hosts <list>` | | Never visit these hosts (alias `--block-host`); also matches them written with a trailing dot (`localhost.`) or in Unicode / punycode form |
 | `--allow-private-network` | off | Allow localhost and private IPs (turns SSRF protection off) |
 | `--confirm auto\|token` | `auto` | `auto`: elicitation if the client supports it, else the live view (with `--live`), else confirm tokens. `token`: always tokens |
 | `--snapshot-mode full\|interactive\|viewport` | `full` | Snapshot mode for navigate and snapshot |
@@ -193,7 +193,8 @@ JavaScript dialogs used to be dismissed silently. Now:
 
 - `alert()` and "leave this page?" (`beforeunload`) prompts are accepted automatically and reported in the result (`The page showed an alert; it was accepted automatically.` plus the quoted message, inside the envelope).
 - `confirm()` and `prompt()` pause the page. The action that opened one returns at once with `Dialog open: confirm "…" (from page)` and asks the model to call `browser_handle_dialog` with `accept: true` (OK; `prompt_text` answers a prompt) or `accept: false` (Cancel). Until then, other page tools answer with the same notice instead of hanging; `browser_tabs`, `browser_engine` (to look) and `browser_close` still work.
-- Accepting goes through the gate like a click on the dialog's OK button whose label is the dialog's message: a `confirm("Delete this item?")` or `confirm("Pay ₹499 now?")` needs the user's approval (`irreversible`, `payment`, `send-message`) before it is accepted. Cancelling is never gated.
+- Accepting goes through the gate like a click on the dialog's OK button whose label is the dialog's message: a `confirm("Delete this item?")` or `confirm("Pay ₹499 now?")` needs the user's approval (`irreversible`, `payment`, `send-message`) before it is accepted. Whatever the wording, accepting is a state-changing action: it needs approval while the Rule of Two holds, and on a page outside a declared write scope (`--scope-write`), because the page's script decides what OK does. Cancelling is never gated.
+- A `prompt_text` answer is checked like typing into a field on that page: taint (data read on another site, e.g. an account id from your inbox, asks before it reaches this page), the Rule of Two, value and secret-field rules (a prompt asking for a password, PIN or code counts as a secret field). The answer is masked in the confirmation summary.
 
 Pages that open a new tab or window (`target=_blank` links, `window.open`, form targets) get a new tab of their own in the same browser context. The result says `The page opened a new tab: tab N` with its URL (inside the envelope); the current tab does not change, so switch with `browser_tabs` `select`. A popup's requests are policy-checked like any other, and its load is in the audit log.
 
@@ -203,10 +204,10 @@ Dialog and popup handling needs a browser engine (chromium, cdp). In auto mode, 
 
 `--live` starts a loopback web page for the user (see [live-view.md](live-view.md)): it shows the agent's pages, the timeline and the audit tail, takes approvals when the MCP client cannot ask (no elicitation), and is where `browser_handoff` hands the page over. MCP clients usually hide the server's stderr, so the URL is:
 
-- printed on stderr at startup (before the first tool call), and
-- written to `<cache>/live/mcp-<pid>.url`, owner-only (file 0600 in a 0700 directory on macOS / Linux; on Windows the per-user `%LOCALAPPDATA%\und\cache\live` directory's ACL applies) and removed at exit. `<cache>` is `UND_CACHE_DIR`, or `~/.cache/und` (Linux), `~/Library/Caches/und` (macOS), `%LOCALAPPDATA%\und\cache` (Windows).
+- printed on stderr at startup (before the first tool call), and again whenever an approval or hand-off is waiting, and
+- written to `<cache>/live/mcp-<pid>.url`, owner-only (file 0600 in a 0700 directory on macOS / Linux; on Windows the per-user `%LOCALAPPDATA%\und\cache\live` directory's ACL applies), kept current and removed at exit. The file is created fresh each time (O_EXCL, plus O_NOFOLLOW on macOS / Linux, where the directory must belong to you). `<cache>` is `UND_CACHE_DIR`, or `~/.cache/und` (Linux), `~/Library/Caches/und` (macOS), `%LOCALAPPDATA%\und\cache` (Windows).
 
-The URL carries the live view's access token and is never shown to the model; the model is only told where the user can find it. `--live-open` opens it in the default browser when a hand-off or an approval is waiting and nobody has it open.
+Each link works **once**: opening it swaps its one-time token for a session cookie and a new link is minted (the file and the next stderr notice carry it), so a link left in browser history or a log is useless; opening an old link again in the browser that already has the session just continues it. The session cookie is not the access token and is scoped to a random path the page lives under, so other local servers your browser visits on 127.0.0.1 never receive it. The link is never shown to the model; the model is only told where the user can find it. `--live-open` opens it in the default browser when a hand-off or an approval is waiting and nobody has it open.
 
 Caveat: an agent that can run shell commands as you (Claude Code, Cursor agents) could read that file and approve its own actions in the live view. For a hard human-in-the-loop with such agents, prefer a client with elicitation, or leave out `--live`.
 

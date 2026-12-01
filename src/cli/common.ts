@@ -6,6 +6,7 @@
 import { ConfirmationRequiredError, EngineUnavailableError, PolicyViolationError, RobotsDisallowedError, UndError } from '../errors.js';
 import type { RouterDecision } from '../router.js';
 import { suggest } from '../suggest.js';
+export { sanitizeDeepForTerminal, sanitizeForTerminal } from '../policy/untrusted.js';
 
 export interface CliIO {
   stdout: { write(s: string): unknown };

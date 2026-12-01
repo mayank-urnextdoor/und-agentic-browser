@@ -49,6 +49,9 @@ client ──WS──▶ und serve: token, Host/Origin checks, CDP filter ──
   (alias `--blocked-hosts`), `--allow-origin` (alias `--allowed-origins`; top-level navigation
   allowlist, enforced on every document load, see "Task scope" below; the proxy enforces
   SSRF/blocklist for every request). Both list flags are repeatable and comma-separated.
+  Host names are compared in canonical form (lowercase, punycode, no trailing dot), so
+  `--block-host localhost` also stops `localhost.` and a Unicode pattern matches its punycode.
+  `--allow-tracing` forwards the CDP `Tracing` domain (off by default, see below).
   A host that does not resolve is a network error (the connection fails, audited as `error`),
   not a policy refusal.
 
@@ -66,6 +69,10 @@ client ──WS──▶ und serve: token, Host/Origin checks, CDP filter ──
   seconds without CDP traffic (default 300; the WebSocket is closed with 1001).
 - **Shutdown.** SIGINT/SIGTERM: stop accepting, close every session with 1001, close the
   browsers (Browser.close, then kill the process tree), delete profiles, stop the proxy.
+  A server that was killed cannot clean up: each profile records the server's pid, and the
+  next `und serve` removes profiles in the temp directory whose server is gone (real
+  directories owned by you, untouched for 10 minutes; 24 hours for profiles from older
+  versions without that record).
 
 HTTP endpoints: `/json/version` (token; `webSocketDebuggerUrl` points back at us),
 `/json` and `/json/list` (token; always `[]`, each connection gets its own browser),
@@ -85,14 +92,25 @@ Allowed domains (page-scoped; every method unless listed below): `Accessibility`
 `Debugger`, `DeviceOrientation`, `Emulation`, `EventBreakpoints`, `Fetch`,
 `HeadlessExperimental`, `HeapProfiler`, `IO`, `IndexedDB`, `Input`, `Inspector`, `LayerTree`,
 `Log`, `Media`, `Network`, `Overlay`, `Page`, `Performance`, `PerformanceTimeline`, `Profiler`,
-`Runtime`, `Schema`, `Security`, `ServiceWorker`, `Storage`, `Tracing`, `WebAuthn`, `WebMCP`.
+`Runtime`, `Schema`, `Security`, `ServiceWorker`, `Storage`, `WebAuthn`, `WebMCP`.
+
+`Tracing` is refused unless the server runs with `--allow-tracing`: a trace read back with
+`Tracing.start` (`ReturnAsStream`) and `IO.read` contains Chromium's command line, which
+reveals the server's user name, home and temp profile paths and the loopback proxy port.
+Playwright's `context.tracing` (its own trace viewer format) does not use it; Puppeteer
+`page.tracing` and Playwright `browser.startTracing()` get the error
+`und serve: Tracing.start is not allowed by und serve: ... Start und serve with --allow-tracing`.
 
 Allowed browser-wide methods: `Target.activateTarget`, `attachToTarget`, `autoAttachRelated`,
 `closeTarget`, `createBrowserContext`, `createTarget`, `detachFromTarget`,
 `disposeBrowserContext`, `getBrowserContexts`, `getTargetInfo`, `getTargets`, `setAutoAttach`,
 `setDiscoverTargets`; `Browser.cancelDownload`, `close`, `getVersion`, `getWindowBounds`,
 `getWindowForTarget`, `grantPermissions`, `resetPermissions`, `setContentsSize`,
-`setDownloadBehavior` (rewritten), `setPermission`, `setWindowBounds`.
+`setDownloadBehavior` (rewritten), `setPermission`, `setWindowBounds`. Clipboard permissions
+are never granted: `clipboardReadWrite` / `clipboardSanitizedWrite` are removed from
+`Browser.grantPermissions` (the rest is granted) and `Browser.setPermission` refuses granting
+`clipboard-read` / `clipboard-write`. A granted clipboard is the server machine's real
+clipboard (headed, and headless on some platforms), not the session's.
 
 Everything else is refused, for example `Target.sendMessageToTarget`,
 `Target.exposeDevToolsProtocol`, `Target.setRemoteLocations`, `Target.openDevTools`,
@@ -168,9 +186,9 @@ events, so it cannot stop a script that runs in the milliseconds before the clos
 - No per-session CPU/memory quotas beyond `--max-sessions`; run it in a container with limits.
 - The allowed domains still give the client full control of its own pages, including
   `Runtime.evaluate` in any frame, `Fetch.fulfillRequest` (serve any response body),
-  `Security.setIgnoreCertificateErrors` (the client's own view of TLS) and `Tracing` (trace
-  metadata includes Chromium's command line: the temp profile path and the loopback proxy
-  port). The guarantees are about the server: no local files read or written, no network
+  `Security.setIgnoreCertificateErrors` (the client's own view of TLS), and with
+  `--allow-tracing`, `Tracing` (trace metadata includes Chromium's command line: user name,
+  the temp profile path and the loopback proxy port). The guarantees are about the server: no local files read or written, no network
   access around the proxy, no DevTools, extension or process control.
 - A future Chromium could add a dangerous method to an allowed domain; review the allowlist
   when upgrading Chromium.

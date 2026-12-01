@@ -7,7 +7,7 @@
  */
 import type { RefInfo } from '../snapshot/types.js';
 import type { AuditEntry } from './audit.js';
-import { matchesAnyOrigin, originOf } from './origin.js';
+import { exactOrigin, matchesAnyOrigin, originOf } from './origin.js';
 
 export type ActionKind =
   | 'goto'
@@ -124,13 +124,23 @@ export interface ConfirmationSummary {
  * elicitation; live view wires it to a dialog; batch jobs use `autoDeny`, unattended replays
  * of known flows use `approveWithin`.
  */
-export type ConfirmHandler = (action: GateAction, reason: string, summary: ConfirmationSummary) => boolean | Promise<boolean>;
+export type ConfirmHandler = (action: GateAction, reason: string, summary: ConfirmationSummary) => ConfirmAnswer | Promise<ConfirmAnswer>;
+
+/**
+ * A ConfirmHandler's answer. `true`: a person approved. `'auto'`: approved by a rule without
+ * asking anyone (`approveWithin`, a continuation of an earlier approval): the action runs, but
+ * unlike a person's approval it never pre-approves the requests the action then causes (each
+ * of those is checked, and if needed confirmed, on its own). Anything else: rejected.
+ */
+export type ConfirmAnswer = boolean | 'auto';
 
 export interface ApproveWithinOptions {
   /**
-   * Origins the pre-approval covers (origin patterns: `https://app.example.com`,
-   * `*.example.com`, `http://localhost:3000`). An action is approved only if the page it
-   * happens on AND its destination (form action, link, request URL) are all inside them.
+   * Origins the pre-approval covers: `https://app.example.com`, `https://*.example.com`,
+   * `http://localhost:3000`. Each is exact: scheme, host and port must all match (a missing
+   * port is the scheme's default; a missing scheme means https). An action is approved only
+   * if the page it happens on AND its destination (form action, link, request URL) are all
+   * inside them.
    */
   origins: string[];
   /** Action kinds covered. Default: every kind except `upload`, `download` and `clipboard`. */
@@ -162,7 +172,11 @@ const NOT_BY_DEFAULT: ReadonlySet<ActionKind> = new Set<ActionKind>(['upload', '
  *   const policy = new Policy({ confirm: approveWithin({ origins: ['https://app.example.com'] }) });
  */
 export function approveWithin(opts: ApproveWithinOptions): ConfirmHandler {
-  const origins = opts.origins.map((o) => o.trim()).filter(Boolean);
+  // Exact origins: `app.example.com` must not widen to http:// or another port.
+  const origins = opts.origins
+    .map((o) => o.trim())
+    .filter(Boolean)
+    .map((o) => exactOrigin(o).origin);
   if (!origins.length) throw new Error('approveWithin: at least one origin is required');
   const rules = new Set(opts.rules ?? ['gate', 'rule-of-two']);
   const kinds = opts.kinds ? new Set(opts.kinds) : undefined;
@@ -186,7 +200,7 @@ export function approveWithin(opts: ApproveWithinOptions): ConfirmHandler {
       rules: ['pre-approved', ...summary.rules],
       reason: `pre-approved within ${origins.join(', ')}: ${summary.reasons.join('; ')}`,
     });
-    return true;
+    return 'auto';
   };
 }
 

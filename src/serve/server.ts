@@ -32,7 +32,7 @@ import { isIpLiteral, stripBrackets } from '../policy/ssrf.js';
 import { VERSION } from '../version.js';
 import type { CdpMessage } from './cdp-filter.js';
 import { filterCommand } from './cdp-filter.js';
-import { ChromiumProcess, pipeCall } from './chromium-process.js';
+import { ChromiumProcess, pipeCall, sweepStaleProfiles } from './chromium-process.js';
 import { startPolicyProxy } from './policy-proxy.js';
 import type { PolicyProxy, PolicyProxyEvent } from './policy-proxy.js';
 import type { WsConnection } from './ws.js';
@@ -61,6 +61,8 @@ export interface ServeOptions {
   allowOrigins?: string[];
   /** Extra Host header names accepted besides IP literals and localhost (e.g. a Docker service name). */
   allowHosts?: string[];
+  /** Forward the CDP `Tracing` domain (traces include the server's Chromium command line). Default false. */
+  allowTracing?: boolean;
   onLog?: (line: string) => void;
 }
 
@@ -117,6 +119,9 @@ export async function startServe(opts: ServeOptions = {}): Promise<ServeHandle> 
   }
   if (opts.token !== undefined && opts.token.length < 16) throw new Error('token must be at least 16 characters');
   const policy = opts.policy instanceof Policy ? opts.policy : new Policy(opts.policy ?? {});
+  // Profiles a killed server left behind hold cookies and history of past sessions: remove them.
+  const swept = sweepStaleProfiles();
+  if (swept.length) log(`removed ${swept.length} stale session profile(s) left by an earlier und serve`);
   const maxSessions = Math.max(1, opts.maxSessions ?? 4);
   const idleTimeoutMs = opts.idleTimeoutMs ?? 5 * 60_000;
   const executablePath = opts.executablePath ?? process.env.UND_CHROMIUM_EXECUTABLE ?? chromium.executablePath();
@@ -343,7 +348,7 @@ export async function startServe(opts: ServeOptions = {}): Promise<ServeHandle> 
           ws.send(JSON.stringify({ id: m.id, error: { code: -32001, message: 'Session not found' }, sessionId: m.sessionId }));
           return;
         }
-        const r = await filterCommand(m, policy);
+        const r = await filterCommand(m, policy, { allowTracing: opts.allowTracing === true });
         if (r.action === 'reject') {
           log(`session ${s.id}: rejected ${m.method}: ${r.reason}`);
           const reply: CdpMessage = { id: m.id, error: { code: -32000, message: `und serve: ${r.reason}` } };

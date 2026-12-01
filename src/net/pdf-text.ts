@@ -9,6 +9,12 @@
  * Not covered (returns whatever text it could read, possibly none): encrypted PDFs, scanned
  * images (no text layer), fonts without a ToUnicode map that use custom glyph ids, and
  * filters other than FlateDecode. Callers treat an empty result as "no extractable text".
+ *
+ * PDF files come from the web, so every cost is bounded (a hostile file stops with
+ * `truncated` set and the text read so far): decompressed bytes per stream and per file,
+ * ToUnicode / width table entries, page-tree depth, tokens, and wall-clock time. Decoded
+ * streams are cached by object number, so pages sharing one content stream decode it once.
+ * `extractPdfTextIsolated` (pdf-worker.ts) also runs it off the main thread with a memory cap.
  */
 import zlib from 'node:zlib';
 
@@ -22,42 +28,119 @@ type Ref = { ref: number };
 const MAX_PAGES = 500;
 const MAX_TEXT = 2_000_000;
 
+/** Limits for one extraction (all generous for real documents). */
+export interface PdfLimits {
+  /** Decompressed bytes of one stream. Default 20 MB. */
+  maxStreamBytes: number;
+  /** Decompressed bytes of the whole file. Default 50 MB. */
+  maxDecodedBytes: number;
+  /** ToUnicode (bfchar / bfrange) and glyph-width entries, per file. Default 100 000 each. */
+  maxTableEntries: number;
+  /** Content-stream tokens, per file. Default 2 000 000. */
+  maxTokens: number;
+  /** Page-tree nesting depth. Default 64. */
+  maxDepth: number;
+  /** Wall-clock budget. Default 1500 ms. */
+  maxMs: number;
+}
+
+export const DEFAULT_PDF_LIMITS: Readonly<PdfLimits> = {
+  maxStreamBytes: 20 * 1024 * 1024,
+  maxDecodedBytes: 50 * 1024 * 1024,
+  maxTableEntries: 100_000,
+  maxTokens: 2_000_000,
+  maxDepth: 64,
+  maxMs: 1500,
+};
+
+/** Thrown when a budget runs out; extraction stops and returns what it read. */
+class PdfBudgetError extends Error {}
+
+/** The running cost of one extraction. */
+class Budget {
+  decoded = 0;
+  cmapEntries = 0;
+  widthEntries = 0;
+  tokens = 0;
+  reason: string | undefined;
+  readonly limits: PdfLimits;
+  private readonly deadline: number;
+  constructor(limits: PdfLimits) {
+    this.limits = limits;
+    this.deadline = Date.now() + limits.maxMs;
+  }
+  /** Note a limit that cut something short without stopping the whole extraction. */
+  note(reason: string): void {
+    this.reason ??= reason;
+  }
+  stop(reason: string): never {
+    this.note(reason);
+    throw new PdfBudgetError(reason);
+  }
+  time(): void {
+    if (Date.now() > this.deadline) this.stop(`took longer than ${this.limits.maxMs} ms`);
+  }
+}
+
 function latin1(buf: Uint8Array): string {
   return Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength).toString('latin1');
 }
 
-function inflate(data: Buffer): Buffer | undefined {
+function inflate(data: Buffer, budget: Budget): Buffer | undefined {
+  budget.time();
+  const left = budget.limits.maxDecodedBytes - budget.decoded;
+  if (left <= 0) budget.stop(`more than ${budget.limits.maxDecodedBytes} bytes of decompressed data`);
+  const max = Math.min(budget.limits.maxStreamBytes, left);
   for (const fn of [zlib.inflateSync, zlib.inflateRawSync]) {
     try {
-      return fn(data, { finishFlush: zlib.constants.Z_SYNC_FLUSH });
-    } catch {
-      /* try the next */
+      const out = fn(data, { finishFlush: zlib.constants.Z_SYNC_FLUSH, maxOutputLength: max });
+      budget.decoded += out.length;
+      return out;
+    } catch (err) {
+      // Output over the limit (a decompression bomb, or one huge stream): never retried raw.
+      if ((err as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE' || err instanceof RangeError) {
+        if (max === left) budget.stop(`more than ${budget.limits.maxDecodedBytes} bytes of decompressed data`);
+        budget.note(`a stream decompresses to more than ${max} bytes (skipped)`);
+        budget.decoded += max;
+        return undefined;
+      }
+      /* not zlib: try raw deflate */
     }
   }
   return undefined;
 }
 
 /** Decode a stream's data according to its /Filter (FlateDecode only). Undefined if unsupported. */
-function decodeStream(dict: string, data: Buffer): Buffer | undefined {
+function decodeStream(dict: string, data: Buffer, budget: Budget): Buffer | undefined {
   const f = /\/Filter\s*(\[[^\]]*\]|\/\w+)/.exec(dict)?.[1];
   if (!f) return data;
   const filters = f.match(/\/\w+/g) ?? [];
   let out: Buffer | undefined = data;
   for (const name of filters) {
     if (!out) return undefined;
-    if (name === '/FlateDecode' || name === '/Fl') out = inflate(out);
+    if (name === '/FlateDecode' || name === '/Fl') out = inflate(out, budget);
     else return undefined;
   }
   return out;
 }
 
+/** Decoded stream data of object `num`, decoded once per extraction. */
+function decodedObject(objs: Map<number, PdfObject>, num: number, budget: Budget, cache: Map<number, Buffer | undefined>): Buffer | undefined {
+  if (cache.has(num)) return cache.get(num);
+  const o = objs.get(num);
+  const d = o?.stream ? decodeStream(o.body, o.stream, budget) : undefined;
+  cache.set(num, d);
+  return d;
+}
+
 /** Parse the objects of a PDF file (including those inside object streams). */
-function parseObjects(bytes: Buffer): Map<number, PdfObject> {
+function parseObjects(bytes: Buffer, budget: Budget): Map<number, PdfObject> {
   const text = bytes.toString('latin1');
   const objs = new Map<number, PdfObject>();
   const re = /(\d+)\s+(\d+)\s+obj\b/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
+    if ((objs.size & 1023) === 0) budget.time();
     const num = Number(m[1]);
     const start = m.index + m[0].length;
     const end = text.indexOf('endobj', start);
@@ -81,7 +164,8 @@ function parseObjects(bytes: Buffer): Map<number, PdfObject> {
   // Object streams: /Type /ObjStm /N n /First f; header "num offset" pairs.
   for (const o of [...objs.values()]) {
     if (!o.stream || !/\/Type\s*\/ObjStm/.test(o.body)) continue;
-    const data = decodeStream(o.body, o.stream);
+    budget.time();
+    const data = decodeStream(o.body, o.stream, budget);
     if (!data) continue;
     const n = Number(/\/N\s+(\d+)/.exec(o.body)?.[1] ?? 0);
     const first = Number(/\/First\s+(\d+)/.exec(o.body)?.[1] ?? 0);
@@ -151,8 +235,17 @@ function hexToUnicode(hex: string): string {
   return out;
 }
 
-function parseCMap(s: string): CMap {
+function parseCMap(s: string, budget: Budget): CMap {
   const map = new Map<number, string>();
+  const room = () => {
+    if (budget.cmapEntries < budget.limits.maxTableEntries) return true;
+    budget.note(`more than ${budget.limits.maxTableEntries} ToUnicode entries (rest ignored)`);
+    return false;
+  };
+  const put = (code: number, v: string) => {
+    budget.cmapEntries++;
+    map.set(code, v.length > 32 ? v.slice(0, 32) : v);
+  };
   let bytes = 0;
   for (const block of s.matchAll(/begincodespacerange([\s\S]*?)endcodespacerange/g)) {
     const h = /<([0-9a-fA-F]+)>/.exec(block[1]!);
@@ -160,24 +253,27 @@ function parseCMap(s: string): CMap {
   }
   for (const block of s.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
     for (const p of block[1]!.matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]*)>/g)) {
-      map.set(parseInt(p[1]!, 16), hexToUnicode(p[2]!));
+      if (!room()) break;
+      put(parseInt(p[1]!, 16), hexToUnicode(p[2]!.slice(0, 128)));
       if (!bytes) bytes = Math.ceil(p[1]!.length / 2);
     }
   }
   for (const block of s.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
     for (const p of block[1]!.matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(<[0-9a-fA-F]*>|\[[^\]]*\])/g)) {
+      budget.time();
+      if (!room()) break;
       const lo = parseInt(p[1]!, 16);
       const hi = Math.min(parseInt(p[2]!, 16), lo + 0xffff);
       if (!bytes) bytes = Math.ceil(p[1]!.length / 2);
       const dst = p[3]!;
       if (dst.startsWith('[')) {
         const items = [...dst.matchAll(/<([0-9a-fA-F]*)>/g)].map((x) => hexToUnicode(x[1]!));
-        for (let c = lo; c <= hi && c - lo < items.length; c++) map.set(c, items[c - lo]!);
+        for (let c = lo; c <= hi && c - lo < items.length && room(); c++) put(c, items[c - lo]!);
       } else {
-        const base = dst.slice(1, -1);
-        const head = base.slice(0, -4);
+        const base = dst.slice(1, -1).slice(-128);
+        const head = hexToUnicode(base.slice(0, -4));
         const last = parseInt(base.slice(-4) || '0', 16);
-        for (let c = lo; c <= hi; c++) map.set(c, hexToUnicode(head) + String.fromCharCode(last + (c - lo)));
+        for (let c = lo; c <= hi && room(); c++) put(c, head + String.fromCharCode(last + (c - lo)));
       }
     }
   }
@@ -188,7 +284,7 @@ function parseCMap(s: string): CMap {
 
 type Token = { t: 'str'; v: Buffer } | { t: 'num'; v: number } | { t: 'name'; v: string } | { t: 'op'; v: string } | { t: 'arr'; v: Token[] };
 
-function tokenize(s: Buffer): Token[] {
+function tokenize(s: Buffer, budget: Budget): Token[] {
   const out: Token[] = [];
   const stack: Token[][] = [];
   let cur = out;
@@ -196,7 +292,16 @@ function tokenize(s: Buffer): Token[] {
   let i = 0;
   const isWs = (c: number) => c === 0x20 || c === 0x0a || c === 0x0d || c === 0x09 || c === 0x0c || c === 0x00;
   const isDelim = (c: number) => c === 0x28 || c === 0x29 || c === 0x3c || c === 0x3e || c === 0x5b || c === 0x5d || c === 0x7b || c === 0x7d || c === 0x2f || c === 0x25;
+  let count = 0;
   while (i < n) {
+    if ((++count & 0xffff) === 0) {
+      budget.time();
+      budget.tokens += 0x10000;
+      if (budget.tokens > budget.limits.maxTokens) {
+        budget.note(`more than ${budget.limits.maxTokens} content tokens`);
+        break;
+      }
+    }
     const c = s[i]!;
     if (isWs(c)) {
       i++;
@@ -319,9 +424,16 @@ function decodeCodes(list: number[], font: FontInfo): string {
   return list.map((c) => font.cmap!.map.get(c) ?? (one ? String.fromCharCode(c) : '')).join('');
 }
 
-function pageText(content: Buffer, fonts: Map<string, FontInfo>): string {
-  const tokens = tokenize(content);
+function pageText(content: Buffer, fonts: Map<string, FontInfo>, budget: Budget): string {
+  const tokens = tokenize(content, budget);
   let out = '';
+  // Whether the text so far ends with whitespace (a regex on the growing string is quadratic).
+  let ws = true;
+  const append = (t: string) => {
+    if (!t) return;
+    out += t;
+    ws = /\s/.test(t[t.length - 1]!);
+  };
   let font = NO_FONT;
   let size = 10;
   // Text line start and current pen position (text space, ignoring Tc/Tw/Tz).
@@ -334,24 +446,26 @@ function pageText(content: Buffer, fonts: Map<string, FontInfo>): string {
   let started = false;
   const operands: Token[] = [];
   const newline = () => {
-    if (out && !out.endsWith('\n')) out += '\n';
+    if (out && !out.endsWith('\n')) append('\n');
   };
   const moveTo = (nx: number, ny: number) => {
     if (started && Math.abs(ny - penY) > Math.max(1, size * 0.3)) newline();
-    else if (started && nx - penX > size * 0.15 && out && !/\s$/.test(out)) out += ' ';
+    else if (started && nx - penX > size * 0.15 && out && !ws) append(' ');
     lineX = nx;
     lineY = ny;
     x = nx;
   };
   const show = (b: Buffer) => {
     const list = codes(b, font);
-    out += decodeCodes(list, font);
+    append(decodeCodes(list, font));
     for (const c of list) x += ((font.widths.get(c) ?? font.defaultWidth) / 1000) * size;
     penX = x;
     penY = lineY;
     started = true;
   };
+  let ops = 0;
   for (const tok of tokens) {
+    if ((++ops & 0x3fff) === 0) budget.time();
     if (tok.t !== 'op') {
       operands.push(tok);
       if (operands.length > 64) operands.shift();
@@ -403,7 +517,7 @@ function pageText(content: Buffer, fonts: Map<string, FontInfo>): string {
           else if (el.t === 'num') {
             x -= (el.v / 1000) * size;
             penX = x;
-            if (el.v < -200 && out && !/\s$/.test(out)) out += ' ';
+            if (el.v < -200 && out && !ws) append(' ');
           }
         }
         break;
@@ -416,17 +530,19 @@ function pageText(content: Buffer, fonts: Map<string, FontInfo>): string {
 }
 
 /** `/Widths [..]` with `/FirstChar` (simple fonts) or `/W [..]` of the descendant CIDFont. */
-function fontWidths(objs: Map<number, PdfObject>, body: string): { widths: Map<number, number>; dflt?: number } {
+function fontWidths(objs: Map<number, PdfObject>, body: string, budget: Budget): { widths: Map<number, number>; dflt?: number } {
   const widths = new Map<number, number>();
+  const room = () => {
+    if (budget.widthEntries++ < budget.limits.maxTableEntries) return true;
+    budget.note(`more than ${budget.limits.maxTableEntries} glyph widths (rest ignored)`);
+    return false;
+  };
   const arrOf = (v: Ref | string | undefined) => (typeof v === 'string' ? v : v ? objs.get(v.ref)?.body : undefined);
   const simple = arrOf(dictValue(body, 'Widths'));
   if (simple) {
     const first = Number(dictValue(body, 'FirstChar') ?? 0);
-    simple
-      .replace(/[[\]]/g, ' ')
-      .trim()
-      .split(/\s+/)
-      .forEach((w, i) => widths.set(first + i, Number(w)));
+    const list = simple.replace(/[[\]]/g, ' ').trim().split(/\s+/);
+    for (let i = 0; i < list.length && room(); i++) widths.set(first + i, Number(list[i]));
     return { widths };
   }
   const desc = dictValue(body, 'DescendantFonts');
@@ -460,57 +576,86 @@ function fontWidths(objs: Map<number, PdfObject>, body: string): { widths: Map<n
     if (toks[i + 1] === '[') {
       let j = i + 2;
       let k = 0;
-      while (j < toks.length && toks[j] !== ']') widths.set(c + k++, Number(toks[j++]));
+      while (j < toks.length && toks[j] !== ']') {
+        if (room()) widths.set(c + k, Number(toks[j]));
+        k++;
+        j++;
+      }
       i = j + 1;
     } else if (i + 2 < toks.length) {
       const hi = Number(toks[i + 1]);
       const wv = Number(toks[i + 2]);
-      for (let cc = c; cc <= hi && cc - c < 65536; cc++) widths.set(cc, wv);
+      for (let cc = c; cc <= hi && cc - c < 65536 && room(); cc++) widths.set(cc, wv);
       i += 3;
     } else break;
+    if (budget.widthEntries > budget.limits.maxTableEntries) break;
   }
   return { widths, dflt: typeof dw === 'string' ? Number(dw) : 1000 };
 }
 
 /** Fonts of a page: resource name -> decoding info. */
-function pageFonts(objs: Map<number, PdfObject>, resources: string | undefined, cache: Map<number, CMap | undefined>): Map<string, FontInfo> {
+function pageFonts(
+  objs: Map<number, PdfObject>,
+  resources: string | undefined,
+  cache: Map<number, CMap | undefined>,
+  fontCache: Map<number, FontInfo>,
+  budget: Budget,
+  streams: Map<number, Buffer | undefined>,
+): Map<string, FontInfo> {
   const fonts = new Map<string, FontInfo>();
   const fontDict = resources ? resolveDict(objs, dictValue(resources, 'Font')) : undefined;
   if (!fontDict) return fonts;
   for (const m of fontDict.matchAll(/\/([^\s/<>[\]()]+)\s+(\d+)\s+\d+\s+R/g)) {
-    const body = objs.get(Number(m[2]))?.body ?? '';
+    budget.time();
+    const fontNum = Number(m[2]);
+    const known = fontCache.get(fontNum);
+    if (known) {
+      fonts.set(m[1]!, known);
+      continue;
+    }
+    const body = objs.get(fontNum)?.body ?? '';
     const composite = /\/Subtype\s*\/Type0\b/.test(body);
-    const { widths, dflt } = fontWidths(objs, body);
+    const { widths, dflt } = fontWidths(objs, body, budget);
     const info: FontInfo = { widths, defaultWidth: dflt ?? (composite ? 1000 : 500), bytes: composite ? 2 : 1 };
     const tu = dictValue(body, 'ToUnicode');
     if (tu && typeof tu !== 'string') {
       if (!cache.has(tu.ref)) {
-        const o = objs.get(tu.ref);
-        const data = o?.stream ? decodeStream(o.body, o.stream) : undefined;
-        cache.set(tu.ref, data ? parseCMap(data.toString('latin1')) : undefined);
+        const data = decodedObject(objs, tu.ref, budget, streams);
+        cache.set(tu.ref, data ? parseCMap(data.toString('latin1'), budget) : undefined);
       }
       const cmap = cache.get(tu.ref);
       if (cmap) info.cmap = composite && cmap.bytes < 2 ? { ...cmap, bytes: 2 } : cmap;
     }
     fonts.set(m[1]!, info);
+    fontCache.set(fontNum, info);
   }
   return fonts;
 }
 
 /** Page objects in document order (Root -> Pages tree), falling back to file order. */
-function pages(objs: Map<number, PdfObject>, trailerRoot: number | undefined): number[] {
+function pages(objs: Map<number, PdfObject>, trailerRoot: number | undefined, budget: Budget): number[] {
   const out: number[] = [];
   const seen = new Set<number>();
-  const walk = (num: number) => {
-    if (seen.has(num) || out.length >= MAX_PAGES) return;
-    seen.add(num);
-    const o = objs.get(num);
-    if (!o) return;
-    if (/\/Type\s*\/Pages\b/.test(o.body)) {
-      const kids = dictValue(o.body, 'Kids');
-      const list = typeof kids === 'string' ? refsIn(kids) : kids ? refsIn(objs.get(kids.ref)?.body ?? '') : [];
-      for (const k of list) walk(k);
-    } else if (/\/Type\s*\/Page\b/.test(o.body)) out.push(num);
+  // Iterative depth-first walk (document order) with a depth limit: no recursion to overflow.
+  const walk = (start: number) => {
+    const stack: { num: number; depth: number }[] = [{ num: start, depth: 0 }];
+    while (stack.length && out.length < MAX_PAGES) {
+      const { num, depth } = stack.pop()!;
+      if (seen.has(num)) continue;
+      seen.add(num);
+      if ((seen.size & 1023) === 0) budget.time();
+      const o = objs.get(num);
+      if (!o) continue;
+      if (/\/Type\s*\/Pages\b/.test(o.body)) {
+        if (depth >= budget.limits.maxDepth) {
+          budget.note(`page tree nested more than ${budget.limits.maxDepth} levels deep`);
+          continue;
+        }
+        const kids = dictValue(o.body, 'Kids');
+        const list = typeof kids === 'string' ? refsIn(kids) : kids ? refsIn(objs.get(kids.ref)?.body ?? '') : [];
+        for (let i = list.length - 1; i >= 0; i--) stack.push({ num: list[i]!, depth: depth + 1 });
+      } else if (/\/Type\s*\/Page\b/.test(o.body)) out.push(num);
+    }
   };
   const catalog = trailerRoot ?? [...objs.entries()].find(([, o]) => /\/Type\s*\/Catalog\b/.test(o.body))?.[0];
   const root = catalog !== undefined ? dictValue(objs.get(catalog)?.body ?? '', 'Pages') : undefined;
@@ -540,6 +685,19 @@ export interface PdfText {
   pages: string[];
   /** The file is encrypted (no text is extracted). */
   encrypted: boolean;
+  /** Set when a limit cut the extraction short: why (the text read so far is in `pages`). */
+  truncated?: string;
+}
+
+/** The note shown to readers when `truncated` is set. */
+export function truncationNote(reason: string): string {
+  return `[PDF too complex or too large: text truncated (${reason})]`;
+}
+
+/** Remove control characters (C0 except tab, DEL, C1) from one line: PDF text and titles reach terminals and models. */
+function stripControls(s: string): string {
+  // eslint-disable-next-line no-control-regex -- stripping control characters is the point
+  return s.replace(/[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/g, '');
 }
 
 /** Does this look like a PDF file? */
@@ -548,23 +706,40 @@ export function isPdf(bytes: Uint8Array): boolean {
 }
 
 /** Extract text from PDF bytes (best effort; see the module doc). */
-export function extractPdfText(input: Uint8Array): PdfText {
+export function extractPdfText(input: Uint8Array, limits: Partial<PdfLimits> = {}): PdfText {
+  const budget = new Budget({ ...DEFAULT_PDF_LIMITS, ...limits });
+  const result: PdfText = { pages: [], encrypted: false };
+  try {
+    extractInto(input, budget, result);
+  } catch (err) {
+    if (!(err instanceof PdfBudgetError)) throw err;
+  }
+  if (budget.reason) result.truncated = budget.reason;
+  return result;
+}
+
+function extractInto(input: Uint8Array, budget: Budget, result: PdfText): void {
   const bytes = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
   const tail = bytes.subarray(Math.max(0, bytes.length - 4096)).toString('latin1');
-  const objs = parseObjects(bytes);
+  const objs = parseObjects(bytes, budget);
   const xrefDicts = [...objs.values()].filter((o) => /\/Type\s*\/XRef\b/.test(o.body)).map((o) => o.body);
   const trailer = [tail, ...xrefDicts].find((t) => /\/Root\s+\d+\s+\d+\s+R/.test(t)) ?? '';
-  if (/\/Encrypt\b/.test(trailer)) return { pages: [], encrypted: true };
+  if (/\/Encrypt\b/.test(trailer)) {
+    result.encrypted = true;
+    return;
+  }
   const rootRef = dictValue(trailer, 'Root');
-  const result: PdfText = { pages: [], encrypted: false };
   const info = resolveDict(objs, dictValue(trailer, 'Info'));
   const title = info ? /\/Title\s*\(((?:\\.|[^\\)])*)\)/.exec(info)?.[1] : undefined;
-  if (title) result.title = title.replace(/\\(.)/g, '$1').trim() || undefined;
+  if (title) result.title = stripControls(title.replace(/\\(.)/g, '$1').replace(/\s+/g, ' ')).trim() || undefined;
   const cmaps = new Map<number, CMap | undefined>();
+  const fontCache = new Map<number, FontInfo>();
+  const decoded = new Map<number, Buffer | undefined>();
   let total = 0;
-  for (const p of pages(objs, rootRef && typeof rootRef !== 'string' ? rootRef.ref : undefined)) {
+  for (const p of pages(objs, rootRef && typeof rootRef !== 'string' ? rootRef.ref : undefined, budget)) {
+    budget.time();
     const body = objs.get(p)!.body;
-    const fonts = pageFonts(objs, inherited(objs, p, 'Resources'), cmaps);
+    const fonts = pageFonts(objs, inherited(objs, p, 'Resources'), cmaps, fontCache, budget, decoded);
     const contents = dictValue(body, 'Contents');
     const refs = contents === undefined ? [] : typeof contents === 'string' ? refsIn(contents) : [contents.ref];
     // /Contents may point at an array object.
@@ -573,15 +748,21 @@ export function extractPdfText(input: Uint8Array): PdfText {
       return o && !o.stream && /^\s*\[/.test(o.body) ? refsIn(o.body) : [r];
     });
     const parts: Buffer[] = [];
-    for (const r of streams) {
-      const o = objs.get(r);
-      const d = o?.stream ? decodeStream(o.body, o.stream) : undefined;
-      if (d) parts.push(d, Buffer.from('\n'));
+    let size = 0;
+    for (const r of new Set(streams)) {
+      const d = decodedObject(objs, r, budget, decoded);
+      if (d) {
+        parts.push(d, Buffer.from('\n'));
+        size += d.length;
+      }
+      if (size > budget.limits.maxStreamBytes) break;
     }
-    const text = parts.length ? pageText(Buffer.concat(parts), fonts) : '';
+    const text = parts.length ? pageText(Buffer.concat(parts), fonts, budget) : '';
     const clean = text
-      // eslint-disable-next-line no-control-regex -- stripping control characters is the point
-      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
+      .map(stripControls)
+      .join('\n')
       .replace(/[ \t]+\n/g, '\n')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
@@ -589,5 +770,4 @@ export function extractPdfText(input: Uint8Array): PdfText {
     total += clean.length;
     if (total > MAX_TEXT) break;
   }
-  return result;
 }

@@ -3,9 +3,9 @@
  * reporting and actionable error messages.
  */
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { ConfirmationRequiredError, EngineCapabilityError, EngineUnavailableError, NavigationError, PolicyViolationError, StaleRefError, UndError } from '../errors.js';
+import { ActionError, ConfirmationRequiredError, EngineCapabilityError, EvaluationError, EngineUnavailableError, NavigationError, PolicyViolationError, StaleRefError, UndError } from '../errors.js';
 import { redact } from '../policy/redact.js';
-import { UNTRUSTED_TAG, wrapUntrusted } from '../policy/untrusted.js';
+import { sanitizeForTerminal, UNTRUSTED_TAG, wrapUntrusted } from '../policy/untrusted.js';
 import type { Tab } from './controller.js';
 import { ToolError } from './controller.js';
 
@@ -68,7 +68,8 @@ export class Result {
   }
 
   build(): CallToolResult {
-    const text = this.parts.join('\n') + (this.pageText ? `\n${REMINDER}` : '');
+    // Clients render this text (often in a terminal): no control characters but newline and tab.
+    const text = sanitizeForTerminal(this.parts.join('\n') + (this.pageText ? `\n${REMINDER}` : ''));
     const content: CallToolResult['content'] = [{ type: 'text', text }, ...this.extra];
     return this.isError ? { content, isError: true } : { content };
   }
@@ -126,6 +127,9 @@ export function reportError(r: Result, err: unknown, ctx: ErrorContext = {}): Re
   return r.line('Error (the details below may quote page-derived text):').pageRaw(text);
 }
 
+const ACTION_TIMEOUT_HINT = 'The element may be hidden, disabled, covered by an overlay or still loading. Take a new snapshot; scroll it into view, close dialogs, or wait with browser_wait_for.';
+const SELECT_MISMATCH = /not an? (HTMLInputElement|<input>|<select>|element)|Element is not/i;
+const SELECT_HINT = "Check the ref's role in the snapshot (e.g. use browser_select_option for <select>, browser_click for custom dropdowns).";
 const NAV_TIMEOUT_HINT = 'The page did not finish loading in time. Try again, try a lighter page, or ask the operator to raise --timeout.';
 
 /** Turn any thrown error into an actionable message (no page HTML, no stack). */
@@ -153,16 +157,19 @@ export function describeError(err: unknown, ctx: ErrorContext = {}): string {
     return `Navigation failed: ${sentence(firstLine(msg))}.${timedOut ? ` ${NAV_TIMEOUT_HINT}` : ''}`;
   }
   if (err instanceof ConfirmationRequiredError) return `This action needs human confirmation (${err.reason}).`;
+  // Engine failures wrapped by UndPage (ACTION_TIMEOUT / ACTION_FAILED, the original in `cause`):
+  // same hints as for the raw Playwright errors they wrap.
+  if (err instanceof ActionError && !(err instanceof EvaluationError)) {
+    if (err.code === 'ACTION_TIMEOUT') return `Timed out: ${sentence(firstLine(msg, 200))}. ${ACTION_TIMEOUT_HINT}`;
+    if (SELECT_MISMATCH.test(msg)) return `${sentence(firstLine(msg, 200))}. ${SELECT_HINT}`;
+    return `${err.code}: ${sentence(firstLine(msg))}.`;
+  }
   if (err instanceof UndError) {
     if (err.code === 'NO_PAGE') return 'No page is open. Call browser_navigate with a URL first.';
     if (err.code === 'NO_DIALOG') return 'No JavaScript dialog is open on this page.';
     return `${err.code}: ${sentence(firstLine(msg))}.`;
   }
-  if (timedOut) {
-    return `Timed out: ${sentence(firstLine(msg, 200))}. The element may be hidden, disabled, covered by an overlay or still loading. Take a new snapshot; scroll it into view, close dialogs, or wait with browser_wait_for.`;
-  }
-  if (/not an? (HTMLInputElement|<input>|<select>|element)|Element is not/i.test(msg)) {
-    return `${sentence(firstLine(msg, 200))}. Check the ref's role in the snapshot (e.g. use browser_select_option for <select>, browser_click for custom dropdowns).`;
-  }
+  if (timedOut) return `Timed out: ${sentence(firstLine(msg, 200))}. ${ACTION_TIMEOUT_HINT}`;
+  if (SELECT_MISMATCH.test(msg)) return `${sentence(firstLine(msg, 200))}. ${SELECT_HINT}`;
   return firstLine(msg);
 }
