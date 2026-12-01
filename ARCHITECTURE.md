@@ -53,7 +53,8 @@ flowchart TB
 
 | Path | Responsibility |
 |---|---|
-| `src/index.ts` | Public exports of the core (`und-agentic-browser`). `src/mcp/index.ts`, `src/serve/index.ts` and `src/identity/index.ts` are separate entry points, so library users do not load the MCP SDK. |
+| `src/index.ts` | `und-agentic-browser`: the documented, stable surface (browser and pages, the safety layer, errors, live view, record / replay). |
+| `src/advanced.ts` | `und-agentic-browser/advanced`: a superset with the building blocks (engine classes and factories, `registerEngine`, the router, the snapshot agent, the network layer, taint internals). May change between minor versions. `/identity`, `/serve` and `/mcp` are separate entry points, so library users do not load the MCP SDK. |
 | `src/browser.ts` | `createBrowser`, `UndBrowser`, `UndPage`: routing, escalation, cookie / storage / ref carry-over between engines, read-tier handling, gate and audit wiring, page events and hooks used by the live view and recorder, hand-off. |
 | `src/router.ts` | `Router` (engine order, initial choice, next engine), `assessRender` (render-quality heuristics), `gapReasons`, `RouterMemory` (per-route cache with decay and strikes), per-engine stats. |
 | `src/engines/types.ts` | **Contract**: `Engine`, `Session`, `EngineFactory`, capabilities, gaps, options, cookies, storage state. |
@@ -69,12 +70,13 @@ flowchart TB
 | `src/snapshot/types.ts` | **Contract**: `SnapshotOptions`, `RawNode`, `RawSnapshot`, `Snapshot`, `RefInfo`, `LinkInfo`, `PageSignals`. |
 | `src/snapshot/tokens.ts` | `estimateTokens` (characters / 4, labelled `~`). |
 | `src/policy/policy.ts` | `Policy`: URL checks, SSRF, allowlists, task scope, `authorize` (actions), `authorizeRequest` (network requests), confirmation summaries, pre-approvals, audit. |
-| `src/policy/gate.ts` | **Contract**: `Gate`, `GateAction`, `GateVerdict`, `ConfirmHandler`, `ConfirmationSummary`; `sensitiveActionGate` (default), `allowAllGate`, `composeGates`, `autoDeny`, `allowAll`. |
+| `src/policy/gate.ts` | **Contract**: `Gate`, `GateAction`, `GateVerdict`, `ConfirmHandler`, `ConfirmationSummary`; `sensitiveActionGate` (default), `allowAllGate`, `composeGates`; confirm handlers `autoDeny`, `allowAll`, `approveWithin({ origins })` (pre-approves actions that stay on given origins; used by `und replay --approve-origin`). |
 | `src/policy/risk.ts`, `src/policy/taint.ts` | `SafetyState`: Rule of Two (untrusted input, sensitive access, external action), taint tracking of page-derived data and its encodings. |
 | `src/policy/secrets.ts` | `SecretVault` (`secret:name` values, origin binding, `UND_SECRETS_FILE`, `UND_SECRET_<NAME>`), scrubbing. |
 | `src/policy/audit.ts` | `AuditSink`, `JsonlAuditLog` (hash chain, HMAC with `UND_AUDIT_KEY`), `MemoryAuditLog`, verification, entry redaction. |
 | `src/policy/redact.ts`, `src/policy/untrusted.ts`, `src/policy/origin.ts`, `src/policy/ssrf.ts` | Card / OTP redaction; envelope markers and injection heuristics; origin patterns; IP classification. |
 | `src/net/http.ts` | `safeFetch`: policy-checked hops, connect-time IP check, size cap, charset decoding, cookies, request signing. |
+| `src/net/pdf-text.ts` | Best-effort text extraction from PDF responses (`und fetch` on a PDF URL), no dependencies beyond `node:zlib`. |
 | `src/net/pinning-proxy.ts` | Per-context loopback proxy for launched Chromium: resolves once with the policy resolver, checks every address, connects to exactly those. |
 | `src/net/robots.ts`, `src/net/rate-limit.ts` | RFC 9309 robots.txt with per-origin cache; per-host scheduler (interval, concurrency, `Retry-After`). |
 | `src/net/browser-env.ts` | Scrubbed environment for every browser process (no und secrets or API credentials). |
@@ -83,9 +85,9 @@ flowchart TB
 | `src/record/*` | `Recorder` (flows from page events and human input), `replayFlow` (locator fallback and fuzzy self-healing), `exportPlaywright`, flow schema and variables. |
 | `src/serve/*` | `und serve`: `server.ts` (HTTP / WebSocket, token, Host / Origin checks, sessions), `cdp-filter.ts` (deny-by-default CDP allowlist), `watchdog.ts` (closes pages that reach forbidden schemes), `policy-proxy.ts`, `chromium-process.ts`, `ws.ts`. |
 | `src/identity/*` | Honest User-Agent, Web Bot Auth keys (Ed25519 JWK), RFC 9421 signer, which requests get signed. |
-| `src/cli/*` | `und` CLI: `run.ts` (fetch, scrape, engines, doctor, dispatch), `commands/*` (mcp, serve, live, record, replay, audit, identity), `safety-flags.ts`. |
+| `src/cli/*` | `und` CLI: `run.ts` (dispatch, help, exit codes), `commands/*` (fetch / scrape, doctor, mcp, serve, live, record, replay, audit, identity), `common.ts` and `safety-flags.ts` (shared flags and aliases). `src/suggest.ts` adds "did you mean" hints. |
 | `src/bench-adapter.ts` | `snapshot(url)` adapter for the separate `bench/` harness (`UND_BENCH_ENGINE`, `UND_BENCH_MODE`). |
-| `src/config.ts`, `src/version.ts`, `src/errors.ts` | Environment config and cache paths, identity strings, error classes. |
+| `src/config.ts`, `src/version.ts`, `src/errors.ts` | Environment config and cache paths, identity strings, error classes (`UndError` with a `code`; `PolicyViolationError`, `ConfirmationRequiredError`, `NavigationError` / `NetworkError`, `ActionError` / `EvaluationError`, `StaleRefError`, `EngineCapabilityError`, `RobotsDisallowedError`, ...). |
 
 ## Contracts
 
@@ -225,7 +227,7 @@ await page.fill('e5', 'secret:app-password');              // vault value, never
 await page.click('e7');
 const changes = await page.snapshot({ mode: 'diff' });
 page.lastDecision;   // RouterDecision: engine, initial, reason, attempts[], escalations, fromMemory
-await browser.close();
+await browser.close(); // required: engines run child processes that keep Node alive
 ```
 
 `UndPage` also has `markdown`, `links`, `text`, `content`, `evaluate`, `evaluateOn`, `type`, `press`, `select`, `scroll`, `hover`, `upload`, `screenshot`, `pdf`, `cookies`, `setCookies`, `storageState`, `goHistory(-1 | 1)`, `prepareToAct(reason)`, `useEngine(name)`, `can(capability)`, `handoff(reason)`, `safetyStatus()`, `events` and `onBeforeAction(hook)`. `newPage({ contextGroup })` makes pages share one browser context per engine (tabs). `storageState` (cookies and localStorage) is restored on the first session and carried across engine switches.
@@ -302,7 +304,7 @@ Explicit options and flags always win over the environment.
 | `UND_VAR_<NAME>` | `--var` (replay) | Flow variables for `und replay` |
 | `UND_HANDOFF_DONE` | | In exported Playwright specs: `1` runs steps that needed a human (otherwise skipped) |
 | `UND_BENCH_ENGINE`, `UND_BENCH_MODE` | | Engine and snapshot mode for `src/bench-adapter.ts` |
-| `UND_HEALTHCHECK_URL` | | Docker health check target (default `und serve`'s `/healthz`) |
+| `UND_HEALTHCHECK_URL` | | Docker health check override (default: `/healthz` for `und serve`, `/mcp` for `und mcp --http`, nothing for one-shot commands) |
 
 Read from the platform: `LOCALAPPDATA`, `APPDATA`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME` (default directories), `PATH` / `PATHEXT` (binary lookup).
 
@@ -312,5 +314,5 @@ Read from the platform: `LOCALAPPDATA`, `APPDATA`, `XDG_CACHE_HOME`, `XDG_CONFIG
 2. Implement navigation and actions. Throw `EngineCapabilityError` for anything you cannot do; don't fake it. Declare known gaps in `EngineFactory.gaps` so the router escalates instead of failing.
 3. Enforce the policy: call `policy.assertUrl` before navigating and check every request your engine makes (redirect hops included) with `policy.checkUrl` / `authorizeRequest`. Never bypass `Policy`. Launch processes with the scrubbed environment from `src/net/browser-env.ts` and never add stealth flags.
 4. Call `onNavigated()` after each navigation (resets diff history). Override `collectRaw` if you have frames to stitch in (see the chromium and lite engines).
-5. Write an `EngineFactory` with an honest `detect()` and a `cost` that places it in the escalation chain, and `registerEngine(factory)`.
+5. Write an `EngineFactory` with an honest `detect()` and a `cost` that places it in the escalation chain, and `registerEngine(factory)` (exported from `und-agentic-browser/advanced`).
 6. Add tests against the fixture server (`tests/server.ts`), including the safety fixtures, and run the bench with `UND_BENCH_ENGINE=<name> node bench/run.mjs --engines und`.
