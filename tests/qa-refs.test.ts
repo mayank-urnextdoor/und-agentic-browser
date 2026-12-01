@@ -7,8 +7,8 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseDocument } from '../src/engines/lite.js';
-import { buildSnapshot, createAgentState, createBrowser, LiteEngine, pageAgent, Policy } from '../src/index.js';
-import type { RawSnapshot } from '../src/index.js';
+import { buildSnapshot, createAgentState, createBrowser, LiteEngine, pageAgent, Policy } from '../src/advanced.js';
+import type { RawSnapshot } from '../src/advanced.js';
 import { hasChromium } from './helpers.js';
 import { fixture, raw } from './qa-helpers.js';
 

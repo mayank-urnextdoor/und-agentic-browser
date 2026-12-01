@@ -38,6 +38,7 @@ import type { PolicyProxy, PolicyProxyEvent } from './policy-proxy.js';
 import type { WsConnection } from './ws.js';
 import { acceptUpgrade, rejectUpgrade } from './ws.js';
 import { TargetWatchdog } from './watchdog.js';
+import type { DocumentVerdict } from './watchdog.js';
 
 export interface ServeOptions {
   /** Bind address. Default 127.0.0.1. Non-loopback addresses require `token`. */
@@ -124,7 +125,7 @@ export async function startServe(opts: ServeOptions = {}): Promise<ServeHandle> 
 
   const proxy: PolicyProxy = await startPolicyProxy(policy, {
     onEvent: (e: PolicyProxyEvent) => {
-      if (!e.allowed) log(`proxy: denied ${e.kind} ${e.target}: ${e.reason}`);
+      if (!e.allowed) log(`proxy: ${e.network ? 'unreachable' : 'denied'} ${e.kind} ${e.target}: ${e.reason}`);
     },
   });
 
@@ -141,6 +142,22 @@ export async function startServe(opts: ServeOptions = {}): Promise<ServeHandle> 
   }
   await probe.close();
   const userAgent = honestUserAgent(undefined, version.userAgent);
+
+  /*
+   * Document gate (see watchdog.ts): with a task read scope or an origin allowlist, every
+   * document request (link clicks, form posts, script navigations, redirects, iframes) is
+   * checked, not only the CDP navigation commands the filter sees. Top-level documents get
+   * the full static navigation check (scheme, blocklist, origin allowlist, read scope);
+   * iframe documents the read scope and the blocklist.
+   */
+  const gateDocuments = !!policy.scope || !!policy.options.allowedOrigins?.length;
+  const checkDocument = (url: string, topLevel: boolean): DocumentVerdict => {
+    if (topLevel) return policy.checkUrlStatic(url, 'navigation');
+    const d = policy.checkUrlStatic(url, 'request');
+    if (!d.allowed) return d;
+    if (!policy.inReadScope(url)) return { allowed: false, rule: 'read-scope', reason: `${new URL(url).origin} is outside the task's read scope` };
+    return { allowed: true };
+  };
 
   const sessions = new Map<string, Session>();
   let launching = 0;
@@ -268,6 +285,14 @@ export async function startServe(opts: ServeOptions = {}): Promise<ServeHandle> 
       watchSession,
       (method, params, sessionId) => browser.send(JSON.stringify({ id: ownId++, method, params, sessionId })),
       (l) => log(`session ${sid}: ${l}`),
+      {
+        checkDocument: gateDocuments ? checkDocument : undefined,
+        onBlocked: (url, rule, reason) => void policy.audit({ action: 'request', sessionId: `serve:${sid}`, outcome: 'blocked', destination: url, rules: [rule], reason }).catch(() => undefined),
+        onDownload: (url, filename) =>
+          void policy
+            .audit({ action: 'download', sessionId: `serve:${sid}`, outcome: 'denied', destination: url || undefined, rules: ['downloads-disabled'], reason: `downloads are disabled by und serve${filename ? ` (${filename.slice(0, 200)})` : ''}` })
+            .catch(() => undefined),
+      },
     );
     const s: Session = { id: sid, ws, browser, lastActivity: Date.now(), queue: Promise.resolve(), watchdog, pendingContexts: new Set(), closing: false };
     sessions.set(s.id, s);
@@ -292,7 +317,7 @@ export async function startServe(opts: ServeOptions = {}): Promise<ServeHandle> 
       if (typeof m.id === 'number' && s.pendingContexts.delete(`${m.sessionId ?? ''}:${m.id}`)) {
         const ctx = (m.result as { browserContextId?: string } | undefined)?.browserContextId;
         // Sent before the client sees the context id, so no download can start in it first.
-        if (ctx) ownSend(s, 'Browser.setDownloadBehavior', { behavior: 'deny', browserContextId: ctx }, s.watchdog.rootSession);
+        if (ctx) ownSend(s, 'Browser.setDownloadBehavior', { behavior: 'deny', browserContextId: ctx, eventsEnabled: true }, s.watchdog.rootSession);
       }
       s.lastActivity = Date.now();
       ws.send(text);
@@ -324,8 +349,15 @@ export async function startServe(opts: ServeOptions = {}): Promise<ServeHandle> 
           const reply: CdpMessage = { id: m.id, error: { code: -32000, message: `und serve: ${r.reason}` } };
           if (m.sessionId !== undefined) reply.sessionId = m.sessionId;
           ws.send(JSON.stringify(reply));
+          // A paused request whose continuation was refused would hang until the page times out:
+          // fail it instead, so the client sees net::ERR_BLOCKED_BY_CLIENT right away.
+          const requestId = (m.params as { requestId?: unknown } | undefined)?.requestId;
+          if (m.method === 'Fetch.continueRequest' && typeof requestId === 'string') {
+            ownSend(s, 'Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }, m.sessionId);
+          }
           return;
         }
+        if (r.note) log(`session ${s.id}: ${m.method}: ${r.note}`);
         if (m.method === 'Target.createBrowserContext' && typeof m.id === 'number') s.pendingContexts.add(`${m.sessionId ?? ''}:${m.id}`);
         browser.send(r.message === m ? text : JSON.stringify(r.message));
       });

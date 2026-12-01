@@ -13,7 +13,7 @@
  * The same rules are applied to network requests by browser engines (`authorizeRequest`)
  * and to raw TCP connects by the pinning proxy (`checkConnectTarget`).
  */
-import { PolicyViolationError, ConfirmationRequiredError } from '../errors.js';
+import { PolicyViolationError, ConfirmationRequiredError, NetworkError } from '../errors.js';
 import type { AuditEntry, AuditSink } from './audit.js';
 import { nullAuditSink } from './audit.js';
 import type { ConfirmationData, ConfirmationSummary, ConfirmHandler, Gate, GateAction } from './gate.js';
@@ -82,9 +82,20 @@ export interface PolicyOptions {
   confirm?: ConfirmHandler;
   /** Audit sink. Default: no-op. */
   audit?: AuditSink;
+  /**
+   * How refusal messages tell the user to change a setting: `'api'` (default) names the
+   * option (`set allowPrivateNetwork to permit`), `'cli'` names the command-line flag
+   * (`pass --allow-private-network to permit`).
+   */
+  hintStyle?: 'api' | 'cli';
 }
 
-export type PolicyDecision = { allowed: true } | { allowed: false; rule: string; reason: string };
+/**
+ * Outcome of a URL / connect check. `network: true` marks a refusal that is not a policy
+ * decision at all (the host name did not resolve): callers report it as a network error
+ * (NetworkError, audit outcome `error`), not as a policy block.
+ */
+export type PolicyDecision = { allowed: true } | { allowed: false; rule: string; reason: string; network?: boolean };
 
 const ALLOW: PolicyDecision = { allowed: true };
 
@@ -134,6 +145,8 @@ export class Policy {
   private readonly resolver: Resolver;
   private vaultCache: SecretVault | undefined;
   private confirmQueue: Promise<unknown> = Promise.resolve();
+  /** Recent network failures seen below the browser (pinning proxy), by host name. */
+  private readonly netErrors = new Map<string, { code: string; reason: string; at: number }>();
   private readonly rejectedUntil = new Map<string, number>();
 
   constructor(options: PolicyOptions = {}) {
@@ -146,6 +159,45 @@ export class Policy {
 
   get allowPrivateNetwork(): boolean {
     return this.options.allowPrivateNetwork === true;
+  }
+
+  /** "(set allowPrivateNetwork to permit)" or the CLI flag, per `hintStyle`. */
+  private privateHint(): string {
+    return this.options.hintStyle === 'cli' ? '(pass --allow-private-network to permit)' : '(set allowPrivateNetwork to permit)';
+  }
+
+  /**
+   * @internal A connection layer below a browser engine (the pinning proxy) could not reach
+   * `host`: remember why, so the engine's generic error ("tunnel connection failed") can be
+   * reported with the real cause (`net::ERR_NAME_NOT_RESOLVED`, `net::ERR_CONNECTION_REFUSED`).
+   */
+  noteNetworkError(host: string, code: string, reason: string): void {
+    this.netErrors.set(stripBrackets(host).toLowerCase(), { code, reason, at: Date.now() });
+    if (this.netErrors.size > 256) this.netErrors.delete(this.netErrors.keys().next().value!);
+  }
+
+  /** @internal The host answered: forget an earlier failure. */
+  clearNetworkError(host: string): void {
+    if (this.netErrors.size) this.netErrors.delete(stripBrackets(host).toLowerCase());
+  }
+
+  /** @internal The network failure recorded for `url`'s host in the last `maxAgeMs`, if any. */
+  recentNetworkError(url: string, maxAgeMs = 15_000): { code: string; reason: string } | undefined {
+    let host: string;
+    try {
+      host = stripBrackets(new URL(url).hostname).toLowerCase();
+    } catch {
+      return undefined;
+    }
+    const e = this.netErrors.get(host);
+    return e && Date.now() - e.at <= maxAgeMs ? { code: e.code, reason: e.reason } : undefined;
+  }
+
+  /** DNS failure: a network error, not a policy decision. */
+  private dnsFailure(host: string, err?: unknown): { allowed: false; rule: string; reason: string; network: true } {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    const why = code === 'ENOTFOUND' || code === 'ENODATA' ? 'name not resolved' : err ? (err as Error).message : 'no addresses';
+    return { allowed: false, rule: 'dns', reason: `could not resolve ${host}: ${why}`, network: true };
   }
 
   /** The secret vault (lazy: reads `UND_SECRETS_FILE` / `UND_SECRET_*` on first use). */
@@ -209,7 +261,7 @@ export class Policy {
   /** Connect-time check of a resolved address (used by the lite engine's dialer and the pinning proxy). */
   checkAddress(ip: string, hostname: string, port: string): PolicyDecision {
     if (this.allowPrivateNetwork || isPublicIp(ip) || this.isTrustedHost(hostname, port)) return ALLOW;
-    return { allowed: false, rule: 'ssrf', reason: `${hostname} resolves to non-public address ${ip} (set allowPrivateNetwork to permit)` };
+    return { allowed: false, rule: 'ssrf', reason: `${hostname} resolves to non-public address ${ip} ${this.privateHint()}` };
   }
 
   /** Synchronous checks that need no DNS: scheme, origin allowlist, task read scope, blocked hosts. */
@@ -250,7 +302,7 @@ export class Policy {
     const port = effectivePort(u);
     if (this.allowPrivateNetwork || this.isTrustedHost(host, port)) return ALLOW;
     if (host === 'localhost' || host.endsWith('.localhost')) {
-      return { allowed: false, rule: 'ssrf', reason: `${host} is a loopback name (set allowPrivateNetwork to permit)` };
+      return { allowed: false, rule: 'ssrf', reason: `${host} is a loopback name ${this.privateHint()}` };
     }
     let ips: string[];
     if (isIpLiteral(host)) ips = [host];
@@ -258,10 +310,10 @@ export class Policy {
       try {
         ips = await this.resolver(host);
       } catch (err) {
-        return { allowed: false, rule: 'dns', reason: `could not resolve ${host}: ${(err as Error).message}` };
+        return this.dnsFailure(host, err);
       }
     }
-    if (!ips.length) return { allowed: false, rule: 'dns', reason: `${host} did not resolve` };
+    if (!ips.length) return this.dnsFailure(host);
     for (const ip of ips) {
       const d = this.checkAddress(ip, host, port);
       if (!d.allowed) return d;
@@ -274,14 +326,14 @@ export class Policy {
    * the addresses to connect to (the caller connects to exactly these, so a second DNS
    * answer can never be used: DNS rebinding is defeated).
    */
-  async checkConnectTarget(hostname: string, port: string): Promise<{ allowed: true; addresses: string[] } | { allowed: false; rule: string; reason: string }> {
+  async checkConnectTarget(hostname: string, port: string): Promise<{ allowed: true; addresses: string[] } | { allowed: false; rule: string; reason: string; network?: boolean }> {
     const host = stripBrackets(hostname).toLowerCase();
     for (const b of this.options.blockedHosts ?? []) {
       if (hostMatches(b, host)) return { allowed: false, rule: 'blocked-host', reason: `${host} is on the blocklist` };
     }
     const trusted = this.allowPrivateNetwork || this.isTrustedHost(host, port);
     if (!trusted && (host === 'localhost' || host.endsWith('.localhost'))) {
-      return { allowed: false, rule: 'ssrf', reason: `${host} is a loopback name (set allowPrivateNetwork to permit)` };
+      return { allowed: false, rule: 'ssrf', reason: `${host} is a loopback name ${this.privateHint()}` };
     }
     let ips: string[];
     if (isIpLiteral(host)) ips = [host];
@@ -289,10 +341,10 @@ export class Policy {
       try {
         ips = await this.resolver(host);
       } catch (err) {
-        return { allowed: false, rule: 'dns', reason: `could not resolve ${host}: ${(err as Error).message}` };
+        return this.dnsFailure(host, err);
       }
     }
-    if (!ips.length) return { allowed: false, rule: 'dns', reason: `${host} did not resolve` };
+    if (!ips.length) return this.dnsFailure(host);
     if (!trusted) {
       for (const ip of ips) {
         const d = this.checkAddress(ip, host, port);
@@ -302,10 +354,13 @@ export class Policy {
     return { allowed: true, addresses: ips };
   }
 
-  /** Throwing variant of `checkUrl`. */
+  /**
+   * Throwing variant of `checkUrl`: PolicyViolationError for a refusal, NetworkError when the
+   * host name does not resolve (nothing to do with policy).
+   */
   async assertUrl(raw: string, kind: 'navigation' | 'request' = 'navigation'): Promise<void> {
     const d = await this.checkUrl(raw, kind);
-    if (!d.allowed) throw new PolicyViolationError(d.rule, raw, d.reason);
+    if (!d.allowed) throw d.network ? new NetworkError(raw, d.reason) : new PolicyViolationError(d.rule, raw, d.reason);
   }
 
   /** Current Rule-of-Two / scope / taint / secrets status (for MCP tools and UIs). */

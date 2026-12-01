@@ -13,7 +13,14 @@
  *   3. connects to exactly those addresses, so a second DNS answer is never used.
  *
  * Chromium sends `CONNECT host:port` for TLS and WebSockets and absolute-form requests for
- * plain HTTP; both are handled. The proxy listens on 127.0.0.1 only. Trade-offs (vs
+ * plain HTTP; both are handled.
+ *
+ * Refusals and network failures are kept apart. A policy refusal answers `403` and is
+ * reported through `onBlock`. A host that does not resolve or refuses the connection is not a
+ * policy matter: the proxy fails the request the way a network would (it drops the
+ * connection, for CONNECT and plain HTTP alike), never with a page, and records the real
+ * cause on the Policy (`net::ERR_NAME_NOT_RESOLVED`, `net::ERR_CONNECTION_REFUSED`) so the
+ * page's NavigationError can name it. The proxy listens on 127.0.0.1 only. Trade-offs (vs
  * `--host-resolver-rules`, which can only pin a static list at launch) are documented in
  * docs/security-model.md.
  */
@@ -31,13 +38,32 @@ export interface ProxyBlock {
 }
 
 export interface PinningProxyOptions {
-  /** Called whenever a connection is refused. */
+  /** Called whenever the policy refuses a connection (not for network failures). */
   onBlock?: (b: ProxyBlock) => void;
+  /** Called when a target cannot be reached (DNS failure, connection refused, timeout). */
+  onNetworkError?: (e: { host: string; port: string; code: string; reason: string }) => void;
   /** Connect timeout per address (ms). Default 15000. */
   connectTimeoutMs?: number;
 }
 
 const HOP_BY_HOP = new Set(['proxy-connection', 'proxy-authorization', 'connection', 'keep-alive', 'te', 'trailer', 'upgrade']);
+
+/** Chromium's name for a socket error, so messages read like the browser's own. */
+function netCode(err: unknown): string {
+  switch ((err as NodeJS.ErrnoException)?.code) {
+    case 'ECONNREFUSED':
+      return 'ERR_CONNECTION_REFUSED';
+    case 'ECONNRESET':
+      return 'ERR_CONNECTION_RESET';
+    case 'EHOSTUNREACH':
+    case 'ENETUNREACH':
+      return 'ERR_ADDRESS_UNREACHABLE';
+    case 'ETIMEDOUT':
+      return 'ERR_CONNECTION_TIMED_OUT';
+    default:
+      return /timeout/i.test((err as Error)?.message ?? '') ? 'ERR_CONNECTION_TIMED_OUT' : 'ERR_CONNECTION_FAILED';
+  }
+}
 
 function splitAuthority(authority: string, defaultPort: string): { host: string; port: string } {
   if (authority.startsWith('[')) {
@@ -108,6 +134,10 @@ export class PinningProxy {
     }
     const d = await this.policy.checkConnectTarget(host, port);
     if (!d.allowed) {
+      if (d.network) {
+        this.networkError(host, port, 'ERR_NAME_NOT_RESOLVED', d.reason);
+        throw Object.assign(new Error(d.reason), { network: true });
+      }
       this.block(host, port, d.rule, d.reason);
       throw Object.assign(new Error(d.reason), { blocked: true });
     }
@@ -119,6 +149,7 @@ export class PinningProxy {
           const timer = setTimeout(() => s.destroy(new Error(`connect timeout to ${ip}:${port}`)), this.opts.connectTimeoutMs ?? 15_000);
           s.once('connect', () => {
             clearTimeout(timer);
+            this.policy.clearNetworkError(host);
             s.removeListener('error', reject);
             resolve(s);
           });
@@ -131,7 +162,14 @@ export class PinningProxy {
         lastErr = err;
       }
     }
-    throw lastErr instanceof Error ? lastErr : new Error(`could not connect to ${host}:${port}`);
+    const reason = `could not connect to ${host}:${port}: ${(lastErr as Error)?.message ?? 'no address answered'}`;
+    this.networkError(host, port, netCode(lastErr), reason);
+    throw Object.assign(new Error(reason), { network: true });
+  }
+
+  private networkError(host: string, port: string, code: string, reason: string): void {
+    this.policy.noteNetworkError(host, code, reason);
+    this.opts.onNetworkError?.({ host, port, code, reason });
   }
 
   private async onConnect(req: http.IncomingMessage, client: Duplex, head: Buffer): Promise<void> {
@@ -143,8 +181,11 @@ export class PinningProxy {
     try {
       upstream = await this.dial(host, port);
     } catch (err) {
-      const blocked = (err as { blocked?: boolean }).blocked;
-      client.end(`HTTP/1.1 ${blocked ? '403 Forbidden' : '502 Bad Gateway'}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n${blocked ? 'blocked by und policy' : 'upstream connect failed'}`);
+      // Policy refusal: 403. Network failure: drop the connection without an answer. A 502
+      // would come back as a page: Playwright's route.fetch (used for documents) hands a
+      // failed CONNECT's response back as if the site had sent it.
+      if ((err as { blocked?: boolean }).blocked) client.end('HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nblocked by und policy');
+      else client.destroy();
       return;
     }
     this.sockets.add(upstream);
@@ -171,8 +212,12 @@ export class PinningProxy {
     try {
       sock = await this.dial(target.hostname.replace(/^\[|\]$/g, ''), port);
     } catch (err) {
-      const blocked = (err as { blocked?: boolean }).blocked;
-      if (!res.headersSent) res.writeHead(blocked ? 403 : 502, { 'content-type': 'text/plain' }).end(blocked ? 'blocked by und policy' : 'upstream connect failed');
+      if ((err as { blocked?: boolean }).blocked) {
+        if (!res.headersSent) res.writeHead(403, { 'content-type': 'text/plain' }).end('blocked by und policy');
+        return;
+      }
+      // Network failure: drop the connection (the browser reports a network error, not a 502 page).
+      req.socket.destroy();
       return;
     }
     const headers: http.OutgoingHttpHeaders = {};

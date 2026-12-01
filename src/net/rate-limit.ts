@@ -5,6 +5,9 @@
  *   robots.txt Crawl-delay when that is larger), plus `backoff()` for Retry-After.
  * - `HostScheduler`: the limiter plus a per-host concurrency cap (default 1 in-flight
  *   request per host), so a crawl with high global concurrency never hammers one site.
+ *   The interval also runs from the moment a request is released (done), so the gap between
+ *   two requests actually sent to a host is never shorter than the interval, however long
+ *   the first one took to get going after its slot was reserved (engine start, DNS, TLS).
  * - `parseRetryAfter`: RFC 9110 §10.2.3 (delay-seconds or HTTP-date).
  */
 export class HostRateLimiter {
@@ -31,6 +34,15 @@ export class HostRateLimiter {
   backoff(host: string, ms: number): void {
     const until = this.now() + Math.max(0, ms);
     if (until > (this.next.get(host) ?? 0)) this.next.set(host, until);
+  }
+
+  /**
+   * Start the interval again from now: no request to `host` may start before `now + interval`.
+   * Called when a request finishes; since it was sent before it finished, the next request
+   * is then at least one interval after it was sent, by construction.
+   */
+  cooldown(host: string): void {
+    this.backoff(host, this.hostInterval(host));
   }
 
   /** Resolves when a request to `host` may start. Reserves the slot atomically. Returns the wait in ms. */
@@ -82,6 +94,7 @@ export class HostScheduler {
   }
 
   private release(host: string): void {
+    this.limiter.cooldown(host);
     const q = this.waiting.get(host);
     const nextWaiter = q?.shift();
     if (q && !q.length) this.waiting.delete(host);

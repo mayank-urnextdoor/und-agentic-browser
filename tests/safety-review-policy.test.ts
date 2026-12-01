@@ -9,8 +9,8 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ConfirmationRequiredError, createBrowser, Policy, TaintTracker } from '../src/index.js';
-import type { ConfirmationSummary, GateAction } from '../src/index.js';
+import { ConfirmationRequiredError, createBrowser, Policy, TaintTracker } from '../src/advanced.js';
+import type { ConfirmationSummary, GateAction } from '../src/advanced.js';
 
 const SECRET = 'acct-7731-9925-4410-alice@victim.example';
 const INBOX = 'https://mail.victim.example/inbox';
@@ -240,7 +240,7 @@ describe('F5 through MCP: browser_tabs new with a url', () => {
 
 describe('F17: unkeyed audit chains are labelled as such', () => {
   it('warns on stderr when UND_AUDIT_KEY is unset, and `und audit verify` says what an unkeyed chain proves', async () => {
-    const { JsonlAuditLog } = await import('../src/index.js');
+    const { JsonlAuditLog } = await import('../src/advanced.js');
     const { runCli } = await import('../src/cli/run.js');
     const { memoryIO, tmpDir } = await import('./helpers.js');
     const pathMod = await import('node:path');

@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseDocument } from '../src/engines/lite.js';
-import { buildSnapshot, createAgentState, pageAgent } from '../src/index.js';
-import type { AgentCommand, RawSnapshot, SnapshotOptions } from '../src/index.js';
+import { buildSnapshot, createAgentState, pageAgent } from '../src/advanced.js';
+import type { AgentCommand, RawSnapshot, SnapshotOptions } from '../src/advanced.js';
 
 export const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'qa');
 export const fixture = (name: string): string => fs.readFileSync(path.join(FIXTURES, name), 'utf8');

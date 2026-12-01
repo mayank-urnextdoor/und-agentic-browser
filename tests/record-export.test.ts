@@ -125,12 +125,14 @@ describe.skipIf(!hasChromium)('playwright export (runs with @playwright/test)', 
         "export default { testDir: '.', reporter: 'line', workers: 1, timeout: 60000, use: { headless: true } };\n",
       );
       const cli = path.join(root, 'node_modules', '@playwright', 'test', 'cli.js');
-      const res = await run(process.execPath, [cli, 'test', '--config', path.join(dir, 'playwright.config.mjs')], { cwd: dir, env: { ...process.env, UND_VAR_PASSWORD: 'correct-horse-demo', CI: '1', FORCE_COLOR: '0' } });
+      // One-time-code digit boxes are secret variables (no recorded defaults).
+      const otpDigits = Object.fromEntries([...'246810'].map((c, i) => [`UND_VAR_DIGIT_${i + 1}`, c]));
+      const res = await run(process.execPath, [cli, 'test', '--config', path.join(dir, 'playwright.config.mjs')], { cwd: dir, env: { ...process.env, UND_VAR_PASSWORD: 'correct-horse-demo', ...otpDigits, CI: '1', FORCE_COLOR: '0' } });
       expect(res.status, `${res.stdout}\n${res.stderr}`).toBe(0);
       expect(res.stdout).toMatch(/1 passed/);
 
       // Without the secret the spec fails fast with a clear message.
-      const missing = await run(process.execPath, [cli, 'test', '--config', path.join(dir, 'playwright.config.mjs')], { cwd: dir, env: { ...process.env, UND_VAR_PASSWORD: '', CI: '1', FORCE_COLOR: '0' } });
+      const missing = await run(process.execPath, [cli, 'test', '--config', path.join(dir, 'playwright.config.mjs')], { cwd: dir, env: { ...process.env, UND_VAR_PASSWORD: '', ...otpDigits, CI: '1', FORCE_COLOR: '0' } });
       expect(missing.status).not.toBe(0);
     } finally {
       fs.unlinkSync(path.join(dir, 'node_modules'));

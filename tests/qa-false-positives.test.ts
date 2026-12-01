@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { looksLikeInjection, redactText } from '../src/index.js';
+import { looksLikeInjection, redactText } from '../src/advanced.js';
 import { FIXTURES, snap } from './qa-helpers.js';
 
 describe('false positives', () => {

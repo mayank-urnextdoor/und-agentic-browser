@@ -1,6 +1,6 @@
 export { Policy, hostMatches, originMatches } from './policy.js';
 export type { PolicyOptions, PolicyDecision, TaskScope, NetworkRequestInfo } from './policy.js';
-export { allowAllGate, sensitiveActionGate, composeGates, WRITE_ACTIONS, autoDeny, allowAll, isPaymentProvider, PSP_HOSTS } from './gate.js';
+export { allowAllGate, sensitiveActionGate, composeGates, WRITE_ACTIONS, autoDeny, allowAll, approveWithin, isPaymentProvider, PSP_HOSTS } from './gate.js';
 export type {
   ActionKind,
   ActionTarget,
@@ -12,6 +12,7 @@ export type {
   ConfirmationSummary,
   ConfirmationData,
   SensitiveGateOptions,
+  ApproveWithinOptions,
 } from './gate.js';
 export { JsonlAuditLog, MemoryAuditLog, nullAuditSink, redactAuditEntry, redactUrl, verifyAuditFile, chainHash, canonicalJson, GENESIS_HASH } from './audit.js';
 export type { AuditEntry, AuditSink, AuditOutcome, AuditVerifyResult, JsonlAuditOptions } from './audit.js';

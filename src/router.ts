@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Capability, EngineCapabilities, EngineGap, GotoResult } from './engines/types.js';
+import { EngineUnavailableError } from './errors.js';
 import type { PageSignals } from './snapshot/types.js';
 
 // ------------------------------------------------------------------ decisions
@@ -286,7 +287,7 @@ export class Router {
     this.memory = opts.memory;
     this.thresholds = opts.thresholds ?? DEFAULT_THRESHOLDS;
     if (this.forced && !this.engines.some((e) => e.name === this.forced)) {
-      throw new Error(`engine "${this.forced}" is not available (available: ${this.engines.map((e) => e.name).join(', ') || 'none'})`);
+      throw new EngineUnavailableError(this.forced, `engine "${this.forced}" is not available (available: ${this.engines.map((e) => e.name).join(', ') || 'none'})`);
     }
   }
 

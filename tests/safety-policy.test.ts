@@ -19,8 +19,8 @@ import {
   parseSecretRef,
   sensitiveActionGate,
   verifyAuditFile,
-} from '../src/index.js';
-import type { ActionTarget, ConfirmationSummary, GateAction } from '../src/index.js';
+} from '../src/advanced.js';
+import type { ActionTarget, ConfirmationSummary, GateAction } from '../src/advanced.js';
 import { runCli } from '../src/cli/run.js';
 import { printAuditHead } from '../src/cli/commands/mcp.js';
 import { memoryIO, tmpDir } from './helpers.js';
