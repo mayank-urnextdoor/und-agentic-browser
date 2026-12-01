@@ -18,6 +18,8 @@ const USAGE = `Usage:
                               --expect-head: a head hash recorded earlier; fails if that entry is gone
                               (newest entries deleted or log rewritten). Later entries are allowed.
   und audit head <file>       Verify the chain and print its head hash (record it outside the log)
+
+Exit codes: 0 intact, 1 tampered, 2 usage.
 `;
 
 function parse(args: string[]): { sub: string; file: string; expectHead?: string } | undefined {
@@ -42,6 +44,10 @@ function parse(args: string[]): { sub: string; file: string; expectHead?: string
 }
 
 export async function cmdAudit(args: string[], io: IO, env: NodeJS.ProcessEnv = process.env): Promise<number> {
+  if (args.includes('--help') || args.includes('-h')) {
+    io.stdout.write(USAGE);
+    return 0;
+  }
   const p = parse(args);
   if (!p) {
     io.stderr.write(USAGE);

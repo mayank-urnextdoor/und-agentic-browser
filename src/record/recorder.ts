@@ -51,11 +51,56 @@ export interface RecorderOptions {
 
 const SKIP_KEYS = new Set(['Tab', 'Shift', 'Control', 'Alt', 'Meta']);
 
+/** Variable names for well-known `autocomplete` tokens. */
+const AUTOCOMPLETE_VARS: Record<string, string> = {
+  username: 'username',
+  email: 'email',
+  'current-password': 'password',
+  'new-password': 'new_password',
+  'one-time-code': 'otp',
+  'cc-number': 'card_number',
+  'cc-csc': 'card_cvc',
+  'cc-exp': 'card_expiry',
+  'cc-name': 'card_name',
+  tel: 'phone',
+  name: 'name',
+  'given-name': 'first_name',
+  'family-name': 'last_name',
+  'street-address': 'address',
+  'postal-code': 'postal_code',
+  country: 'country',
+  organization: 'organization',
+};
+
+const GENERATED_ID = /\d{3,}|^(ember|react|radix|headlessui|mui|:r)/i;
+
+/**
+ * The label a recorded value's variable is named after: the field's accessible name (its
+ * label, as a person reads it), else a known `autocomplete` token, the `name` / `id`
+ * attribute, the placeholder, the input type (password, email), and only then its role, so
+ * an unlabelled `<input id="password" type="password">` gives `password`, not `textbox`.
+ */
+export function variableLabel(t: FlowTarget, d: ElementDescriptor | null | undefined): string | undefined {
+  if (t.name) return t.name;
+  if (d?.label) return d.label;
+  const ac = d?.autocomplete?.split(/\s+/).pop();
+  if (ac && AUTOCOMPLETE_VARS[ac]) return AUTOCOMPLETE_VARS[ac];
+  if (d?.nameAttr) return d.nameAttr;
+  if (d?.id && !GENERATED_ID.test(d.id)) return d.id;
+  if (d?.placeholder) return d.placeholder;
+  if (d?.type === 'password' || d?.type === 'email' || d?.type === 'tel' || d?.type === 'search') return d.type;
+  return t.role;
+}
+
 export class Recorder {
   readonly page: UndPage;
   private readonly opts: Required<Omit<RecorderOptions, 'human'>> & { human?: HumanEventSource };
   private readonly steps: FlowStep[] = [];
   private readonly vars: Record<string, FlowVariable> = {};
+  /** Variable name -> the element it was recorded for (one variable per field). */
+  private readonly varTargets = new Map<string, string>();
+  /** Descriptor of the element of the latest `target()` call. */
+  private lastDescriptor: ElementDescriptor | null = null;
   private readonly pending = new Map<string, ElementDescriptor | null>();
   private entries: RefEntry[] = [];
   private prevTexts: Set<string> | undefined;
@@ -145,11 +190,14 @@ export class Recorder {
     this.steps.push(step);
   }
 
-  private addVar(label: string | undefined, def: FlowVariable): string {
+  private addVar(label: string | undefined, def: FlowVariable, target: FlowTarget): string {
     const base = varName(label);
+    const key = JSON.stringify(target.locators[0] ?? target.description);
     let name = base;
-    for (let i = 2; this.vars[name] && (this.vars[name]!.default !== def.default || this.vars[name]!.secret !== def.secret); i++) name = `${base}_${i}`;
+    // Reuse a variable only for the same field with the same kind of value (a field filled twice).
+    for (let i = 2; this.vars[name] && (this.vars[name]!.default !== def.default || this.vars[name]!.secret !== def.secret || this.varTargets.get(name) !== key); i++) name = `${base}_${i}`;
     this.vars[name] = def;
+    this.varTargets.set(name, key);
     return name;
   }
 
@@ -157,6 +205,7 @@ export class Recorder {
     const key = e.ref ?? e.selector ?? '';
     const d = this.pending.get(key) ?? null;
     this.pending.delete(key);
+    this.lastDescriptor = d;
     const t = buildTarget({ info: e.target, descriptor: d, entries: this.entries, ref: e.ref });
     if (!t.locators.length && e.selector) t.locators.push({ kind: 'css', selector: e.selector });
     return t;
@@ -176,8 +225,10 @@ export class Recorder {
       case 'fill':
       case 'type': {
         const t = this.target(e);
-        const secret = e.target?.secret === true || e.value === undefined;
-        const name = this.addVar(t.name ?? t.role, secret ? { secret: true } : { default: e.value });
+        const d = this.lastDescriptor;
+        // Secret fields (password, OTP digit boxes, card numbers) never get a recorded default.
+        const secret = e.target?.secret === true || d?.secret === true || e.value === undefined;
+        const name = this.addVar(variableLabel(t, d), secret ? { secret: true } : { default: e.value }, t);
         this.push({ type: e.kind, target: t, value: `{{${name}}}`, actor });
         break;
       }
@@ -245,7 +296,7 @@ export class Recorder {
       if (this.lastHumanInput?.key === key) return; // same field, keep one fill step
       // Human-typed values are never recorded: the value becomes a required variable.
       const secret = e.element?.descriptor?.secret === true || e.element?.info?.secret === true;
-      const name = this.addVar(t.name ?? t.role, secret ? { secret: true, description: 'typed by a human; never recorded' } : { description: 'typed by a human; value not recorded' });
+      const name = this.addVar(variableLabel(t, e.element?.descriptor), secret ? { secret: true, description: 'typed by a human; never recorded' } : { description: 'typed by a human; value not recorded' }, t);
       const step: Extract<FlowStep, { type: 'fill' }> = { type: 'fill', target: t, value: `{{${name}}}`, actor };
       this.lastHumanInput = { key, step };
       this.push(step);

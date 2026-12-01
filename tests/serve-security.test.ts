@@ -107,7 +107,7 @@ describe('TargetWatchdog (unit)', () => {
 
   it('auto-attaches pages, iframes and workers and closes the page when any frame goes to a forbidden URL', () => {
     const { w, sent, closed } = setup();
-    expect(sent.map((x) => x.method)).toEqual(['Target.setDiscoverTargets', 'Target.setAutoAttach']);
+    expect(sent.map((x) => x.method)).toEqual(['Target.setDiscoverTargets', 'Target.setAutoAttach', 'Browser.setDownloadBehavior']);
     w.handle({ method: 'Target.attachedToTarget', sessionId: 'ROOT', params: { sessionId: 'P1', targetInfo: { targetId: 'PAGE1', type: 'page', url: 'about:blank' } } });
     expect(w.owns('P1')).toBe(true);
     expect(sent.filter((x) => x.sessionId === 'P1').map((x) => x.method)).toEqual(['Page.enable', 'Target.setAutoAttach']);

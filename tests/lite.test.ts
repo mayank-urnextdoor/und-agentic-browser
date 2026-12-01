@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { EngineCapabilityError, LiteEngine, Policy, PolicyViolationError, DEFAULT_USER_AGENT } from '../src/index.js';
-import type { Session } from '../src/index.js';
+import { EngineCapabilityError, LiteEngine, Policy, PolicyViolationError, DEFAULT_USER_AGENT } from '../src/advanced.js';
+import type { Session } from '../src/advanced.js';
 import { parseDocument } from '../src/engines/lite.js';
 import { startServer } from './server.js';
 import type { FixtureServer } from './server.js';

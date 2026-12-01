@@ -7,8 +7,14 @@ works as the container command.
 docker build -t und-agentic-browser .
 docker run --rm -p 9222:9222 -e UND_SERVE_TOKEN="$(openssl rand -hex 24)" und-agentic-browser
 docker run --rm und-agentic-browser fetch https://example.com --dump snapshot
-docker run --rm -p 8080:8080 -e UND_HEALTHCHECK_URL=http://127.0.0.1:8080/healthz und-agentic-browser mcp --http   # once the MCP server is merged
+docker run --rm -p 8931:8931 -e UND_MCP_TOKEN="$(openssl rand -hex 24)" und-agentic-browser mcp --http --host 0.0.0.0
 ```
+
+The MCP server listens on 127.0.0.1 by default, which a published port cannot reach: pass
+`--host 0.0.0.0` inside the container, and always set a token (`UND_MCP_TOKEN` or `--token`;
+without one a random token is generated and printed in the container log). Clients connect to
+`http://<docker-host>:8931/mcp` with `Authorization: Bearer <token>`. Publish the port on
+loopback only (`-p 127.0.0.1:8931:8931`) unless other machines must reach it.
 
 - Base image pinned by digest (`node:22-slim@sha256:…`, override with `--build-arg NODE_IMAGE=…`);
   Dependabot (`.github/dependabot.yml`) proposes digest, GitHub Actions SHA and npm updates.
@@ -19,8 +25,14 @@ docker run --rm -p 8080:8080 -e UND_HEALTHCHECK_URL=http://127.0.0.1:8080/health
 - Runs as the unprivileged `und` user. No secrets in the image: the serve token is read from
   `UND_SERVE_TOKEN` at run time, and the image binds `0.0.0.0`, so without a token
   `und serve` refuses to start.
-- `HEALTHCHECK` calls `/healthz` on `UND_SERVE_PORT` (default 9222); set `UND_HEALTHCHECK_URL`
-  for other entrypoints.
+- `HEALTHCHECK` is mode-aware (it reads the container command): `und serve` is checked on its
+  unauthenticated `/healthz` (`UND_SERVE_PORT`, default 9222; it reveals nothing but
+  `{"status":"ok"}`), `und mcp --http` by an HTTP answer from `/mcp` on `--port` (default 8931;
+  `401` without a token counts as alive), one-shot commands (`fetch`, `doctor`, ...) are always
+  healthy. `UND_HEALTHCHECK_URL` overrides the probe.
+- `tini` is PID 1 (`ENTRYPOINT ["/usr/bin/tini", "--", "und-entrypoint"]`): it forwards
+  `SIGTERM` / `SIGINT` to `und` and reaps exited Chromium helper processes, which would
+  otherwise accumulate as zombies. (With another image, `docker run --init` does the same.)
 - Chromium's sandbox is off (`--no-sandbox`, Playwright's default); the container is the
   isolation boundary. Add `--memory`, `--cpus` and `--pids-limit` limits in production.
 - When clients reach the container by a service name (`ws://und:9222`), allow that Host

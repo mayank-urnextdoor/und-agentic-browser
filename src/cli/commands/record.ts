@@ -7,9 +7,10 @@ import { parseArgs } from 'node:util';
 import { readEnvConfig } from '../../config.js';
 import { createLiveBrowser } from '../../live/index.js';
 import { exportPlaywright } from '../../record/export-playwright.js';
-import { parseFlow } from '../../record/flow.js';
+import { parseFlow, replayHint } from '../../record/flow.js';
 import { Recorder } from '../../record/recorder.js';
-import type { CliIO } from '../run.js';
+import type { CliIO } from '../common.js';
+import { engineFlag, normalizeUrl } from '../common.js';
 
 export const RECORD_HELP = `und record <url> --out <flow.json>  Record a flow: use the page in the live view, press Done
 und record export --to playwright <flow.json>   Print a Playwright Test spec for a flow
@@ -21,7 +22,9 @@ record options:
   --port N                            Live view port (default random; always 127.0.0.1)
   --timeout <seconds>                 Recording time limit (default 1800)
   --allow-private-network             Permit localhost / private IPs
-  Values you type are never recorded: each field becomes a {{variable}} for replay.
+  Values you type are never recorded: each field becomes a {{variable}} for replay, named after
+  the field (autocomplete, name, id, label). Secret fields (passwords, one-time codes, cards)
+  are replayed from the local vault: --var password=secret:password with UND_SECRET_PASSWORD.
 
 export options:
   --to playwright                     Target format (only playwright for now)
@@ -71,16 +74,16 @@ export async function cmdRecord(argv: string[], io: CliIO): Promise<number> {
     io.stdout.write(RECORD_HELP);
     return 0;
   }
-  const url = positionals[0];
+  const url = positionals[0] !== undefined ? normalizeUrl(positionals[0]) : undefined;
   if (!url || positionals.length > 1 || !v.out) {
     io.stderr.write(`und: usage: und record <url> --out <flow.json>\n\n${RECORD_HELP}`);
     return 2;
   }
   const env = readEnvConfig();
   const { browser, live } = await createLiveBrowser({
-    engine: v.engine ?? 'chromium',
+    engine: engineFlag(v.engine, 'chromium'),
     memory: false,
-    policy: { allowPrivateNetwork: v['allow-private-network'] === true || env.allowPrivateNetwork },
+    policy: { allowPrivateNetwork: v['allow-private-network'] === true || env.allowPrivateNetwork, hintStyle: 'cli' },
     live: { port: v.port ? Number(v.port) : 0 },
   });
   try {
@@ -103,9 +106,9 @@ export async function cmdRecord(argv: string[], io: CliIO): Promise<number> {
     rec.stop();
     const flow = rec.flow();
     fs.writeFileSync(v.out, JSON.stringify(flow, null, 2) + '\n');
-    const needed = Object.entries(flow.vars).filter(([, d]) => d.default === undefined).map(([k]) => k);
     io.stderr.write(`recording ${res.outcome}: ${flow.steps.length} steps written to ${v.out}\n`);
-    if (needed.length) io.stderr.write(`replay needs: ${needed.map((n) => `--var ${n}=...`).join(' ')}\n`);
+    const hint = replayHint(flow);
+    if (hint) io.stderr.write(`${hint}\n`);
     return 0;
   } finally {
     await live.close();

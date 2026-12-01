@@ -4,7 +4,7 @@ export { replayFlow, formatReport, formatLocator } from './replay.js';
 export type { ReplayOptions, ReplayReport, StepResult, StepStatus } from './replay.js';
 export { exportPlaywright } from './export-playwright.js';
 export type { PlaywrightExportOptions } from './export-playwright.js';
-export { parseFlow, resolveVars, substitute, varsIn, varName, describeStep, flowSchema, FLOW_VERSION } from './flow.js';
+export { parseFlow, resolveVars, substitute, varsIn, varName, describeStep, replayHint, flowSchema, FLOW_VERSION } from './flow.js';
 export type { Flow, FlowStep, FlowTarget, FlowVariable, Locator, SimpleFlowStep } from './flow.js';
 export { buildTarget, fuzzyMatch, similarity, refEntries, textEntries } from './locators.js';
 export type { RefEntry } from './locators.js';
