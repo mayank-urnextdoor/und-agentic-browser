@@ -6,7 +6,7 @@ The server wraps the same `UndPage` the library uses, so it has the same engine 
 
 ## Install and connect
 
-The package is not on npm yet. You can run it straight from GitHub (`npx -y github:mayank-urnextdoor/und-agentic-browser mcp`; npm installs and compiles it on first use, which takes a few minutes, so run `npx -y github:mayank-urnextdoor/und-agentic-browser --version` once by hand first), or build a clone and point your client at the build:
+The package is not on npm yet. You can run the prebuilt release package (`npx -y https://github.com/mayank-urnextdoor/und-agentic-browser/releases/download/v0.1.0/und-agentic-browser-0.1.0.tgz mcp`; npm downloads dependencies on first use, so run it once by hand with `--version` first), run it from GitHub source (`npx -y github:mayank-urnextdoor/und-agentic-browser mcp`, which compiles on first use and takes several minutes), or build a clone and point your client at the build:
 
 ```sh
 git clone https://github.com/mayank-urnextdoor/und-agentic-browser && cd und-agentic-browser

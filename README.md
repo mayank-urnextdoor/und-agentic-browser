@@ -16,7 +16,7 @@ Agents read far more pages than they act on, and most pages don't need a full br
 
 Every page is treated as hostile, and so is the model's judgement once it has read one. Network rules, secret handling, human confirmation and an audit log are enforced in code, outside the model. It runs as an MCP server, a TypeScript library, a CLI, and a policy-enforcing CDP endpoint for Puppeteer and Playwright.
 
-> **Status: 0.1.0, early.** Not on npm yet: install from GitHub or a clone ([Quick start](#quick-start)). Apache-2.0. Release notes: [CHANGELOG.md](CHANGELOG.md) and [GitHub releases](https://github.com/mayank-urnextdoor/und-agentic-browser/releases).
+> **Status: 0.1.0, early.** Not on npm yet: install the prebuilt package from the [v0.1.0 release](https://github.com/mayank-urnextdoor/und-agentic-browser/releases/tag/v0.1.0), or build a clone ([Quick start](#quick-start)). Apache-2.0. Release notes: [CHANGELOG.md](CHANGELOG.md) and [GitHub releases](https://github.com/mayank-urnextdoor/und-agentic-browser/releases).
 
 <p align="center">
   <a href="#why-und">Why und</a> ·
@@ -201,16 +201,16 @@ VS Code (`.vscode/mcp.json`):
 </details>
 
 <details>
-<summary>Without a clone (npx from GitHub)</summary>
+<summary>Without a clone (npx and the prebuilt release package)</summary>
 
-npm can install and build straight from GitHub. The first run takes a few minutes (it installs dev dependencies and compiles), so run it once by hand before an MCP client starts it:
+Each release ships a prebuilt package (`.tgz`, with a `.sha256` file). npm downloads its dependencies on the first run, so run it once by hand before an MCP client starts it:
 
 ```sh
-npx -y github:mayank-urnextdoor/und-agentic-browser --version     # first run: install + build
-claude mcp add --scope user und -- npx -y github:mayank-urnextdoor/und-agentic-browser mcp
+npx -y https://github.com/mayank-urnextdoor/und-agentic-browser/releases/download/v0.1.0/und-agentic-browser-0.1.0.tgz --version     # first run downloads dependencies
+claude mcp add --scope user und -- npx -y https://github.com/mayank-urnextdoor/und-agentic-browser/releases/download/v0.1.0/und-agentic-browser-0.1.0.tgz mcp
 ```
 
-On Windows, MCP clients cannot start `npx` directly: use `cmd /c npx -y github:mayank-urnextdoor/und-agentic-browser mcp` (in JSON: `"command": "cmd", "args": ["/c", "npx", "-y", "github:mayank-urnextdoor/und-agentic-browser", "mcp"]`).
+On Windows, MCP clients cannot start `npx` directly: use `cmd /c npx -y <package URL> mcp` (in JSON: `"command": "cmd", "args": ["/c", "npx", "-y", "https://github.com/mayank-urnextdoor/und-agentic-browser/releases/download/v0.1.0/und-agentic-browser-0.1.0.tgz", "mcp"]`). `npx -y github:mayank-urnextdoor/und-agentic-browser` also works, but builds from source on first use (several minutes).
 
 </details>
 
@@ -218,7 +218,7 @@ Ready-to-copy files for every client, the HTTP transport and all options: [docs/
 
 ### Library (TypeScript)
 
-In your project: `npm install github:mayank-urnextdoor/und-agentic-browser` (builds on install), or `npm install /path/to/und-agentic-browser` from a clone.
+In your project: `npm install https://github.com/mayank-urnextdoor/und-agentic-browser/releases/download/v0.1.0/und-agentic-browser-0.1.0.tgz` (prebuilt), `npm install github:mayank-urnextdoor/und-agentic-browser` (builds from source on install), or `npm install /path/to/und-agentic-browser` from a clone.
 
 ```ts
 import { createBrowser, sensitiveActionGate, PolicyViolationError } from 'und-agentic-browser';
@@ -534,7 +534,7 @@ Why: sites have a right to know when software is reading them, and evasion turns
 - **Some sites block headless Chromium** with bot checks (Hacker News-style checks, for example). und will not evade them. Use `--headed`, a hand-off, or the site's API.
 - **Image-borne instructions** are invisible to text snapshots. A vision model reading screenshots is exposed to them and relies on the action-side controls.
 - **TypeScript only.** No Python SDK, and code export targets Playwright Test in TypeScript only.
-- **Not on npm yet.** Install from GitHub (`npm install github:mayank-urnextdoor/und-agentic-browser`) or a clone.
+- **Not on npm yet.** Install the prebuilt package from the [releases page](https://github.com/mayank-urnextdoor/und-agentic-browser/releases), from GitHub source, or from a clone.
 
 ## Documentation
 
