@@ -216,7 +216,7 @@ export function liveClient(): void {
       const decide = (decision: 'approve' | 'deny') => {
         deny.disabled = true;
         approve.disabled = true;
-        post('/api/confirm', { id: c.id, decision }).catch(() => {
+        post('api/confirm', { id: c.id, decision }).catch(() => {
           deny.disabled = false;
           approve.disabled = false;
         });
@@ -274,8 +274,8 @@ export function liveClient(): void {
     const tickPoll = async () => {
       try {
         const [s, f] = await Promise.all([
-          fetch('/api/state', { credentials: 'same-origin' }).then((r) => (r.ok ? (r.json() as Promise<State>) : null)),
-          fetch('/api/frame', { credentials: 'same-origin' }).then((r) => (r.ok ? (r.json() as Promise<{ data: string } | null>) : null)),
+          fetch('api/state', { credentials: 'same-origin' }).then((r) => (r.ok ? (r.json() as Promise<State>) : null)),
+          fetch('api/frame', { credentials: 'same-origin' }).then((r) => (r.ok ? (r.json() as Promise<{ data: string } | null>) : null)),
         ]);
         if (s) render(s);
         showFrame(f);
@@ -294,7 +294,7 @@ export function liveClient(): void {
   } else {
     let opened = false;
     let failures = 0;
-    const es = new EventSource('/api/events');
+    const es = new EventSource('api/events');
     es.addEventListener('open', () => {
       opened = true;
       failures = 0;
@@ -326,11 +326,11 @@ export function liveClient(): void {
   const send = (event: unknown) => {
     const ho = state?.handoff;
     if (!ho || !ho.input) return Promise.resolve();
-    return post('/api/handoff/input', { id: ho.id, event }).catch(() => undefined);
+    return post('api/handoff/input', { id: ho.id, event }).catch(() => undefined);
   };
   $('handoff-done').addEventListener('click', () => {
     const ho = state?.handoff;
-    if (ho) void post('/api/handoff/done', { id: ho.id });
+    if (ho) void post('api/handoff/done', { id: ho.id });
   });
   img.addEventListener('click', (e) => {
     if (!state?.handoff?.input) return;
