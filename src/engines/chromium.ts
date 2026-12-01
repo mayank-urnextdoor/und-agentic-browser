@@ -114,6 +114,26 @@ const CLIPBOARD_GUARD = `(() => {
   } catch {}
 })();`;
 
+/** Playwright `route.abort` code for a `net::ERR_*` code the pinning proxy recorded ('failed' if none). */
+export function abortCode(net: string | undefined): string {
+  switch (net) {
+    case 'ERR_NAME_NOT_RESOLVED':
+      return 'namenotresolved';
+    case 'ERR_CONNECTION_REFUSED':
+      return 'connectionrefused';
+    case 'ERR_CONNECTION_RESET':
+      return 'connectionreset';
+    case 'ERR_ADDRESS_UNREACHABLE':
+      return 'addressunreachable';
+    case 'ERR_CONNECTION_TIMED_OUT':
+      return 'timedout';
+    case 'ERR_CONNECTION_FAILED':
+      return 'connectionfailed';
+    default:
+      return 'failed';
+  }
+}
+
 /** CDP `Fetch.requestPaused` params (the fields the stray-pause handler reads). */
 interface StrayPause {
   requestId: string;
@@ -874,7 +894,8 @@ export class PlaywrightSession extends BaseSession {
         // Route may already be handled if the page/context closed; ignore.
         if (!/closed|already handled/i.test(String((err as Error).message))) {
           try {
-            await route.abort('failed');
+            // The pinning proxy recorded why the host failed: give the page Chromium's own code.
+            await route.abort(abortCode(policy.recentNetworkError(url)?.code));
           } catch {
             /* ignore */
           }
