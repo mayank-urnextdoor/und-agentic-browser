@@ -1,3 +1,8 @@
 * text=auto eol=lf
 *.png binary
 *.pdf binary
+
+# Bench pages are test fixtures, not product code: keep them out of GitHub language stats.
+bench/sites/** linguist-documentation
+bench/redteam/** linguist-documentation
+tests/fixtures/** linguist-documentation
