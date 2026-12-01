@@ -124,7 +124,15 @@ export interface ConfirmationSummary {
  * elicitation; live view wires it to a dialog; batch jobs use `autoDeny`, unattended replays
  * of known flows use `approveWithin`.
  */
-export type ConfirmHandler = (action: GateAction, reason: string, summary: ConfirmationSummary) => boolean | Promise<boolean>;
+export type ConfirmHandler = (action: GateAction, reason: string, summary: ConfirmationSummary) => ConfirmAnswer | Promise<ConfirmAnswer>;
+
+/**
+ * A ConfirmHandler's answer. `true`: a person approved. `'auto'`: approved by a rule without
+ * asking anyone (`approveWithin`, a continuation of an earlier approval): the action runs, but
+ * unlike a person's approval it never pre-approves the requests the action then causes (each
+ * of those is checked, and if needed confirmed, on its own). Anything else: rejected.
+ */
+export type ConfirmAnswer = boolean | 'auto';
 
 export interface ApproveWithinOptions {
   /**
@@ -186,7 +194,7 @@ export function approveWithin(opts: ApproveWithinOptions): ConfirmHandler {
       rules: ['pre-approved', ...summary.rules],
       reason: `pre-approved within ${origins.join(', ')}: ${summary.reasons.join('; ')}`,
     });
-    return true;
+    return 'auto';
   };
 }
 
