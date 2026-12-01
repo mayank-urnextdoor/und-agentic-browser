@@ -80,7 +80,7 @@ describe('approveWithin', () => {
     const policy = new Policy({ audit });
     const approved: string[] = [];
     const h = approveWithin({ origins: ['https://app.example'], audit: policy, onApprove: (a) => approved.push(a.kind) });
-    expect(await h(action('https://app.example/login'), 'r', summary(['gate', 'rule-of-two'], 'https://app.example/session'))).toBe(true);
+    expect(await h(action('https://app.example/login'), 'r', summary(['gate', 'rule-of-two'], 'https://app.example/session'))).toBe('auto'); // approved by rule, not by a person: never pre-approves what the action sends
     expect(await h(action('https://app.example/login'), 'r', summary(['gate'], 'https://evil.example/collect'))).toBe(false);
     expect(await h(action('https://other.example/'), 'r', summary(['gate']))).toBe(false);
     expect(await h(action('https://app.example/login'), 'r', summary(['taint'], 'https://app.example/x'))).toBe(false);
