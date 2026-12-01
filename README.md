@@ -10,7 +10,7 @@ Agents read far more pages than they act on, and most pages don't need a full br
 
 Every page is treated as hostile, and so is the model's judgement once it has read one. Network rules (SSRF, schemes, task scope), secret handling, human confirmation and an audit log are enforced in code outside the model. The layer runs as an MCP server, a TypeScript library, a CLI, and a policy-enforcing CDP endpoint for Puppeteer and Playwright.
 
-> **Status: 0.1.0, early.** Not on npm yet: install from a clone (below). Apache-2.0.
+> **Status: 0.1.0, early.** Not on npm yet: install from GitHub or a clone (below). Apache-2.0.
 
 [What it looks like](#what-it-looks-like) · [Quick start](#quick-start) · [Feature tour](#feature-tour) · [Comparison](#comparison) · [Benchmarks](#benchmarks) · [Security](#security) · [No stealth](#no-stealth) · [Limitations](#limitations) · [Docs](#documentation) · [Contributing](#contributing)
 
@@ -116,11 +116,20 @@ VS Code (`.vscode/mcp.json`):
 }
 ```
 
+Without a clone, npm can install and build straight from GitHub. The first run takes a few minutes (it installs dev dependencies and compiles), so run it once by hand before an MCP client starts it:
+
+```sh
+npx -y github:mayank-urnextdoor/und-agentic-browser --version     # first run: install + build
+claude mcp add --scope user und -- npx -y github:mayank-urnextdoor/und-agentic-browser mcp
+```
+
+On Windows, MCP clients cannot start `npx` directly: use `cmd /c npx -y github:mayank-urnextdoor/und-agentic-browser mcp` (in JSON: `"command": "cmd", "args": ["/c", "npx", "-y", "github:mayank-urnextdoor/und-agentic-browser", "mcp"]`).
+
 On Windows, write the path with forward slashes (`C:/Users/you/und-agentic-browser/dist/cli/bin.js`) or doubled backslashes. Add `--live --live-open` to watch the agent, approve actions, and take over for CAPTCHAs or MFA in your browser. Ready-to-copy files for every client, the HTTP transport and all options: [docs/mcp.md](docs/mcp.md) and [`examples/mcp/`](examples/mcp/).
 
 ### Library (TypeScript)
 
-In your project: `npm install /path/to/und-agentic-browser` (or the tarball from `npm pack`).
+In your project: `npm install github:mayank-urnextdoor/und-agentic-browser` (builds on install), or `npm install /path/to/und-agentic-browser` from a clone.
 
 ```ts
 import { createBrowser, sensitiveActionGate, PolicyViolationError } from 'und-agentic-browser';
@@ -169,6 +178,11 @@ title: Example Domain
 blocked: blocked by policy (read-scope): https://attacker.example is outside the task's read scope
 ```
 
+- Always call `browser.close()`: engines run child processes that keep Node alive.
+- Errors are typed: `PolicyViolationError`, `ConfirmationRequiredError`, `NetworkError`, `ActionError`, `EvaluationError`, `StaleRefError` and more, all with a `code`.
+- For unattended runs of a known flow, `approveWithin({ origins: ['https://app.example.com'] })` is a ready-made `confirm` handler that approves gated actions staying on those origins and refuses everything else.
+- `und-agentic-browser` is the stable surface. Building blocks (engine classes, `registerEngine`, the router, the snapshot agent, the network layer) are in `und-agentic-browser/advanced`; the MCP server, `und serve` and Web Bot Auth have their own entry points (`/mcp`, `/serve`, `/identity`). ESM and CommonJS `require` both work.
+
 Contracts, the router's rules and the full page API: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ### CLI
@@ -181,11 +195,13 @@ und scrape https://example.com https://example.org     # robots.txt + per-host r
 und engines                                            # what is available on this machine
 ```
 
-`und --help` lists every command and flag. The network is locked down by default:
+`und --help` lists every command and flag. `und fetch` also reads JSON, plain text and PDF responses (best-effort PDF text extraction). Exit codes: `0` ok, `1` error (network, engine, page), `2` usage, `3` blocked by policy or robots.txt (or a sensitive action nobody confirmed), `4` HTTP error status (the body is still printed); `und scrape` exits `0` if at least one URL succeeded.
+
+The network is locked down by default:
 
 ```text
 $ und fetch http://127.0.0.1:9/
-und: error [POLICY_VIOLATION]: blocked by policy (ssrf): 127.0.0.1 resolves to non-public address 127.0.0.1 (set allowPrivateNetwork to permit)
+und: error [POLICY_VIOLATION]: blocked by policy (ssrf): 127.0.0.1 resolves to non-public address 127.0.0.1 (pass --allow-private-network to permit)
 $ und fetch file:///etc/passwd
 und: error [POLICY_VIOLATION]: blocked by policy (scheme-denied): file: URLs are not allowed for navigation
 ```
@@ -383,7 +399,7 @@ Why: sites have a right to know when software is reading them, and evasion turns
 - **Some sites block headless Chromium** with bot checks (Hacker News-style checks, for example). und will not evade them. Use `--headed`, a hand-off, or the site's API.
 - **Image-borne instructions** are invisible to text snapshots. A vision model reading screenshots is exposed to them and relies on the action-side controls.
 - **TypeScript only.** No Python SDK, and code export targets Playwright Test in TypeScript only.
-- **Not on npm yet.** Install from a clone for now.
+- **Not on npm yet.** Install from GitHub (`npm install github:mayank-urnextdoor/und-agentic-browser`) or a clone.
 
 ## Documentation
 

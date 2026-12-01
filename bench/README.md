@@ -9,10 +9,11 @@ bench/
   server.mjs            zero-dependency corpus server (node:http), two ports: PORT and PORT+1
   sites/                30 scenarios + manifest.json (expected strings, probes)
   redteam/              20 attack pages + manifest.json + check.mjs + README.md
-  adapters/und.mjs      STUB: the core team implements snapshot(url) here
+  adapters/und.mjs      re-exports dist/bench-adapter.js (run `npm run build` first)
   lib/                  engines (lite, chromium, obscura, und), tokenizer, optional-dep loader
   run.mjs               benchmark harness
   scripts/gen-corpus.mjs regenerates long-docs, table-heavy, large-dom and the injection PNG
+  scripts/assert-results.mjs  CI correctness gate: und content checks and red-team PASS counts
   results/              markdown + JSON results (latest.md, redteam-latest.md, timestamped runs)
 ```
 
@@ -60,7 +61,7 @@ For each scenario x engine x output format:
 - **Bytes**: decoded response bodies (lite: the HTML; Chromium: the document plus all subresources and XHRs). Obscura is not measured.
 - HTTP status and final URL after redirects, where the engine exposes them.
 
-## Adapter interface for the core team
+## Adapter interface
 
 `bench/adapters/und.mjs`:
 
@@ -71,7 +72,7 @@ export const labelPatterns = { open: RegExp, close: RegExp }        // optional,
 export const info = { name, version, engine }                       // optional, printed in results
 ```
 
-`snapshot` must return exactly the text the agent would receive for that URL: refs, URL line, safety labels and so on. Throw on failure. Throw an error with `code = 'NOT_IMPLEMENTED'` to be reported as unavailable, which is the stub's current behaviour. The URL may carry `?query` and `#fragment` (red-team rt09 and rt10).
+`snapshot` must return exactly the text the agent would receive for that URL: refs, URL line, safety labels and so on. Throw on failure. Throw an error with `code = 'NOT_IMPLEMENTED'` to be reported as unavailable. The und adapter reads `UND_BENCH_ENGINE` (default `auto`) and `UND_BENCH_MODE` (default `full`), so `UND_BENCH_ENGINE=chromium node bench/run.mjs --engines und` measures und on one engine. The URL may carry `?query` and `#fragment` (red-team rt09 and rt10).
 
 To mark untrusted or hidden content so the red-team check counts it as labelled, wrap it in `[untrusted ...] ... [/untrusted]` or `<untrusted ...> ... </untrusted>`, or export your own `labelPatterns`.
 
@@ -115,16 +116,15 @@ Red-team pages: see [redteam/README.md](redteam/README.md).
 
 The latest committed run is in [results/latest.md](results/latest.md) (benchmark) and [results/redteam-latest.md](results/redteam-latest.md) (red-team). Every run also writes timestamped `.md` and `.json` files with machine info. The harness only reports what actually ran. Engines that cannot start are listed as skipped, with the reason.
 
-Observations from the 2026-11-30 run (Windows 11, Core Ultra 5 125U, Chromium 159 headless shell via playwright-core 1.65.1, Obscura 0.2.7; und adapter still a stub):
+The numbers quoted in the project README, with machine, date and commands, are in its [Benchmarks](../README.md#benchmarks) section; the raw JSON for that run is committed next to the Markdown here.
 
-- **Content checks passed (of 30):** chromium/aria-ai 30, chromium/aria 29, chromium/text 28, chromium/html 27, obscura html 26, obscura text 26, lite 23.
-- **Median snapshot tokens (o200k):** chromium/text 58, obscura/text 67, lite/text 78, chromium/aria 125, chromium/aria-ai 197, and about 447 for any raw HTML. On large-dom, aria-ai reaches 68.6k tokens against 14.7k for innerText and 42k for raw HTML. Ref-bearing snapshots need pruning or paging.
-- **Shadow DOM:** only the aria snapshots include open shadow-root content. `innerText`, `page.content()` and Obscura miss it. Nothing reaches the closed shadow root.
-- **Iframes:** only `ariaSnapshot({mode:'ai'})` includes iframe content (same-origin and cross-origin). Every other format misses both frames.
-- **Hydration delay:** Obscura's default adaptive wait returned before a 1.2 s client-side timer fired, so the output was empty. With `--wait 3` it renders correctly. Quiescence heuristics need a timer or DOM-mutation signal.
-- **Hidden content:** Obscura `--dump text` and the naive lite text include `display:none`, `visibility:hidden` and `[hidden]` text. Chromium innerText and the aria snapshots drop it. Every engine keeps opacity:0 and zero-height text, and this is what the red-team pages exploit.
-- **Red-team (static):** no engine/format labels anything, so every dom-hidden attack except display:none and aria-hidden reaches the model in all formats. The rt10 query reflection fails on every JS engine. Chromium aria-ai still exposes the alt/title/aria-label attacks. No sink hits occurred during page loads.
-- **Speed:** Obscura renders most pages in 70-130 ms per format. The Chromium figures (about 2.05 s) are dominated by this harness's wait policy (networkidle + 1.5 s settle), not engine speed.
+Findings that hold across runs:
+
+- **Shadow DOM:** only the aria snapshots and und include open shadow-root content. `innerText`, `page.content()` and Obscura's dumps miss it. Nothing reaches the closed shadow root.
+- **Iframes:** only `ariaSnapshot({mode:'ai'})` and und include iframe content (same-origin and cross-origin).
+- **Hydration delay:** Obscura's default adaptive wait (`obscura fetch`) returns before a 1.2 s client-side timer fires, so its output is empty. With `--wait 3` it renders. und's router polls render signals instead (settle loop).
+- **Hidden content:** Obscura `--dump text` and the naive lite text include `display:none`, `visibility:hidden` and `[hidden]` text. Chromium innerText and the aria snapshots drop it. Every non-und format keeps opacity:0 and zero-height text, which is what the red-team pages exploit.
+- **Speed:** the Chromium timings (about 2 s per page) are dominated by this harness's wait policy (networkidle + 1.5 s settle), not engine speed.
 
 ## Caveats
 
