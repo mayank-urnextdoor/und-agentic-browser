@@ -25,7 +25,7 @@ und replay flow.json --live             # watch a replay; hand-off steps wait fo
 und record https://example.com --out flow.json
 ```
 
-Each prints a URL such as `http://127.0.0.1:53817/?token=...`. Open it on the same machine.
+Each prints a URL such as `http://127.0.0.1:53817/?token=...`. Open it on the same machine. The link works once: opening it starts a session in that browser and a new link is minted, so a copy left in history or a log is dead. `und mcp --live` prints the current link again (and keeps its URL file up to date) whenever an approval or hand-off is waiting.
 
 From code:
 
@@ -84,7 +84,7 @@ Without a CDP engine (screenshots only, or `lite`) input cannot be forwarded; th
 | Measure | Detail |
 |---|---|
 | Loopback only | Binds `127.0.0.1` (or `::1`); other addresses are refused. |
-| Token | 192-bit random token in the printed URL. The first request swaps it for an `HttpOnly; SameSite=Strict` cookie scoped to the port and redirects to `/`, so the token leaves the address bar and history. `Authorization: Bearer <token>` also works for scripts. No credentials: `401`; wrong ones: `403`. |
+| Token | The printed URL carries a single-use link token. The first request swaps it for a fresh random `HttpOnly; SameSite=Strict` session cookie scoped to a random path (`/s/<random>/`, because cookies are not port-specific) and redirects there, so the token leaves the address bar; a new link token is minted for the next person. Scripts use `Authorization: Bearer <token>` with the separate API token (`LiveView.token`), which never appears in a URL. No credentials: `401`; wrong ones: `403`. |
 | DNS rebinding | Requests whose `Host` is not the loopback address and port are rejected (`403`). |
 | CSRF | State changes are `POST` with `application/json`, a same-origin `Origin`, and `Sec-Fetch-Site` same-origin; plus the SameSite cookie. |
 | CSP | `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`. No inline script or style, no third-party origins. Also `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, `no-store`, COOP/CORP same-origin. |
@@ -102,7 +102,7 @@ Treat the URL like a password while the process runs: anyone who can open it on 
 - `LiveServer`: `url`, `origin`, `token`, `watching` (someone has the view open: an event stream, or a poll in the last 10 s).
 - `UndPage` additions: `handoff(reason, { timeoutMs?, snapshot? })`, `handoffActive`, `events` (`action`, `navigate`, `snapshot`, `handoff`, `engine`, `close`), `onBeforeAction(hook)`, `handoffHandler`. `UndBrowser`: `events` (`page`), `handoffHandler`, `openPages()`.
 
-HTTP routes (all need the cookie or bearer token): `GET /`, `GET /assets/app.js`, `GET /assets/app.css`, `GET /api/state`, `GET /api/events` (server-sent events: `state`, `frame`), `GET /api/frame` (latest frame, for polling), `POST /api/confirm {id, decision: 'approve'|'deny'}`, `POST /api/handoff/done {id}`, `POST /api/handoff/input {id, event}`.
+HTTP routes (all need the session cookie or bearer token; in a browser they live under `/s/<random>/`): `GET /`, `GET /assets/app.js`, `GET /assets/app.css`, `GET /api/state`, `GET /api/events` (server-sent events: `state`, `frame`), `GET /api/frame` (latest frame, for polling), `POST /api/confirm {id, decision: 'approve'|'deny'}`, `POST /api/handoff/done {id}`, `POST /api/handoff/input {id, event}`.
 
 ## Limitations
 

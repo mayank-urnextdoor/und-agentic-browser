@@ -70,7 +70,7 @@ flowchart TB
 | `src/snapshot/types.ts` | **Contract**: `SnapshotOptions`, `RawNode`, `RawSnapshot`, `Snapshot`, `RefInfo`, `LinkInfo`, `PageSignals`. |
 | `src/snapshot/tokens.ts` | `estimateTokens` (characters / 4, labelled `~`). |
 | `src/policy/policy.ts` | `Policy`: URL checks, SSRF, allowlists, task scope, `authorize` (actions), `authorizeRequest` (network requests), confirmation summaries, pre-approvals, audit. |
-| `src/policy/gate.ts` | **Contract**: `Gate`, `GateAction`, `GateVerdict`, `ConfirmHandler`, `ConfirmationSummary`; `sensitiveActionGate` (default), `allowAllGate`, `composeGates`; confirm handlers `autoDeny`, `allowAll`, `approveWithin({ origins })` (pre-approves actions that stay on given origins; used by `und replay --approve-origin`). |
+| `src/policy/gate.ts` | **Contract**: `Gate`, `GateAction`, `GateVerdict`, `ConfirmHandler`, `ConfirmationSummary`; `sensitiveActionGate` (default), `allowAllGate`, `composeGates`; confirm handlers `autoDeny`, `allowAll`, `approveWithin({ origins })` (answers `'auto'` for gated actions that stay on the given exact origins, so they are approved by rule and audited as such; used by `und replay --approve-origin`). |
 | `src/policy/risk.ts`, `src/policy/taint.ts` | `SafetyState`: Rule of Two (untrusted input, sensitive access, external action), taint tracking of page-derived data and its encodings. |
 | `src/policy/secrets.ts` | `SecretVault` (`secret:name` values, origin binding, `UND_SECRETS_FILE`, `UND_SECRET_<NAME>`), scrubbing. |
 | `src/policy/audit.ts` | `AuditSink`, `JsonlAuditLog` (hash chain, HMAC with `UND_AUDIT_KEY`), `MemoryAuditLog`, verification, entry redaction. |
@@ -202,14 +202,15 @@ policy.authorizeRequest(request): Promise<{ allowed: boolean; rule?; reason? }> 
 
 interface Gate { beforeAction(a: GateAction): GateVerdict | Promise<GateVerdict> }
 type GateVerdict = { decision: 'allow' } | { decision: 'deny'; reason } | { decision: 'needsConfirmation'; reason };
-type ConfirmHandler = (action: GateAction, reason: string, summary: ConfirmationSummary) => Promise<boolean>;
+type ConfirmAnswer = boolean | 'auto';   // true: a person approved; 'auto': approved by a rule (audited, no pre-approval)
+type ConfirmHandler = (action: GateAction, reason: string, summary: ConfirmationSummary) => ConfirmAnswer | Promise<ConfirmAnswer>;
 ```
 
 `authorize` collects findings from every layer, then decides once:
 
 1. **Deny rules**: write-origin allowlist, dangerous link schemes and the read scope for link clicks and GET forms, vault binding (`secret-missing`, `secret-origin`), taint in `deny` mode, gate `deny`.
 2. **Ask rules**: write scope for POST forms, secret typed into a non-secret field, taint (default mode), Rule of Two, gate `needsConfirmation`.
-3. Any deny: audit and throw `PolicyViolationError`. Any ask: build one `ConfirmationSummary` (destination, data with secrets masked, every rule that asked) and call `confirm` once. No handler, or a "no", throws `ConfirmationRequiredError` (fail closed). An approval pre-approves the action's destination for requests made inside the action window (5 s), never for the page's background requests.
+3. Any deny: audit and throw `PolicyViolationError`. Any ask: build one `ConfirmationSummary` (destination, data with secrets masked, every rule that asked) and call `confirm` once. No handler, or a "no", throws `ConfirmationRequiredError` (fail closed). A human approval (`true`) pre-approves the action's destination for requests made inside the action window (5 s), never for the page's background requests.
 
 `authorizeRequest` applies the read / write scope, taint and pre-approvals to network requests (Chromium request interception, `lite` per hop, the pinning proxy for connections). Gates see only the length of typed values, never the values. The default gate is `sensitiveActionGate()`.
 
@@ -264,7 +265,7 @@ Confirmation goes through the `ConfirmBroker`. The MCP gate (secret input, login
 
 `UndPage` emits `action`, `navigate`, `snapshot`, `handoff`, `engine` and `close` events and accepts `onBeforeAction` hooks. Nothing in them changes how actions are authorised.
 
-- `LiveHub` subscribes to those events, tails the audit sink, implements `ConfirmHandler` (approval cards) and `HandoffHandler`, and drives a `PageMirror` (CDP screencast and input forwarding on Chromium / `cdp`; polled screenshots otherwise). `LiveServer` serves it on loopback with a token swapped for an `HttpOnly; SameSite=Strict` cookie, Host and Origin checks, and a strict CSP. See [docs/live-view.md](docs/live-view.md).
+- `LiveHub` subscribes to those events, tails the audit sink, implements `ConfirmHandler` (approval cards) and `HandoffHandler`, and drives a `PageMirror` (CDP screencast and input forwarding on Chromium / `cdp`; polled screenshots otherwise). `LiveServer` serves it on loopback: the printed link is single-use and is swapped for an `HttpOnly; SameSite=Strict` session cookie on a random path (`/s/<random>/`); Host, Origin and Sec-Fetch-Site checks and a strict CSP apply. See [docs/live-view.md](docs/live-view.md).
 - `Recorder` turns successful agent actions and human input into a JSON flow with several locators per target and `{{variables}}` instead of typed values. `replayFlow` resolves each step against a fresh snapshot, falls back through locators and a fuzzy role + name match, and reports healed steps. See [docs/record-replay.md](docs/record-replay.md).
 
 ## Identity

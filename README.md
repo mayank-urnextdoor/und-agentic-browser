@@ -180,7 +180,7 @@ blocked: blocked by policy (read-scope): https://attacker.example is outside the
 
 - Always call `browser.close()`: engines run child processes that keep Node alive.
 - Errors are typed: `PolicyViolationError`, `ConfirmationRequiredError`, `NetworkError`, `ActionError`, `EvaluationError`, `StaleRefError` and more, all with a `code`.
-- For unattended runs of a known flow, `approveWithin({ origins: ['https://app.example.com'] })` is a ready-made `confirm` handler that approves gated actions staying on those origins and refuses everything else.
+- For unattended runs of a known flow, `approveWithin({ origins: ['https://app.example.com'] })` is a ready-made `confirm` handler: gated actions that stay on those exact origins are approved by rule (and audited as automatic approvals); everything else is refused. By default, uploads, downloads, clipboard, exfiltration (taint) and write-scope checks are not auto-approved.
 - `und-agentic-browser` is the stable surface. Building blocks (engine classes, `registerEngine`, the router, the snapshot agent, the network layer) are in `und-agentic-browser/advanced`; the MCP server, `und serve` and Web Bot Auth have their own entry points (`/mcp`, `/serve`, `/identity`). ESM and CommonJS `require` both work.
 
 Contracts, the router's rules and the full page API: [ARCHITECTURE.md](ARCHITECTURE.md).
