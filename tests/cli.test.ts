@@ -83,10 +83,11 @@ describe('und CLI', () => {
 
   it('blocks loopback without --allow-private-network and file:// always', async () => {
     const r = await run('fetch', `${srv.url}/static`, '--engine', 'lite');
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(3); // exit code 3: blocked by policy
     expect(r.err).toContain('POLICY_VIOLATION');
+    expect(r.err).toContain('--allow-private-network');
     const f = await run('fetch', 'file:///etc/passwd', '--engine', 'lite');
-    expect(f.code).toBe(1);
+    expect(f.code).toBe(3);
     expect(f.err).toMatch(/scheme-denied|not allowed/);
   });
 

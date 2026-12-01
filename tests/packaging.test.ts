@@ -52,6 +52,14 @@ describe.skipIf(!enabled)('npm package', () => {
     expect(files).toContain('LICENSE');
     expect(files.some((f) => f.startsWith('src/') || f.startsWith('tests/') || f.startsWith('bench/'))).toBe(false);
     expect(files.some((f) => /\.env|private-key/.test(f))).toBe(false);
+    // No source maps without sources.
+    expect(files.some((f) => f.endsWith('.map'))).toBe(false);
+  });
+
+  it('require() works from CommonJS (Node >= 22.12 loads the ESM build)', async () => {
+    fs.writeFileSync(path.join(work, 'smoke.cjs'), "const u = require('und-agentic-browser'); const a = require('und-agentic-browser/advanced'); console.log(JSON.stringify({ c: typeof u.createBrowser, v: u.VERSION, p: typeof a.PinningProxy }));\n");
+    const { stdout } = await promisify(execFile)(process.execPath, ['smoke.cjs'], { cwd: work, encoding: 'utf8' });
+    expect(JSON.parse(stdout.trim().split('\n').pop()!)).toEqual({ c: 'function', v: VERSION, p: 'function' });
   });
 
   it('npx und --version / doctor / fetch', async () => {
@@ -69,18 +77,19 @@ describe.skipIf(!enabled)('npm package', () => {
       import { WebBotAuthSigner, userAgentToken } from 'und-agentic-browser/identity';
       import { startServe, FILTERED_METHODS } from 'und-agentic-browser/serve';
       import { createMcpServer } from 'und-agentic-browser/mcp';
-      import { obscuraFactory, ManagedCdpEngine, LiveHub, Recorder, sensitiveActionGate } from 'und-agentic-browser';
+      import { LiveHub, Recorder, sensitiveActionGate, approveWithin } from 'und-agentic-browser';
+      import { obscuraFactory, ManagedCdpEngine, PinningProxy } from 'und-agentic-browser/advanced';
       const b = await createBrowser({ engine: 'lite', policy: { allowPrivateNetwork: true }, memory: false });
       const p = await b.newPage();
       await p.goto(process.argv[2]);
       const md = await p.markdown();
       await b.close();
-      console.log(JSON.stringify({ VERSION, md: md.includes('Hello fixture'), signer: typeof WebBotAuthSigner, ua: userAgentToken(), serve: typeof startServe, denied: FILTERED_METHODS.denied.length > 0, mcp: typeof createMcpServer, more: [obscuraFactory.name, typeof ManagedCdpEngine, typeof LiveHub, typeof Recorder, typeof sensitiveActionGate].join(',') }));
+      console.log(JSON.stringify({ VERSION, md: md.includes('Hello fixture'), signer: typeof WebBotAuthSigner, ua: userAgentToken(), serve: typeof startServe, denied: FILTERED_METHODS.denied.length > 0, mcp: typeof createMcpServer, more: [obscuraFactory.name, typeof ManagedCdpEngine, typeof LiveHub, typeof Recorder, typeof sensitiveActionGate, typeof approveWithin, typeof PinningProxy].join(',') }));
     `;
     fs.writeFileSync(path.join(work, 'smoke.mjs'), script);
     const { stdout } = await promisify(execFile)(process.execPath, ['smoke.mjs', `${srv.url}/static`], { cwd: work, encoding: 'utf8' });
     const out = JSON.parse(stdout) as Record<string, unknown>;
-    expect(out).toMatchObject({ VERSION, md: true, signer: 'function', serve: 'function', denied: true, mcp: 'function', more: 'obscura,function,function,function,function' });
+    expect(out).toMatchObject({ VERSION, md: true, signer: 'function', serve: 'function', denied: true, mcp: 'function', more: 'obscura,function,function,function,function,function,function' });
     expect(String(out.ua)).toContain('und-agentic-browser/');
   });
 });

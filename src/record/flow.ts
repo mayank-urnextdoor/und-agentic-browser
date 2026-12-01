@@ -185,3 +185,20 @@ export function describeStep(s: FlowStep): string {
       return `hand-off to a human: ${s.reason}`;
   }
 }
+
+/**
+ * What `und replay` needs for a flow: one `--var` per variable without a default. Secret
+ * variables (passwords, one-time codes, card numbers) are shown as vault references
+ * (`--var password=secret:password` with `UND_SECRET_PASSWORD`), because a literal value
+ * typed into a secret field needs a human to confirm it.
+ */
+export function replayHint(flow: Flow): string | undefined {
+  const needed = Object.entries(flow.vars).filter(([, d]) => d.default === undefined);
+  if (!needed.length) return undefined;
+  const args = needed.map(([n, d]) => (d.secret ? `--var ${n}=secret:${n}` : `--var ${n}=...`));
+  const secrets = needed.filter(([, d]) => d.secret).map(([n]) => `UND_SECRET_${n.toUpperCase()}`);
+  let hint = `replay needs: ${args.join(' ')}`;
+  if (secrets.length) hint += `\n  secret:<name> values come from the local vault: set ${secrets.join(', ')} (or put them in UND_SECRETS_FILE)`;
+  if (secrets.length) hint += '\n  (a literal value in a secret field needs a human: --live, or --approve-origin <origin> for unattended runs)';
+  return hint;
+}

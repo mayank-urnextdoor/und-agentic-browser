@@ -19,7 +19,7 @@ import {
   signatureParamsValue,
   userAgentToken,
 } from '../src/identity/index.js';
-import { LiteEngine, PlaywrightEngine, Policy, CHROMIUM_CAPABILITIES, DEFAULT_USER_AGENT, PRODUCT_TOKEN } from '../src/index.js';
+import { LiteEngine, PlaywrightEngine, Policy, CHROMIUM_CAPABILITIES, DEFAULT_USER_AGENT, PRODUCT_TOKEN } from '../src/advanced.js';
 import { hasChromium, memoryIO, tmpDir } from './helpers.js';
 
 // ---------------------------------------------------------------------------

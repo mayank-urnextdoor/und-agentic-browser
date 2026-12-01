@@ -9,6 +9,8 @@
  * - CONNECT (HTTPS, WSS, WS): host:port is checked, then the tunnel is dialled the same way.
  *
  * Denied requests get `403` with `x-und-policy: denied` (plain HTTP) or a refused tunnel.
+ * Hosts that do not resolve are a network failure, not a policy decision: the connection is
+ * dropped (plain HTTP) or the tunnel fails with 502, and the audit log records `error`.
  * Signature headers (Web Bot Auth) are added to plain-HTTP requests when the policy has a
  * signer; HTTPS is end-to-end encrypted, so it cannot be signed here.
  */
@@ -50,6 +52,8 @@ export interface PolicyProxyEvent {
   reason?: string;
   /** Policy rule that denied it. */
   rule?: string;
+  /** Not a policy refusal: the target could not be reached (DNS failure). */
+  network?: boolean;
 }
 
 export interface PolicyProxy {
@@ -63,7 +67,9 @@ export async function startPolicyProxy(policy: Policy, opts: { onEvent?: (e: Pol
   const timeoutMs = opts.timeoutMs ?? 60_000;
   const emit = (e: PolicyProxyEvent) => {
     opts.onEvent?.(e);
-    if (!e.allowed) void policy.audit({ action: 'request', sessionId: 'serve', outcome: 'blocked', destination: e.target, reason: e.reason, rules: e.rule ? [e.rule] : undefined }).catch(() => undefined);
+    if (e.allowed) return;
+    if (e.network) void policy.audit({ action: 'request', sessionId: 'serve', outcome: 'error', destination: e.target, error: e.reason }).catch(() => undefined);
+    else void policy.audit({ action: 'request', sessionId: 'serve', outcome: 'blocked', destination: e.target, reason: e.reason, rules: e.rule ? [e.rule] : undefined }).catch(() => undefined);
   };
   /**
    * Same Policy as every other command, plus the task scope where the proxy can see it:
@@ -92,6 +98,11 @@ export async function startPolicyProxy(policy: Policy, opts: { onEvent?: (e: Pol
       return;
     }
     const d0 = await policy.checkUrl(url.href, 'request');
+    if (!d0.allowed && d0.network) {
+      emit({ kind: 'http', target: url.href, allowed: false, reason: d0.reason, network: true });
+      req.socket.destroy();
+      return;
+    }
     const d = d0.allowed ? scopeCheck(url.href, req.method) : d0;
     if (!d.allowed) {
       emit({ kind: 'http', target: url.href, allowed: false, reason: d.reason, rule: d.rule });
@@ -144,6 +155,11 @@ export async function startPolicyProxy(policy: Policy, opts: { onEvent?: (e: Pol
     const host = m[1]!;
     const port = m[2]!;
     const d0 = await policy.checkUrl(`https://${host}:${port}/`, 'request');
+    if (!d0.allowed && d0.network) {
+      emit({ kind: 'connect', target, allowed: false, reason: d0.reason, network: true });
+      client.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+      return;
+    }
     const d = d0.allowed ? scopeCheck(`https://${host}:${port}/`, undefined) : d0;
     if (!d.allowed) {
       emit({ kind: 'connect', target, allowed: false, reason: d.reason, rule: d.rule });

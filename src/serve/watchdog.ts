@@ -9,6 +9,16 @@
  * This is defence in depth: the CDP filter and Chromium itself already refuse the known
  * ways onto those URLs. It reacts to events, so a page could run for the few milliseconds
  * between the navigation and the close.
+ *
+ * Document gate (`checkDocument`, when the policy has a task read scope or an origin
+ * allowlist): every page and iframe session intercepts its own document requests
+ * (`Fetch.enable` for resource type Document) and refuses those outside the scope with
+ * `Fetch.failRequest` (net::ERR_BLOCKED_BY_CLIENT). That covers navigations the CDP filter
+ * never sees: link clicks, form submissions, `location = ...` from page script, redirects
+ * and window.open. New targets are attached paused (`waitForDebuggerOnStart`) and resumed
+ * only after interception is on, so a popup cannot load before the gate is in place.
+ *
+ * Downloads: they are denied for every context; each attempt is reported (`onDownload`).
  */
 import type { CdpMessage } from './cdp-filter.js';
 import { isForbiddenUrl } from './cdp-filter.js';
@@ -21,24 +31,47 @@ interface TargetInfo {
 
 export type WatchdogSend = (method: string, params: Record<string, unknown>, sessionId: string) => void;
 
+export type DocumentVerdict = { allowed: true } | { allowed: false; rule: string; reason: string };
+
+export interface WatchdogOptions {
+  /** Decide a document request (top-level navigation or iframe). Without it documents are not intercepted. */
+  checkDocument?: (url: string, topLevel: boolean) => DocumentVerdict;
+  /** A document request was refused. */
+  onBlocked?: (url: string, rule: string, reason: string) => void;
+  /** A download was attempted (and denied). */
+  onDownload?: (url: string, filename?: string) => void;
+}
+
 export class TargetWatchdog {
   /** Sessions owned by the watchdog (root + one per page, frame and worker). */
   readonly own = new Set<string>();
   /** Watchdog session -> top-level page target it belongs to. */
   private readonly pageOf = new Map<string, string>();
+  /** Download guids already reported (Browser.* and Page.* both announce a download). */
+  private readonly downloads = new Set<string>();
+
+  /** Watchdog session -> its target id (a page's main frame id is its target id). */
+  private readonly targetOf = new Map<string, string>();
 
   constructor(
     readonly rootSession: string,
     private readonly send: WatchdogSend,
     private readonly log: (line: string) => void = () => undefined,
+    private readonly opts: WatchdogOptions = {},
   ) {
     this.own.add(rootSession);
+  }
+
+  private get gating(): boolean {
+    return this.opts.checkDocument !== undefined;
   }
 
   /** Start discovering and auto-attaching targets. */
   start(): void {
     this.send('Target.setDiscoverTargets', { discover: true }, this.rootSession);
-    this.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, this.rootSession);
+    this.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: this.gating, flatten: true }, this.rootSession);
+    // Download attempts are reported to this session (behaviour stays "deny").
+    this.send('Browser.setDownloadBehavior', { behavior: 'deny', eventsEnabled: true }, this.rootSession);
   }
 
   owns(sessionId: string | undefined): boolean {
@@ -68,11 +101,41 @@ export class TargetWatchdog {
         const parentPage = m.sessionId && m.sessionId !== this.rootSession ? this.pageOf.get(m.sessionId) : undefined;
         const page = info.type === 'page' || !parentPage ? info.targetId : parentPage;
         if (page) this.pageOf.set(child, page);
+        if (info.targetId) this.targetOf.set(child, info.targetId);
         if (isForbiddenUrl(info.url)) this.close(info.url!, page, info.targetId);
         if (info.type === 'page' || info.type === 'iframe') {
           this.send('Page.enable', {}, child);
-          this.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, child);
+          if (this.gating) this.send('Fetch.enable', { patterns: [{ resourceType: 'Document', requestStage: 'Request' }] }, child);
+          this.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: this.gating, flatten: true }, child);
         }
+        // Commands on a session run in order: interception is on before the target resumes.
+        if (p.waitingForDebugger) this.send('Runtime.runIfWaitingForDebugger', {}, child);
+        return;
+      }
+      case 'Fetch.requestPaused': {
+        const sid = m.sessionId;
+        if (!sid) return;
+        const requestId = p.requestId as string;
+        const url = ((p.request as { url?: string } | undefined)?.url ?? '') as string;
+        const topLevel = p.frameId !== undefined && p.frameId === this.targetOf.get(sid) && this.pageOf.get(sid) === this.targetOf.get(sid);
+        const v = /^https?:/i.test(url) && this.opts.checkDocument ? this.opts.checkDocument(url, topLevel) : ({ allowed: true } as const);
+        if (v.allowed) this.send('Fetch.continueRequest', { requestId }, sid);
+        else {
+          this.log(`refused ${topLevel ? 'navigation' : 'frame document'} ${url}: ${v.reason}`);
+          this.opts.onBlocked?.(url, v.rule, v.reason);
+          this.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }, sid);
+        }
+        return;
+      }
+      case 'Browser.downloadWillBegin':
+      case 'Page.downloadWillBegin': {
+        const url = p.url as string | undefined;
+        const guid = p.guid as string | undefined;
+        if (guid && this.downloads.has(guid)) return;
+        if (guid) this.downloads.add(guid);
+        if (this.downloads.size > 1000) this.downloads.clear();
+        this.log(`download denied: ${url ?? '(unknown URL)'}`);
+        this.opts.onDownload?.(url ?? '', p.suggestedFilename as string | undefined);
         return;
       }
       case 'Target.detachedFromTarget': {
@@ -80,6 +143,7 @@ export class TargetWatchdog {
         if (child && child !== this.rootSession) {
           this.own.delete(child);
           this.pageOf.delete(child);
+          this.targetOf.delete(child);
         }
         return;
       }

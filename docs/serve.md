@@ -45,9 +45,12 @@ client ──WS──▶ und serve: token, Host/Origin checks, CDP filter ──
   every session. The proxy only sees what Chromium sends to the network: `file:` and other
   local schemes never reach it, which is why the CDP allowlist and the watchdog below matter
   as much as the proxy.
-- **Policy options**: `--allow-private-network`, `--trusted-host host[:port]`, `--block-host`,
-  `--allow-origin` (navigation allowlist; checked on `Page.navigate`/`Target.createTarget`,
-  the proxy enforces SSRF/blocklist for every request).
+- **Policy options**: `--allow-private-network`, `--trusted-host host[:port]`, `--block-host`
+  (alias `--blocked-hosts`), `--allow-origin` (alias `--allowed-origins`; top-level navigation
+  allowlist, enforced on every document load, see "Task scope" below; the proxy enforces
+  SSRF/blocklist for every request). Both list flags are repeatable and comma-separated.
+  A host that does not resolve is a network error (the connection fails, audited as `error`),
+  not a policy refusal.
 
 ## Access control
 
@@ -127,7 +130,19 @@ the root connection, so it grants nothing the root connection doesn't.
 browser context; each context the client creates gets the same before the client sees its id,
 and client calls to `setDownloadBehavior` are rewritten to `deny`. The profile's download
 directory points inside the throwaway profile, so a download that slipped through would be
-deleted with the session and never land in the server user's folders.
+deleted with the session and never land in the server user's folders. Every attempt is logged
+(`download denied: <url>`) and, with `--audit`, recorded as `action: download, outcome: denied`
+(rule `downloads-disabled`). Clients see the download canceled; fetch the file with a request
+of your own (e.g. Playwright's `page.request.get(url)`) if you need its bytes.
+
+**Uploads.** `DOM.setFileInputFiles` is refused because it reads paths on the *server's* disk.
+Send file contents instead: Playwright's `locator.setInputFiles({ name, mimeType, buffer })`
+works over `und serve` (it builds the files in the page). Puppeteer's `elementHandle.uploadFile()`
+uses the refused method.
+
+**Request interception.** A `Fetch.continueRequest` the filter refuses (e.g. rewriting the URL
+to `file:` or a private address) is answered with an error *and* the paused request is failed
+(`net::ERR_BLOCKED_BY_CLIENT`), so the page does not hang until its timeout.
 
 **Watchdog.** A private browser-level CDP session (never forwarded to the client) discovers
 every target and auto-attaches every page; each page and out-of-process iframe session watches
@@ -147,8 +162,9 @@ events, so it cannot stop a script that runs in the milliseconds before the clos
   check and connect is not possible for proxied traffic.
 - HTTPS bodies are opaque to the proxy (CONNECT tunnel): policy is per host:port, and Web Bot
   Auth signatures are only added to plain-HTTP requests.
-- `--allow-origin` (navigation allowlist) is checked on navigation commands; sub-resources to
-  other origins are allowed as long as they pass SSRF/blocklist checks.
+- `--allow-origin` (navigation allowlist) is checked on every top-level document load (CDP
+  navigations, link clicks, form posts, script navigations, popups, redirects); sub-resources
+  and iframes on other origins are allowed as long as they pass SSRF/blocklist checks.
 - No per-session CPU/memory quotas beyond `--max-sessions`; run it in a container with limits.
 - The allowed domains still give the client full control of its own pages, including
   `Runtime.evaluate` in any frame, `Fetch.fulfillRequest` (serve any response body),
@@ -161,4 +177,4 @@ events, so it cannot stop a script that runs in the milliseconds before the clos
 
 ## Task scope and audit
 
-`und serve` uses the same Policy as the other commands. `--scope-read <origins>` refuses CDP navigations (`Page.navigate`, `Target.createTarget`) outside the read scope; with `--strict-scope` the policy proxy refuses every request outside it. `--scope-write <origins>` refuses plain-HTTP state-changing requests (POST, PUT, ...) outside the write scope; HTTPS tunnels only expose host and port, so their method is not visible to the proxy. There is no human in the loop here, so anything that would need confirmation is refused. `--audit <file>` writes requests refused by the policy proxy to a hash-chained JSONL log (refused CDP commands go to the server log).
+`und serve` uses the same Policy as the other commands. `--scope-read <origins>` refuses every document outside the read scope, however the navigation starts: CDP navigations (`Page.navigate`, `Target.createTarget`) are refused by the filter, and the watchdog intercepts the document requests of every page and iframe (`Fetch` with resource type `Document`) and fails those outside the scope with `net::ERR_BLOCKED_BY_CLIENT`: link clicks, form submissions, `location = ...` from page script, `window.open` popups, redirects and iframes. New targets are attached paused and resumed only once interception is on, so a popup cannot load before the check. Sub-resources (scripts, images, XHR, WebSockets) are not limited unless you add `--strict-scope`, which makes the policy proxy refuse every request outside the read scope. Refused documents are logged and audited (`outcome: blocked`, rule `read-scope`). `--scope-write <origins>` refuses plain-HTTP state-changing requests (POST, PUT, ...) outside the write scope; HTTPS tunnels only expose host and port, so their method is not visible to the proxy. There is no human in the loop here, so anything that would need confirmation is refused. `--audit <file>` writes requests refused by the policy proxy to a hash-chained JSONL log (refused CDP commands go to the server log).

@@ -116,13 +116,16 @@ export class RobotsTxt {
   /** The group that applied: our product token, `*`, or null when no group matched. */
   readonly matchedAgent: string | null;
   readonly sitemaps: string[];
+  /** Why robots.txt could not be used, when `disallowAll` comes from a failed fetch (HTTP 503, network error, policy). */
+  readonly unavailableReason: string | undefined;
 
   constructor(
     rules: RobotsRule[],
     crawlDelaySec?: number,
     disallowAll = false,
-    extra: { contentUsage?: ContentUsageRule[]; contentSignal?: Record<string, string>; matchedAgent?: string | null; sitemaps?: string[] } = {},
+    extra: { contentUsage?: ContentUsageRule[]; contentSignal?: Record<string, string>; matchedAgent?: string | null; sitemaps?: string[]; unavailableReason?: string } = {},
   ) {
+    this.unavailableReason = extra.unavailableReason;
     this.rules = rules;
     this.crawlDelaySec = crawlDelaySec;
     this.disallowAll = disallowAll;
@@ -136,8 +139,8 @@ export class RobotsTxt {
     return new RobotsTxt([]);
   }
 
-  static disallowEverything(): RobotsTxt {
-    return new RobotsTxt([], undefined, true);
+  static disallowEverything(reason?: string): RobotsTxt {
+    return new RobotsTxt([], undefined, true, reason ? { unavailableReason: reason } : {});
   }
 
   static parse(text: string, token: string = PRODUCT_TOKEN): RobotsTxt {
@@ -309,11 +312,11 @@ export class RobotsCache {
         maxRedirects: 5,
       });
       if (res.status >= 200 && res.status < 300) return RobotsTxt.parse(res.body);
-      if (res.status === 429) return RobotsTxt.disallowEverything();
+      if (res.status === 429) return RobotsTxt.disallowEverything('robots.txt answered HTTP 429');
       if (res.status >= 400 && res.status < 500) return RobotsTxt.allowAll();
-      return RobotsTxt.disallowEverything();
-    } catch {
-      return RobotsTxt.disallowEverything();
+      return RobotsTxt.disallowEverything(`robots.txt answered HTTP ${res.status}`);
+    } catch (err) {
+      return RobotsTxt.disallowEverything(`robots.txt could not be fetched: ${(err as Error).message}`);
     }
   }
 

@@ -13,6 +13,7 @@ import type { AgentCommand, AgentState } from '../snapshot/page-agent.js';
 import type { RawNode, RawSnapshot } from '../snapshot/types.js';
 import { createAgentState, pageAgent } from '../snapshot/page-agent.js';
 import { safeFetch } from '../net/http.js';
+import { extractPdfText, isPdf } from '../net/pdf-text.js';
 import { DEFAULT_USER_AGENT } from '../version.js';
 import { BaseSession } from './base-session.js';
 import type {
@@ -31,6 +32,71 @@ export const LITE_CAPABILITIES: EngineCapabilities = { js: false, layout: false,
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/** How the lite engine renders a response, by Content-Type (and a sniff for unlabelled bodies). */
+export type LiteContentKind = 'html' | 'text' | 'json' | 'pdf' | 'binary';
+
+const TEXT_TYPES = /^(text\/|application\/(javascript|ecmascript|x-javascript|x-sh|csv|sql|graphql|yaml|x-yaml|toml)\b)/;
+const OCTET = new Set(['application/octet-stream', 'binary/octet-stream']);
+
+export function liteContentKind(contentType: string, raw?: Uint8Array): LiteContentKind {
+  const ct = contentType.toLowerCase().split(';')[0]!.trim();
+  if (ct === 'application/pdf' || (raw && (ct === '' || OCTET.has(ct)) && isPdf(raw))) return 'pdf';
+  if (ct === '' || ct.includes('html') || ct.endsWith('/xml') || ct.endsWith('+xml')) return 'html';
+  if (ct === 'application/json' || ct.endsWith('+json') || ct === 'text/json') return 'json';
+  if (TEXT_TYPES.test(ct)) return 'text';
+  if (raw && OCTET.has(ct) && looksLikeText(raw)) return 'text';
+  return 'binary';
+}
+
+/** No NUL bytes and valid UTF-8 in the first 4 KB. */
+function looksLikeText(raw: Uint8Array): boolean {
+  const head = raw.subarray(0, 4096);
+  if (head.includes(0)) return false;
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(head.subarray(0, Math.max(0, head.length - 4)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function htmlPage(title: string, body: string): string {
+  return `<html><head><title>${escapeHtml(title)}</title></head><body>${body}</body></html>`;
+}
+
+/** HTML for a non-HTML response, so every dump (markdown, text, snapshot) reads it sensibly. */
+function nonHtmlDocument(kind: Exclude<LiteContentKind, 'html'>, body: string, raw: Uint8Array, contentType: string, url: string): string {
+  let name = url;
+  try {
+    name = decodeURIComponent(new URL(url).pathname.split('/').pop() || '') || url;
+  } catch {
+    /* keep the URL */
+  }
+  switch (kind) {
+    case 'json': {
+      let pretty = body;
+      try {
+        pretty = JSON.stringify(JSON.parse(body), null, 2);
+      } catch {
+        /* not valid JSON: show it as received */
+      }
+      return htmlPage('', `<pre><code class="language-json">${escapeHtml(pretty)}</code></pre>`);
+    }
+    case 'text':
+      return htmlPage('', `<pre>${escapeHtml(body)}</pre>`);
+    case 'pdf': {
+      const pdf = extractPdfText(raw);
+      const pages = pdf.pages.filter((t) => t.trim());
+      const title = pdf.title ?? name;
+      if (!pages.length) return htmlPage(title, '');
+      const paras = pages.map((t) => t.split(/\n{2,}/).map((para) => `<p>${escapeHtml(para).replace(/\n/g, '<br>')}</p>`).join('')).join('<hr>');
+      return htmlPage(title, `<main>${paras}</main>`);
+    }
+    case 'binary':
+      return htmlPage(name, `<p>${escapeHtml(contentType || 'binary')} response (${raw.byteLength} bytes) not shown.</p>`);
+  }
 }
 
 interface LiteFrame {
@@ -131,7 +197,7 @@ export class LiteSession extends BaseSession {
   private doc: Document | undefined;
   private agentState: AgentState = createAgentState();
 
-  constructor(opts: SessionOptions, jar: CookieJar = new CookieJar()) {
+  constructor(opts: SessionOptions, jar: CookieJar = newJar()) {
     super(opts);
     this.userAgent = opts.userAgent ?? DEFAULT_USER_AGENT;
     this.jar = jar;
@@ -160,6 +226,7 @@ export class LiteSession extends BaseSession {
       userAgent: this.userAgent,
       timeoutMs: effectiveTimeout(opts.timeoutMs, this.timeoutMs),
       cookieJar: this.jar,
+      destination: 'document',
       // Redirect hops of an agent navigation get the network-layer checks (taint on a hop to
       // another origin: a same-origin open redirect), like Chromium's intercepted hops.
       onRedirect: async (next) => {
@@ -167,9 +234,8 @@ export class LiteSession extends BaseSession {
         if (!d.allowed) throw new PolicyViolationError(d.rule, next, d.reason);
       },
     });
-    const ct = res.contentType.toLowerCase();
-    const isHtml = ct === '' || ct.includes('html') || ct.includes('xml');
-    const html = isHtml ? res.body : `<html><head><title></title></head><body><pre>${escapeHtml(res.body)}</pre></body></html>`;
+    const kind = liteContentKind(res.contentType, res.raw);
+    const html = kind === 'html' ? res.body : nonHtmlDocument(kind, res.body, res.raw, res.contentType, res.finalUrl);
     this.load(res.finalUrl, html);
     const retryAfter = res.headers.get('retry-after') ?? undefined;
     return { url, finalUrl: res.finalUrl, status: res.status, contentType: res.contentType, redirects: res.redirects, ...(retryAfter ? { retryAfter } : {}) };
@@ -209,7 +275,7 @@ export class LiteSession extends BaseSession {
     }
     if (!/^https?:/i.test(url)) return Promise.resolve(null);
     // Same policy (scheme, origins, SSRF) and cookie jar as the top document.
-    return safeFetch(url, { policy: this.policy, userAgent: this.userAgent, timeoutMs: Math.min(this.timeoutMs, 10_000), cookieJar: this.jar, kind: 'request', maxBytes: 2 * 1024 * 1024 })
+    return safeFetch(url, { policy: this.policy, userAgent: this.userAgent, timeoutMs: Math.min(this.timeoutMs, 10_000), cookieJar: this.jar, kind: 'request', destination: 'iframe', maxBytes: 2 * 1024 * 1024 })
       .then((res) => (/html|xml/i.test(res.contentType) || res.contentType === '' ? make(res.finalUrl, res.body) : null))
       .catch(() => null);
   }
@@ -297,21 +363,36 @@ export class LiteSession extends BaseSession {
     return all.filter((c) => hosts.some((h) => h === c.domain.replace(/^\./, '') || (c.domain.startsWith('.') && h.endsWith(c.domain))));
   }
 
+  /**
+   * Restore cookies (storageState, escalation, setCookies). Host-only cookies (no leading dot,
+   * the Playwright convention) are stored without a Domain attribute, which is what they are:
+   * tough-cookie would otherwise run its public-suffix check on the host and drop cookies for
+   * hosts like `httpbin.org`. A domain cookie whose domain is refused is kept host-only for
+   * that host. Nothing is dropped silently: refusals are reported with a process warning.
+   */
   async setCookies(cookies: Cookie[]): Promise<void> {
     for (const c of cookies) {
       const domain = c.domain.replace(/^\./, '');
-      const tc = new ToughCookie({
-        key: c.name,
-        value: c.value,
-        domain,
-        path: c.path || '/',
-        httpOnly: c.httpOnly,
-        secure: c.secure,
-        sameSite: c.sameSite.toLowerCase(),
-        hostOnly: !c.domain.startsWith('.'),
-        expires: c.expires > 0 ? new Date(c.expires * 1000) : 'Infinity',
-      });
-      await this.jar.setCookie(tc, `${c.secure ? 'https' : 'http'}://${domain}${c.path || '/'}`, { ignoreError: true });
+      const hostOnly = !c.domain.startsWith('.');
+      const make = (withDomain: boolean) =>
+        new ToughCookie({
+          key: c.name,
+          value: c.value,
+          ...(withDomain ? { domain } : {}),
+          path: c.path || '/',
+          httpOnly: c.httpOnly,
+          secure: c.secure,
+          sameSite: c.sameSite.toLowerCase(),
+          expires: c.expires > 0 ? new Date(c.expires * 1000) : 'Infinity',
+        });
+      const host = domain.includes(':') && !domain.startsWith('[') ? `[${domain}]` : domain;
+      const url = `${c.secure ? 'https' : 'http'}://${host}${c.path?.startsWith('/') ? c.path : '/'}`;
+      try {
+        await this.jar.setCookie(make(!hostOnly), url);
+      } catch (err) {
+        const kept = !hostOnly && (await this.jar.setCookie(make(false), url).then(() => true, () => false));
+        warnOnce(`lite: cookie "${c.name}" for ${c.domain} ${kept ? 'was restored as host-only' : 'could not be restored'}: ${(err as Error).message}`);
+      }
     }
   }
 
@@ -324,6 +405,19 @@ export class LiteSession extends BaseSession {
   }
 }
 
+/** Cookie jar with the rules a browser applies (special-use names like *.test and localhost allowed). */
+function newJar(): CookieJar {
+  return new CookieJar(undefined, { allowSpecialUseDomain: true, rejectPublicSuffixes: true });
+}
+
+const warned = new Set<string>();
+function warnOnce(message: string): void {
+  if (warned.has(message)) return;
+  if (warned.size > 200) warned.clear();
+  warned.add(message);
+  process.emitWarning(message, { code: 'UND_LITE_COOKIE' });
+}
+
 export class LiteEngine implements Engine {
   readonly name = 'lite';
   readonly cost = 0;
@@ -334,7 +428,7 @@ export class LiteEngine implements Engine {
   async newSession(opts: SessionOptions): Promise<Session> {
     let jar: CookieJar | undefined;
     if (opts.contextGroup !== undefined) {
-      jar = this.jars.get(opts.contextGroup) ?? new CookieJar();
+      jar = this.jars.get(opts.contextGroup) ?? newJar();
       this.jars.set(opts.contextGroup, jar);
     }
     return LiteSession.create(opts, jar);

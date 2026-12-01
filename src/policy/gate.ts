@@ -6,7 +6,8 @@
  * payments, uploads, downloads, messages/posts, consent dialogs and cross-origin forms.
  */
 import type { RefInfo } from '../snapshot/types.js';
-import { originOf } from './origin.js';
+import type { AuditEntry } from './audit.js';
+import { matchesAnyOrigin, originOf } from './origin.js';
 
 export type ActionKind =
   | 'goto'
@@ -118,11 +119,76 @@ export interface ConfirmationSummary {
 }
 
 /**
- * Called when an action needs a human. Resolve `true` to proceed. The summary shows the
- * exact data and destination with secrets masked. MCP servers wire this to elicitation;
- * live view wires it to a dialog; batch jobs use `autoDeny`.
+ * Called when an action needs a human. Return (or resolve) `true` to proceed. The summary
+ * shows the exact data and destination with secrets masked. MCP servers wire this to
+ * elicitation; live view wires it to a dialog; batch jobs use `autoDeny`, unattended replays
+ * of known flows use `approveWithin`.
  */
-export type ConfirmHandler = (action: GateAction, reason: string, summary: ConfirmationSummary) => Promise<boolean>;
+export type ConfirmHandler = (action: GateAction, reason: string, summary: ConfirmationSummary) => boolean | Promise<boolean>;
+
+export interface ApproveWithinOptions {
+  /**
+   * Origins the pre-approval covers (origin patterns: `https://app.example.com`,
+   * `*.example.com`, `http://localhost:3000`). An action is approved only if the page it
+   * happens on AND its destination (form action, link, request URL) are all inside them.
+   */
+  origins: string[];
+  /** Action kinds covered. Default: every kind except `upload`, `download` and `clipboard`. */
+  kinds?: ActionKind[];
+  /**
+   * Confirmation rules covered. Default `['gate', 'rule-of-two']`: the sensitive-action gate
+   * (password / OTP forms, risky buttons) and the Rule of Two. Exfiltration (`taint`), write
+   * scope and secret-target confirmations are never pre-approved unless listed here.
+   */
+  rules?: string[];
+  /** Asked for everything outside the pre-approval (e.g. a live view). Default: reject. */
+  fallback?: ConfirmHandler;
+  /** Called for every automatic approval (e.g. to print it). */
+  onApprove?: (action: GateAction, summary: ConfirmationSummary) => void;
+  /**
+   * Audit target (usually the Policy): each automatic approval is recorded as an extra entry
+   * (`outcome: confirmed`, rule `pre-approved`), next to the policy's own `confirmed` entry.
+   */
+  audit?: { audit(entry: Omit<AuditEntry, 'ts'>): Promise<void> | void };
+}
+
+const NOT_BY_DEFAULT: ReadonlySet<ActionKind> = new Set<ActionKind>(['upload', 'download', 'clipboard']);
+
+/**
+ * A ConfirmHandler that pre-approves confirmations for actions that stay within the given
+ * origins (non-interactive replays of a known flow, `und replay --approve-origin`). Anything
+ * else goes to `fallback` (default: rejected, fail closed).
+ *
+ *   const policy = new Policy({ confirm: approveWithin({ origins: ['https://app.example.com'] }) });
+ */
+export function approveWithin(opts: ApproveWithinOptions): ConfirmHandler {
+  const origins = opts.origins.map((o) => o.trim()).filter(Boolean);
+  if (!origins.length) throw new Error('approveWithin: at least one origin is required');
+  const rules = new Set(opts.rules ?? ['gate', 'rule-of-two']);
+  const kinds = opts.kinds ? new Set(opts.kinds) : undefined;
+  const inside = (url: string | undefined) => !!url && !!originOf(url) && matchesAnyOrigin(origins, url);
+  return async (action, reason, summary) => {
+    const kindOk = kinds ? kinds.has(action.kind) : !NOT_BY_DEFAULT.has(action.kind);
+    const urls = [action.pageUrl || undefined, summary.destination ?? action.destination ?? action.url].filter((u): u is string => !!u);
+    const ok = kindOk && urls.length > 0 && urls.every(inside) && summary.rules.length > 0 && summary.rules.every((r) => rules.has(r));
+    if (!ok) return opts.fallback ? await opts.fallback(action, reason, summary) : false;
+    try {
+      opts.onApprove?.(action, summary);
+    } catch {
+      /* observers never break the approval */
+    }
+    await opts.audit?.audit({
+      action: action.kind,
+      sessionId: action.sessionId,
+      outcome: 'confirmed',
+      url: action.pageUrl || action.url,
+      destination: summary.destination,
+      rules: ['pre-approved', ...summary.rules],
+      reason: `pre-approved within ${origins.join(', ')}: ${summary.reasons.join('; ')}`,
+    });
+    return true;
+  };
+}
 
 /** Rejects every confirmation (headless batch jobs: anything sensitive simply does not happen). */
 export const autoDeny: ConfirmHandler = async () => false;

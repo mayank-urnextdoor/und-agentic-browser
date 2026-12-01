@@ -18,23 +18,33 @@ Usage: und serve [options]
                              Also UND_SERVE_TOKEN. "--token generate" prints a random one.
   --max-sessions <n>         Concurrent browsers (default 4; one fresh Chromium per connection)
   --idle-timeout <seconds>   Close idle sessions (default 300)
-  --allow-private-network    Let pages reach localhost / private IPs (SSRF protection off)
-  --trusted-host <host[:port]>  Allow one private host (repeatable)
-  --block-host <pattern>     Always block a host, e.g. *.ads.example (repeatable)
-  --allow-origin <pattern>   Only allow navigation to these origins (repeatable)
-  --scope-read <list>        Task read scope (comma-separated origins): CDP navigations outside it are
-                             refused; with --strict-scope every request must stay inside it
-  --scope-write <list>       Task write scope: plain-HTTP POST/PUT/... outside it are refused
-  --strict-scope             Apply the read scope to every request (sub-resources too)
-  --audit <file>             Hash-chained JSONL audit log of refused requests/commands (und audit verify)
   --allow-ws-origin <origin> Accept WebSocket upgrades from this browser Origin (repeatable)
   --allow-host <name>        Accept this Host header (e.g. a Docker service name; repeatable)
 
-Environment: UND_SERVE_TOKEN, UND_SERVE_HOST, UND_SERVE_PORT, UND_SERVE_ALLOW_HOSTS (comma-separated),
-             UND_CHROMIUM_ARGS, UND_CHROMIUM_EXECUTABLE, UND_ALLOW_PRIVATE_NETWORK, UND_HEADLESS
-  --headful                  Show the browser windows
+Policy:
+  --allow-private-network    Let pages reach localhost / private IPs (SSRF protection off)
+  --trusted-host <host[:port]>  Allow one private host (repeatable)
+  --block-host <pattern>     Always block a host, e.g. *.ads.example (repeatable or comma-separated;
+                             alias --blocked-hosts)
+  --allow-origin <pattern>   Only allow top-level navigation to these origins, including link clicks
+                             and script navigations (repeatable or comma-separated; alias --allowed-origins)
+  --scope-read <list>        Task read scope (comma-separated origins): every document outside it is
+                             refused (CDP navigations, link clicks, form posts, JS navigations, iframes)
+  --scope-write <list>       Task write scope: plain-HTTP POST/PUT/... outside it are refused
+  --strict-scope             Also apply the read scope to sub-resources (scripts, images, XHR, WebSockets)
+  --audit <file>             Hash-chained JSONL audit log of refused requests/commands and denied
+                             downloads (und audit verify)
+
+Browser:
+  --headed                   Show the browser windows (alias --headful)
   --sandbox                  Keep Chromium's OS sandbox on (off by default, like Playwright)
   --chromium-arg <arg>       Extra Chromium flag (repeatable; also UND_CHROMIUM_ARGS, space-separated)
+
+Downloads are always denied (and audited); file uploads from the server's disk (DOM.setFileInputFiles)
+are refused: send file contents instead (Playwright setInputFiles with a buffer).
+
+Environment: UND_SERVE_TOKEN, UND_SERVE_HOST, UND_SERVE_PORT, UND_SERVE_ALLOW_HOSTS (comma-separated),
+             UND_CHROMIUM_ARGS, UND_CHROMIUM_EXECUTABLE, UND_ALLOW_PRIVATE_NETWORK, UND_HEADLESS
 
 Connect:
   puppeteer.connect({ browserURL: 'http://127.0.0.1:9222', headers: { Authorization: 'Bearer <t>' } })
@@ -59,7 +69,9 @@ export async function runServe(argv: string[], io: CliIO): Promise<number> {
         'allow-private-network': { type: 'boolean' },
         'trusted-host': { type: 'string', multiple: true },
         'block-host': { type: 'string', multiple: true },
+        'blocked-hosts': { type: 'string', multiple: true },
         'allow-origin': { type: 'string', multiple: true },
+        'allowed-origins': { type: 'string', multiple: true },
         'scope-read': { type: 'string', multiple: true },
         'scope-write': { type: 'string', multiple: true },
         'strict-scope': { type: 'boolean' },
@@ -67,6 +79,7 @@ export async function runServe(argv: string[], io: CliIO): Promise<number> {
         'allow-ws-origin': { type: 'string', multiple: true },
         'allow-host': { type: 'string', multiple: true },
         headful: { type: 'boolean' },
+        headed: { type: 'boolean' },
         sandbox: { type: 'boolean' },
         'chromium-arg': { type: 'string', multiple: true },
         help: { type: 'boolean', short: 'h' },
@@ -95,6 +108,7 @@ export async function runServe(argv: string[], io: CliIO): Promise<number> {
   }
   const envArgs = (process.env.UND_CHROMIUM_ARGS ?? '').split(/\s+/).filter(Boolean);
   const csv = (x: string[] | undefined) => (x ?? []).flatMap((s) => s.split(',')).map((s) => s.trim()).filter(Boolean);
+  const orUndefined = (x: string[]) => (x.length ? x : undefined);
   const scopeRead = csv(v['scope-read']);
   const scopeWrite = csv(v['scope-write']);
   if ((scopeWrite.length || v['strict-scope']) && !scopeRead.length) {
@@ -113,13 +127,14 @@ export async function runServe(argv: string[], io: CliIO): Promise<number> {
       policy: {
         allowPrivateNetwork: v['allow-private-network'] === true || env.allowPrivateNetwork,
         trustedHosts: v['trusted-host'],
-        blockedHosts: v['block-host'],
-        allowedOrigins: v['allow-origin'],
+        blockedHosts: orUndefined(csv([...(v['block-host'] ?? []), ...(v['blocked-hosts'] ?? [])])),
+        allowedOrigins: orUndefined(csv([...(v['allow-origin'] ?? []), ...(v['allowed-origins'] ?? [])])),
+        hintStyle: 'cli',
         scope: scopeRead.length ? { read: scopeRead, write: scopeWrite, subresources: v['strict-scope'] ? 'read' : 'any' } : undefined,
         audit: auditFile ? new JsonlAuditLog(auditFile) : undefined,
       },
       executablePath: env.chromiumExecutable,
-      headless: v.headful ? false : env.headless,
+      headless: v.headful || v.headed ? false : env.headless,
       sandbox: v.sandbox === true,
       chromiumArgs: [...envArgs, ...(v['chromium-arg'] ?? [])],
       allowOrigins: v['allow-ws-origin'],
