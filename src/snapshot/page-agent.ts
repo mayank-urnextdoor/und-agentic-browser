@@ -109,6 +109,9 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
   /** Frame qualifier for refs (`f1e3`); empty for the main document. */
   const refPrefix = command.cmd === 'snapshot' ? (command.prefix ?? '') : '';
   const LEAF_ROLES = new Set(['button', 'link', 'heading', 'img', 'textbox', 'searchbox', 'combobox', 'listbox', 'checkbox', 'radio', 'switch', 'slider', 'spinbutton', 'option', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'progressbar', 'meter', 'iframe', 'treeitem']);
+  // Pager controls by name ("More", "Next ›", "« Older posts"...) and pager containers by class / id / label.
+  const PAGER_NAME = /^[‹«<]?\s*(more|load more|show more|see more|next|next page|older|older posts|older entries|newer|newer posts|newer entries|prev|previous|previous page)\s*[›»>]?$/i;
+  const PAGER_CONTAINER = /(^|[\s_-])(pagination|pager|paginator|paging|page-numbers|page-nav|pagenav)([\s_-]|$)/i;
   const COPY_BUTTON = /^(copy|copy code|copy to clipboard|copied!?|copy link)$/i;
   const SECRET_AUTOCOMPLETE = /(^|\s)(current-password|new-password|one-time-code|cc-number|cc-csc|cc-exp|cc-exp-month|cc-exp-year)(\s|$)/i;
   const SECRET_HINT = /pass(word|wd|code|phrase)?|\botp\b|one.?time|2fa|mfa|totp|verification.?code|security.?code|auth.?code|\bcvv|\bcvc|\bcsc\b|card.?(number|no)|cc-?num|\bpin\b|\bssn\b|secret|api.?key|token/i;
@@ -744,6 +747,22 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       if (hidden.samples.length < 10) hidden.samples.push(clip(s, 300));
     }
 
+    // Pagination: rel=next/prev, a pager container, or a link named like a pager control.
+    // Page-number links ("2", "3") only count inside a pager container.
+    function isPager(el: Element, name: string): boolean {
+      if (/(^|\s)(next|prev|previous)(\s|$)/i.test(attr(el, 'rel') ?? '')) return true;
+      const label = name.replace(/\s+/g, ' ').trim();
+      if (PAGER_NAME.test(label)) return true;
+      let c: Element | null = el.parentElement;
+      for (let i = 0; c && i < 4; i++, c = c.parentElement) {
+        const hint = `${attr(c, 'aria-label') ?? ''} ${attr(c, 'class') ?? ''} ${attr(c, 'id') ?? ''}`;
+        if (PAGER_CONTAINER.test(hint)) return /^[‹«<]?\s*\d{1,5}\s*[›»>]?$/.test(label) || /^(first|last|[‹«›»<>]{1,2})$/i.test(label);
+        const t = tagOf(c);
+        if (t === 'body' || t === 'main' || t === 'article') break;
+      }
+      return false;
+    }
+
     function describeElement(el: Element, role: string, interactive: boolean, flagHidden: boolean): RawNode {
       const t = tagOf(el);
       const name = clip(accName(el, role), 120);
@@ -769,6 +788,7 @@ export function pageAgent(doc: Document, command: AgentCommand, explicitState?: 
       if (role === 'link') {
         const h = attr(el, 'href');
         if (h !== null) n.href = absUrl(h, base);
+        if (h !== null && isPager(el, name)) n.pager = true;
       }
       if (t === 'input' || t === 'textarea' || t === 'select' || el.hasAttribute('contenteditable')) {
         const type = t === 'input' ? (attr(el, 'type') ?? 'text').toLowerCase() : t;

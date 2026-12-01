@@ -117,3 +117,40 @@ describe('snapshot: images, file inputs, app shells', () => {
     expect(fine.warnings.some((w) => w.kind === 'app-shell')).toBe(false);
   });
 });
+
+describe('snapshot: pagination survives truncation (news.ycombinator.com)', () => {
+  const html = fixture('hn-front.html');
+  const url = 'https://news.ycombinator.com/';
+
+  it('the default 5,000-token full snapshot keeps the "More" link (rel=next) that interactive mode shows', () => {
+    const full = snap(html, { maxTokens: 5000 }, url);
+    expect(full.truncated).toBe(true);
+    expect(full.tokens).toBeLessThanOrEqual(5000);
+    expect(full.text).toMatch(/link "More" \[ref=e\d+\] -> \/\?p=2$/m);
+    const interactive = snap(html, { mode: 'interactive', maxTokens: 5000 }, url);
+    expect(interactive.text).toContain('link "More"');
+  });
+
+  it('flags pager controls: rel=next/prev, named More/Next/Older, page numbers only inside a pager', () => {
+    const page = `<html><body><main><h1>Listing</h1><p>${'Body text. '.repeat(20)}</p>
+      <ul>${Array.from({ length: 6 }, (_, i) => `<li><a href="/item/${i}">Item ${i}</a> <a href="/user/${i}">${i + 2}</a></li>`).join('')}</ul>
+      <a href="/l?after=x" rel="next">Load the rest</a> <a href="/older">Older posts »</a> <a href="/tags">More tags here</a>
+      <nav aria-label="Pagination"><a href="/p/1">« Prev</a> <a href="/p/2">2</a> <a href="/p/3">3</a> <a href="/about">About</a></nav>
+      </main></body></html>`;
+    const pagers: string[] = [];
+    const visit = (l: RawSnapshot['nodes']) => l.forEach((n) => (n.pager && pagers.push(n.name ?? ''), n.children && visit(n.children)));
+    visit(raw(page, 'https://site.test/').nodes);
+    expect(pagers).toEqual(['Load the rest', 'Older posts »', '« Prev', '2', '3']);
+  });
+
+  it('a tight budget keeps pager links ahead of the listing and other chrome, even inside a navigation landmark', () => {
+    const rows = Array.from({ length: 120 }, (_, i) => `<li><a href="/story/${i}">Story number ${i} with a reasonably long title about something</a></li>`).join('');
+    const menu = Array.from({ length: 200 }, (_, i) => `<a href="/m/${i}">M${i}</a>`).join(' ');
+    const page = `<html><body><header><nav>${menu}</nav></header><main><h1>Stories</h1><ol>${rows}</ol></main><nav class="pagination"><a href="/?p=2" rel="next">Next</a> <a href="/?p=3">3</a></nav></body></html>`;
+    const s = snap(page, { maxTokens: 600 }, 'https://site.test/');
+    expect(s.truncated).toBe(true);
+    expect(s.text).toContain('link "Next"');
+    expect(s.text).toContain('link "3"');
+    expect(s.text).not.toContain('Story number 119');
+  });
+});

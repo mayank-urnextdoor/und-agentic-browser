@@ -57,6 +57,12 @@ export interface RawNode {
   inViewport?: boolean;
   /** Node is actionable. */
   interactive?: boolean;
+  /**
+   * Pagination control: a link with rel=next/prev, a link inside a pager container
+   * (pagination nav / list), or a link named More / Next / Older / Previous...
+   * Kept first when a token budget truncates the snapshot.
+   */
+  pager?: boolean;
   /** Structural CSS path used to re-locate the element in another engine. */
   path?: string;
   /** 1-based ordinal among interactive elements with the same tag, name and href (fallback for `path`). */
