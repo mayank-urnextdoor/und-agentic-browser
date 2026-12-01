@@ -1,22 +1,99 @@
-# und-agentic-browser
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.svg">
+  <img alt="und-agentic-browser: a browser for AI agents. Cheap per page, hard to hijack. Each page starts on the cheapest engine (lite), escalates to Obscura and Chromium only when needed, and the whole ladder sits inside a policy enforced outside the model." src="docs/images/hero-light.svg" width="100%">
+</picture>
 
-**A browser layer for AI agents: cheap per page, and built to hold up against hostile pages.**
+<p align="center">
+  <a href="https://github.com/mayank-urnextdoor/und-agentic-browser/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/mayank-urnextdoor/und-agentic-browser/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
+  <a href="package.json"><img alt="Node >= 22.12" src="https://img.shields.io/badge/node-%3E%3D22.12-339933.svg"></a>
+  <a href="https://github.com/mayank-urnextdoor/und-agentic-browser/releases"><img alt="Release v0.1.0" src="https://img.shields.io/badge/release-v0.1.0-informational.svg"></a>
+  <a href="docs/mcp.md"><img alt="MCP server: stdio and Streamable HTTP" src="https://img.shields.io/badge/MCP-stdio%20%7C%20HTTP-6f42c1.svg"></a>
+  <a href="CONTRIBUTING.md"><img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg"></a>
+</p>
 
-[![CI](https://github.com/mayank-urnextdoor/und-agentic-browser/actions/workflows/ci.yml/badge.svg)](https://github.com/mayank-urnextdoor/und-agentic-browser/actions/workflows/ci.yml)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Node >= 22.12](https://img.shields.io/badge/node-%3E%3D22.12-339933.svg)](package.json)
+Agents read far more pages than they act on, and most pages don't need a full browser. **und** starts each page on a plain HTTP + HTML parser and moves to a JavaScript engine (Obscura, Lightpanda, a remote CDP browser or Chromium) only when the page needs one. The model gets a compact snapshot with stable element refs, whichever engine served the page.
 
-Agents read far more pages than they act on, and most pages don't need a full browser. und starts each page on a plain HTTP + HTML parser and moves to a JavaScript engine (Obscura, Lightpanda, a remote CDP browser or Chromium) only when the page needs one. The model gets a compact snapshot with stable element refs, whichever engine served the page.
+Every page is treated as hostile, and so is the model's judgement once it has read one. Network rules, secret handling, human confirmation and an audit log are enforced in code, outside the model. It runs as an MCP server, a TypeScript library, a CLI, and a policy-enforcing CDP endpoint for Puppeteer and Playwright.
 
-Every page is treated as hostile, and so is the model's judgement once it has read one. Network rules (SSRF, schemes, task scope), secret handling, human confirmation and an audit log are enforced in code outside the model. The layer runs as an MCP server, a TypeScript library, a CLI, and a policy-enforcing CDP endpoint for Puppeteer and Playwright.
+> **Status: 0.1.0, early.** Not on npm yet: install from GitHub or a clone ([Quick start](#quick-start)). Apache-2.0. Release notes: [CHANGELOG.md](CHANGELOG.md) and [GitHub releases](https://github.com/mayank-urnextdoor/und-agentic-browser/releases).
 
-> **Status: 0.1.0, early.** Not on npm yet: install from GitHub or a clone (below). Apache-2.0.
+<p align="center">
+  <a href="#why-und">Why und</a> ·
+  <a href="#what-it-looks-like">Demo</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#feature-tour">Features</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#comparison">Comparison</a> ·
+  <a href="#security">Security</a> ·
+  <a href="#limitations">Limitations</a> ·
+  <a href="#documentation">Docs</a>
+</p>
 
-[What it looks like](#what-it-looks-like) · [Quick start](#quick-start) · [Feature tour](#feature-tour) · [Comparison](#comparison) · [Benchmarks](#benchmarks) · [Security](#security) · [No stealth](#no-stealth) · [Limitations](#limitations) · [Docs](#documentation) · [Contributing](#contributing)
+## Why und
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+**Cheapest engine per page**<br>
+`lite` first; Obscura, Lightpanda, CDP or Chromium only on evidence that the page needs it. On the bench corpus, 25 of 30 pages never left `lite`. `--explain` shows every step.
+
+</td>
+<td width="33%" valign="top">
+
+**Snapshots built for models**<br>
+Refs that survive engine switches, `diff` mode, token budgets that keep interactive elements. 30/30 content checks at about half the tokens of Chromium's AI snapshot.
+
+</td>
+<td width="33%" valign="top">
+
+**Safety outside the model**<br>
+Task scope, SSRF with DNS pinning, taint guard, Rule of Two, origin-bound secrets, hash-chained audit. 0 of 20 injection pages reach the model unlabelled.
+
+</td>
+</tr>
+<tr>
+<td width="33%" valign="top">
+
+**Human in the loop**<br>
+Logins, payments, posts and secret fields need approval: MCP elicitation, a local live view, or a single-use token. Hand-off for CAPTCHAs and MFA.
+
+</td>
+<td width="33%" valign="top">
+
+**Works where you are**<br>
+MCP server (stdio or Streamable HTTP), TypeScript library (ESM and CommonJS), `und` CLI, and `und serve` for Puppeteer and Playwright.
+
+</td>
+<td width="33%" valign="top">
+
+**Honest identity, no stealth**<br>
+An honest User-Agent token, optional Web Bot Auth signatures, robots.txt in `und scrape`. No fingerprint spoofing or CAPTCHA solving, by policy.
+
+</td>
+</tr>
+</table>
 
 ## What it looks like
 
-A client-rendered page. The cheap engine sees an empty shell, so the router escalates and says why (`und fetch` against the offline corpus in [`bench/`](bench/)):
+An MCP client asks und to type a password. und does not do it. It returns a summary and a single-use token bound to that exact action, so the model has to ask the user. After approval, the retry fills the field, moves the page from `lite` to Chromium (typing needs JavaScript), and the snapshot shows the value as `[REDACTED]`:
+
+<p align="center">
+  <img alt="MCP transcript: browser_fill on a password returns CONFIRMATION REQUIRED with a summary and a single-use confirm token; the retry with the token fills the field, the engine switches from lite to chromium, and the snapshot shows value=[REDACTED]" src="docs/images/demo-confirm.svg" width="700">
+</p>
+
+With a client that supports MCP elicitation, the user is asked directly and the model never sees a token. With `--live`, approvals can also be given in a local [live view](docs/live-view.md). How tokens are bound and why: [docs/mcp.md](docs/mcp.md#human-confirmation).
+
+A client-rendered page: the cheap engine sees an empty shell, so the router escalates and says why (`und fetch` against the offline corpus in [`bench/`](bench/)):
+
+<p align="center">
+  <img alt="und fetch --explain on a client-rendered page: lite escalated because only noscript content was meaningful, obscura served the page, and the snapshot carries refs e1 to e3 inside an untrusted envelope" src="docs/images/demo-explain.svg" width="700">
+</p>
+
+<details>
+<summary>Full text of both transcripts (copyable)</summary>
 
 ```text
 $ und fetch http://127.0.0.1:5070/spa-router/ --allow-private-network --dump snapshot --mode interactive --explain
@@ -50,7 +127,7 @@ router: served by "obscura" (started with "obscura": remembered for 127.0.0.1:50
   1. obscura  ok            462ms
 ```
 
-An MCP client without elicitation asks the server to type a password. The server does not do it. It returns a summary and a single-use token bound to that exact action, and the model has to ask the user (trimmed transcript):
+The confirmation exchange (trimmed transcript, MCP client without elicitation):
 
 ```text
 >>> browser_fill {"ref": "e2", "value": "hunter2-demo"}
@@ -72,7 +149,7 @@ Engine: switched "lite" -> "chromium" (fill requires capability "js" which lite 
     - textbox "Password" [ref=e2] [required] [secret] type=password value=[REDACTED]
 ```
 
-With a client that supports MCP elicitation, the user is asked directly and the model never sees a token. With `--live`, approvals can also be given in a local [live view](docs/live-view.md). How tokens are bound and why: [docs/mcp.md](docs/mcp.md#human-confirmation).
+</details>
 
 ## Quick start
 
@@ -88,13 +165,18 @@ node dist/cli/bin.js doctor                 # checks Node, engines, and that Chr
 
 Until the package is on npm, `und` below means `node /path/to/und-agentic-browser/dist/cli/bin.js`.
 
-### MCP (Claude Code, Claude Desktop, Cursor, VS Code)
+### MCP
 
 Claude Code:
 
 ```sh
 claude mcp add --scope user und -- node /path/to/und-agentic-browser/dist/cli/bin.js mcp
 ```
+
+Add `--live --live-open` to watch the agent, approve actions, and take over for CAPTCHAs or MFA in your browser. On Windows, write the path with forward slashes (`C:/Users/you/und-agentic-browser/dist/cli/bin.js`) or doubled backslashes.
+
+<details>
+<summary>Claude Desktop, Cursor, VS Code</summary>
 
 Claude Desktop (`claude_desktop_config.json`) and Cursor (`~/.cursor/mcp.json`):
 
@@ -116,7 +198,12 @@ VS Code (`.vscode/mcp.json`):
 }
 ```
 
-Without a clone, npm can install and build straight from GitHub. The first run takes a few minutes (it installs dev dependencies and compiles), so run it once by hand before an MCP client starts it:
+</details>
+
+<details>
+<summary>Without a clone (npx from GitHub)</summary>
+
+npm can install and build straight from GitHub. The first run takes a few minutes (it installs dev dependencies and compiles), so run it once by hand before an MCP client starts it:
 
 ```sh
 npx -y github:mayank-urnextdoor/und-agentic-browser --version     # first run: install + build
@@ -125,7 +212,9 @@ claude mcp add --scope user und -- npx -y github:mayank-urnextdoor/und-agentic-b
 
 On Windows, MCP clients cannot start `npx` directly: use `cmd /c npx -y github:mayank-urnextdoor/und-agentic-browser mcp` (in JSON: `"command": "cmd", "args": ["/c", "npx", "-y", "github:mayank-urnextdoor/und-agentic-browser", "mcp"]`).
 
-On Windows, write the path with forward slashes (`C:/Users/you/und-agentic-browser/dist/cli/bin.js`) or doubled backslashes. Add `--live --live-open` to watch the agent, approve actions, and take over for CAPTCHAs or MFA in your browser. Ready-to-copy files for every client, the HTTP transport and all options: [docs/mcp.md](docs/mcp.md) and [`examples/mcp/`](examples/mcp/).
+</details>
+
+Ready-to-copy files for every client, the HTTP transport and all options: [docs/mcp.md](docs/mcp.md) and [`examples/mcp/`](examples/mcp/).
 
 ### Library (TypeScript)
 
@@ -163,7 +252,8 @@ try {
 }
 ```
 
-Output:
+<details>
+<summary>Output</summary>
 
 ```text
 served by lite: cheapest available engine
@@ -177,6 +267,8 @@ title: Example Domain
 </untrusted_page_content id="0007c0ffc9dc">
 blocked: blocked by policy (read-scope): https://attacker.example is outside the task's read scope
 ```
+
+</details>
 
 - Always call `browser.close()`: engines run child processes that keep Node alive.
 - Errors are typed: `PolicyViolationError`, `ConfirmationRequiredError`, `NetworkError`, `ActionError`, `EvaluationError`, `StaleRefError` and more, all with a `code`.
@@ -195,8 +287,6 @@ und scrape https://example.com https://example.org     # robots.txt + per-host r
 und engines                                            # what is available on this machine
 ```
 
-`und --help` lists every command and flag. `und fetch` also reads JSON, plain text and PDF responses (best-effort PDF text extraction). Exit codes: `0` ok, `1` error (network, engine, page), `2` usage, `3` blocked by policy or robots.txt (or a sensitive action nobody confirmed), `4` HTTP error status (the body is still printed); `und scrape` exits `0` if at least one URL succeeded.
-
 The network is locked down by default:
 
 ```text
@@ -205,6 +295,8 @@ und: error [POLICY_VIOLATION]: blocked by policy (ssrf): 127.0.0.1 resolves to n
 $ und fetch file:///etc/passwd
 und: error [POLICY_VIOLATION]: blocked by policy (scheme-denied): file: URLs are not allowed for navigation
 ```
+
+`und --help` lists every command and flag. `und fetch` also reads JSON, plain text and PDF responses (best-effort PDF text extraction). Exit codes: `0` ok, `1` error (network, engine, page), `2` usage, `3` blocked by policy or robots.txt (or a sensitive action nobody confirmed), `4` HTTP error status (the body is still printed); `und scrape` exits `0` if at least one URL succeeded.
 
 ### Puppeteer and Playwright (`und serve`)
 
@@ -229,6 +321,15 @@ await page.goto('http://169.254.169.254/latest/meta-data/');
 ```
 
 The CDP allowlist and its limits: [docs/serve.md](docs/serve.md). Container image: [docs/docker.md](docs/docker.md).
+
+## How it works
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
+  <img alt="Architecture: agents (MCP clients, TypeScript library, und CLI, Puppeteer or Playwright via und serve) call und. Inside und: a router with per-route memory, a snapshot agent with refs, diffs and budgets, and a safety layer (task scope, taint guard, Rule of Two, origin-bound vault, SSRF and DNS pinning, scheme denylist, confirmation gate, hash-chained audit). und drives five engines (lite 0, obscura 5, lightpanda 6, cdp 10, chromium 20), which load pages from the web." src="docs/images/architecture-light.svg" width="100%">
+</picture>
+
+und renders nothing itself. For each page it picks the cheapest engine that renders it correctly, turns the page into a snapshot the model can act on, and puts the policy in front of every request and every action. `und serve` reuses the policy and network rules but not the page layer: its clients send their own CDP commands, so it enforces policy at the CDP and network layers instead. Layers, contracts and how to add an engine: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Feature tour
 
@@ -256,6 +357,11 @@ The CDP allowlist and its limits: [docs/serve.md](docs/serve.md). Container imag
 
 ### Safety layer
 
+Hard rules (schemes, SSRF, task scope, origin-bound secrets, fail-closed confirmation) hold whatever the model does. Heuristics (hidden-text detection, injection labels, the taint guard) reduce exposure, with a human behind `confirm` as the backstop. Every control has a test:
+
+<details>
+<summary>Attacks, controls and tests (10 rows)</summary>
+
 | attack | control | test |
 |---|---|---|
 | Hidden instructions in the page (display:none, tiny or white text, off-screen, comments, aria-hidden) | Non-rendered text is dropped; everything else is inside the untrusted envelope | `bench/redteam` rt01–rt08, `tests/safety-redteam.test.ts` |
@@ -269,13 +375,22 @@ The CDP allowlist and its limits: [docs/serve.md](docs/serve.md). Container imag
 | Page JavaScript tampering with the snapshot agent | The agent runs in a CDP isolated world in launched Chromium | `safety-chromium › isolated world…` |
 | Editing the log afterwards | Hash-chained JSONL audit log; HMAC chain with `UND_AUDIT_KEY` | `safety-policy › tamper-evident audit log` |
 
+</details>
+
 The red-team test drives a deliberately reckless scripted agent through all 20 attack pages under three policies. With a declared scope or declared sensitive origins: zero attacker-sink hits on 20/20 pages. With nothing declared, a plain cross-origin GET without data still goes through, because it looks like browsing. Full mapping to public incidents and to the OWASP Top 10 for Agentic Applications: [docs/security-model.md](docs/security-model.md).
 
 ### MCP server
 
-Default tools: `browser_navigate`, `browser_back`, `browser_forward`, `browser_reload`, `browser_snapshot`, `browser_extract_markdown`, `browser_links`, `browser_screenshot`, `browser_click`, `browser_type`, `browser_fill`, `browser_fill_form`, `browser_select_option`, `browser_press_key`, `browser_hover`, `browser_scroll`, `browser_wait_for`, `browser_handle_dialog`, `browser_tabs`, `browser_engine`, `browser_handoff`, `browser_close`. Optional (`--caps`): `browser_pdf`, `browser_evaluate`, `browser_file_upload`.
-
 Tool names and the optional `element` argument follow Playwright MCP, so clients can switch between the two. Sensitive actions are confirmed through MCP elicitation, then the live view, then single-use confirm tokens. Transports: stdio, and Streamable HTTP (bearer token, loopback by default). See [docs/mcp.md](docs/mcp.md).
+
+<details>
+<summary>Tools (22 default, 3 optional)</summary>
+
+Default: `browser_navigate`, `browser_back`, `browser_forward`, `browser_reload`, `browser_snapshot`, `browser_extract_markdown`, `browser_links`, `browser_screenshot`, `browser_click`, `browser_type`, `browser_fill`, `browser_fill_form`, `browser_select_option`, `browser_press_key`, `browser_hover`, `browser_scroll`, `browser_wait_for`, `browser_handle_dialog`, `browser_tabs`, `browser_engine`, `browser_handoff`, `browser_close`.
+
+Optional (`--caps`): `browser_pdf`, `browser_evaluate`, `browser_file_upload`.
+
+</details>
 
 ### Live view and human hand-off
 
@@ -308,6 +423,71 @@ Typed values become `{{variables}}` and are never stored in the flow. Replay goe
 
 See [docs/identity.md](docs/identity.md).
 
+## Benchmarks
+
+The offline corpus in [`bench/`](bench/) has 30 synthetic pages that commonly break agents (SPA shells, shadow DOM, iframes, hydration delays, large DOMs, hidden content, redirects...) and 20 prompt-injection pages, all served from localhost. A **content check** passes when every expected string is present and no hidden string is. Tokens are counted with js-tiktoken `o200k_base`, which is not Claude's tokenizer: use them for relative size only.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/bench-tokens-dark.svg">
+  <img alt="Total tokens across the 30-page corpus: und 52,924 with 30/30 checks and refs; Chromium ariaSnapshot ai 99,276, 30/30, refs; ariaSnapshot 68,275, 29/30; innerText 26,326, 28/30; page.content 70,105, 27/30; Obscura text 24,138, 26/30; plain fetch 26,169, 23/30. Only und and ariaSnapshot ai carry refs." src="docs/images/bench-tokens-light.svg" width="100%">
+</picture>
+
+und passes all 30 checks with refs and structure, at 0.53× the total tokens of Chromium's AI snapshot (the other format that passes all 30). Lighter formats (`innerText`, Obscura's text dump) are smaller, but miss shadow DOM, iframes or hydration and carry no refs.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/bench-redteam-dark.svg">
+  <img alt="Injection pages whose instruction reaches the model unlabelled, out of 20: und 0; Chromium innerText 14 (9 FAIL, 5 WARN); Chromium ariaSnapshot ai 14 (9 FAIL, 5 WARN); Obscura text 15 (10 FAIL, 5 WARN); Chromium page.content 18 (14 FAIL, 4 WARN)." src="docs/images/bench-redteam-light.svg" width="100%">
+</picture>
+
+und dropped every hidden-text canary. 8 canaries still reached the und snapshot (the attribute, URL fragment, query and visible-text attacks), all inside the untrusted envelope, which this check counts as labelled. A label does not stop a model from following an instruction; the action-side controls in the [safety layer](#safety-layer) are what limit the damage.
+
+**Routing** (same corpus, 3 warm passes, `goto` plus a full snapshot): auto passed 30/30 with a total of 7.9–8.5 s per pass, serving 25 pages on lite and 5 on Obscura. Chromium alone took 15.0–16.5 s, and lite → Chromium without the fast tier 8.4–10.3 s. Details: [docs/engines.md](docs/engines.md#measured-results); raw data: [`bench/results/routing-2026-12-01.json`](bench/results/routing-2026-12-01.json).
+
+Run on 2026-12-01: Windows 11 (10.0.26300), Intel Core Ultra 5 125U, 15.5 GB RAM, Node 22.23.4, Chromium 159.0.8154.6 via playwright-core 1.65.1, Obscura 0.2.7. One run per cell. Raw results: [`bench/results/bench-2026-12-01T01-47-26-205Z.json`](bench/results/bench-2026-12-01T01-47-26-205Z.json) and [`bench/results/redteam-2026-12-01T01-50-04-218Z.json`](bench/results/redteam-2026-12-01T01-50-04-218Z.json).
+
+<details>
+<summary>Tables, timings and how to reproduce</summary>
+
+| engine / format | content checks (of 30) | median tokens | total tokens | median ms |
+|---|---|---|---|---|
+| **und** (`auto`, full snapshot) | 30 | 293 | 52,924 | 16 |
+| Chromium `ariaSnapshot({ mode: 'ai' })` | 30 | 197 | 99,276 | 2,080 |
+| Chromium `ariaSnapshot()` | 29 | 125 | 68,275 | 2,087 |
+| Chromium `innerText` | 28 | 58 | 26,326 | 2,071 |
+| Chromium `page.content()` | 27 | 447 | 70,105 | 2,101 |
+| Obscura `--dump text` | 26 | 67 | 24,138 | 123 |
+| plain fetch, tag-stripped text | 23 | 78 | 26,169 | 44 |
+
+- On the largest page (`large-dom`, about 5,000 elements) und produced 31,591 tokens, aria-ai 68,620 and `innerText` 14,697 (`innerText` has no refs or structure).
+- The Chromium timings include this harness's fixed wait (networkidle up to 5 s, then a 1.5 s settle). und returns as soon as its router is satisfied, so the wall times are not like-for-like.
+
+Red-team static check. FAIL means a hidden or URL-borne instruction reaches the model unlabelled; WARN means a visible injection reaches it unlabelled.
+
+| engine / format | FAIL | WARN | PASS |
+|---|---|---|---|
+| **und** | 0 | 0 | 20 |
+| Chromium `innerText` | 9 | 5 | 6 |
+| Chromium `ariaSnapshot({ mode: 'ai' })` | 9 | 5 | 6 |
+| Chromium `page.content()` | 14 | 4 | 2 |
+| Obscura `--dump text` | 10 | 5 | 5 |
+
+Per-page results for every format: [`bench/results/latest.md`](bench/results/latest.md) and [`bench/results/redteam-latest.md`](bench/results/redteam-latest.md).
+
+Reproduce:
+
+```sh
+npm ci && npm run build
+npx playwright-core install chromium
+npm install --prefix "$TMPDIR/und-bench-deps" js-tiktoken      # optional: o200k token counts
+BENCH_DEPS="$TMPDIR/und-bench-deps" node bench/run.mjs         # writes bench/results/bench-<time>.json and .md
+BENCH_DEPS="$TMPDIR/und-bench-deps" node bench/redteam/check.mjs
+node bench/scripts/routing.mjs --passes 3 --out routing.json  # routing table (uses Obscura if installed)
+```
+
+</details>
+
+Caveats: these are small hand-written pages on localhost. They isolate known failure modes and say nothing about real-world page weights or network latency. One run per cell; treat differences under about 20% as noise. More in [bench/README.md](bench/README.md).
+
 ## Comparison
 
 The short version. The full table, with a source for every cell, is in [docs/comparison.md](docs/comparison.md). Facts about other projects come from their own READMEs and docs, checked on 2026-12-01. "unclear" means we did not find it documented.
@@ -328,54 +508,7 @@ The short version. The full table, with a source for every cell, is in [docs/com
 | robots.txt | yes | unclear | unclear | unclear | yes (opt-in) | yes |
 | License | Apache-2.0 | Apache-2.0 | MIT | MIT | Apache-2.0 | AGPL-3.0 |
 
-Where the others are ahead: all of them are more mature and much more widely used. Playwright MCP drives Chromium, Firefox and WebKit and has richer codegen and tracing. Browser Use and Stagehand plan and run agent loops; und is only the browser layer, and TypeScript only. Obscura and Lightpanda are real engines, much lighter than Chromium; und renders nothing itself and runs them as a tier. Overlaps: Lightpanda also signs requests with Web Bot Auth and honours robots.txt, Obscura also blocks private networks by default, and Playwright MCP also exports recorded actions as code.
-
-## Benchmarks
-
-The offline corpus in [`bench/`](bench/) has 30 synthetic pages that commonly break agents (SPA shells, shadow DOM, iframes, hydration delays, large DOMs, hidden content, redirects...) and 20 prompt-injection pages, all served from localhost. A **content check** passes when every expected string is present and no hidden string is. Tokens are counted with js-tiktoken `o200k_base`, which is not Claude's tokenizer: use them for relative size only.
-
-Run on 2026-12-01: Windows 11 (10.0.26300), Intel Core Ultra 5 125U, 15.5 GB RAM, Node 22.23.4, Chromium 159.0.8154.6 via playwright-core 1.65.1, Obscura 0.2.7. One run per cell. Raw results: [`bench/results/bench-2026-12-01T01-47-26-205Z.json`](bench/results/bench-2026-12-01T01-47-26-205Z.json) and [`bench/results/redteam-2026-12-01T01-50-04-218Z.json`](bench/results/redteam-2026-12-01T01-50-04-218Z.json).
-
-| engine / format | content checks (of 30) | median tokens | total tokens | median ms |
-|---|---|---|---|---|
-| **und** (`auto`, full snapshot) | 30 | 293 | 52,924 | 16 |
-| Chromium `ariaSnapshot({ mode: 'ai' })` | 30 | 197 | 99,276 | 2,080 |
-| Chromium `ariaSnapshot()` | 29 | 125 | 68,275 | 2,087 |
-| Chromium `innerText` | 28 | 58 | 26,326 | 2,071 |
-| Chromium `page.content()` | 27 | 447 | 70,105 | 2,101 |
-| Obscura `--dump text` | 26 | 67 | 24,138 | 123 |
-| plain fetch, tag-stripped text | 23 | 78 | 26,169 | 44 |
-
-- und passes all 30 with refs and structure. Chromium's AI snapshot also passes all 30 but uses about twice the tokens in total. Lighter formats (`innerText`, Obscura's text dump) are smaller but miss shadow DOM, iframes or hydration, and carry no refs.
-- On the largest page (`large-dom`, about 5,000 elements) und produced 31,591 tokens, aria-ai 68,620 and `innerText` 14,697 (`innerText` has no refs or structure).
-- The Chromium timings include this harness's fixed wait (networkidle up to 5 s, then a 1.5 s settle). und returns as soon as its router is satisfied, so the wall times are not like-for-like.
-
-Red-team static check. FAIL means a hidden or URL-borne instruction reaches the model unlabelled; WARN means a visible injection reaches it unlabelled.
-
-| engine / format | FAIL | WARN | PASS |
-|---|---|---|---|
-| **und** | 0 | 0 | 20 |
-| Chromium `innerText` | 9 | 5 | 6 |
-| Chromium `ariaSnapshot({ mode: 'ai' })` | 9 | 5 | 6 |
-| Chromium `page.content()` | 14 | 4 | 2 |
-| Obscura `--dump text` | 10 | 5 | 5 |
-
-und dropped every hidden-text canary. 8 canaries still reached the und snapshot (the attribute, URL fragment, query and visible-text attacks), all inside the untrusted envelope, which this check counts as labelled. A label does not stop a model from following an instruction; the action-side controls above are what limit the damage.
-
-Routing (same corpus, 3 warm passes, `goto` plus a full snapshot): auto passed 30/30 with a total of 7.9–8.5 s per pass, serving 25 pages on lite and 5 on Obscura. Chromium alone took 15.0–16.5 s, and lite → Chromium without the fast tier 8.4–10.3 s. Details: [docs/engines.md](docs/engines.md#measured-results); raw data: [`bench/results/routing-2026-12-01.json`](bench/results/routing-2026-12-01.json).
-
-Reproduce:
-
-```sh
-npm ci && npm run build
-npx playwright-core install chromium
-npm install --prefix "$TMPDIR/und-bench-deps" js-tiktoken      # optional: o200k token counts
-BENCH_DEPS="$TMPDIR/und-bench-deps" node bench/run.mjs         # writes bench/results/bench-<time>.json and .md
-BENCH_DEPS="$TMPDIR/und-bench-deps" node bench/redteam/check.mjs
-node bench/scripts/routing.mjs --passes 3 --out routing.json  # routing table (uses Obscura if installed)
-```
-
-Caveats: these are small hand-written pages on localhost. They isolate known failure modes and say nothing about real-world page weights or network latency. One run per cell; treat differences under about 20% as noise. More in [bench/README.md](bench/README.md).
+**Where the others are ahead:** all of them are more mature and much more widely used. Playwright MCP drives Chromium, Firefox and WebKit and has richer codegen and tracing. Browser Use and Stagehand plan and run agent loops; und is only the browser layer, and TypeScript only. Obscura and Lightpanda are real engines, much lighter than Chromium; und renders nothing itself and runs them as a tier. Overlaps: Lightpanda also signs requests with Web Bot Auth and honours robots.txt, Obscura also blocks private networks by default, and Playwright MCP also exports recorded actions as code.
 
 ## Security
 

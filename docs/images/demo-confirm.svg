@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="414" viewBox="0 0 700 414" role="img" aria-labelledby="t" xml:space="preserve">
+<title id="t">und MCP server refusing to type a password without approval: CONFIRMATION REQUIRED with a summary and a single-use confirm token; after approval the retry fills the field, switches engine from lite to chromium, and the snapshot shows value=[REDACTED]</title>
+<style>
+text{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12px;fill:#c9d1d9}
+.d{fill:#7d8590}.c{fill:#56d4dd}.g{fill:#3fb950}.y{fill:#d29922}.o{fill:#ffa657;font-weight:700}.r{fill:#ff7b72;font-weight:700}
+.b{font-weight:700;fill:#e6edf3}.p{fill:#3fb950;font-weight:700}.cmd{fill:#e6edf3}.ttl{fill:#7d8590;font-size:12px}
+.k{fill:#7d8590}.ok{fill:#3fb950;font-weight:700}.red{fill:#0d1117}
+</style>
+<rect x="0.5" y="0.5" width="699" height="413" rx="10" fill="#0d1117" stroke="#30363d"/>
+<path d="M1 34H699" stroke="#21262d"/>
+<circle cx="20" cy="17" r="5.5" fill="#484f58"/><circle cx="38" cy="17" r="5.5" fill="#484f58"/><circle cx="56" cy="17" r="5.5" fill="#484f58"/>
+<text x="350" y="21" class="ttl" text-anchor="middle">MCP client  ⇄  und mcp</text>
+<text x="18.0" y="58" class="p" textLength="21.6" lengthAdjust="spacing">&gt;&gt;&gt;</text>
+<text x="46.8" y="58" class="cmd" textLength="86.4" lengthAdjust="spacing">browser_fill</text>
+<text x="140.4" y="58" class="g" textLength="273.6" lengthAdjust="spacing">{&quot;ref&quot;: &quot;e2&quot;, &quot;value&quot;: &quot;hunter2-demo&quot;}</text>
+<text x="18.0" y="76" class="o" textLength="151.2" lengthAdjust="spacing">CONFIRMATION REQUIRED</text>
+<text x="169.2" y="76" class="b" textLength="223.2" lengthAdjust="spacing">: the action was NOT performed.</text>
+<text x="18.0" y="94" textLength="626.4" lengthAdjust="spacing">It needs the user's explicit approval (enter data into a secret field (password / one-…</text>
+<text x="18.0" y="112" textLength="633.6" lengthAdjust="spacing">Show the user the summary below and ask whether to proceed. Only if the user approves in</text>
+<text x="18.0" y="130" textLength="568.8" lengthAdjust="spacing">this conversation, call browser_fill again with exactly the same arguments plus</text>
+<text x="18.0" y="148" class="c" textLength="338.4" lengthAdjust="spacing">&quot;confirm_token&quot;: &quot;uct_N5YKNnymb7nvZFsP8r0yayc1&quot;</text>
+<text x="363.6" y="148" textLength="259.2" lengthAdjust="spacing">(single use, valid 5 min, bound to …</text>
+<text x="18.0" y="166" class="d" textLength="7.2" lengthAdjust="spacing">…</text>
+<text x="18.0" y="184" class="k" textLength="50.4" lengthAdjust="spacing">Action:</text>
+<text x="111.6" y="184" textLength="460.8" lengthAdjust="spacing">enter data into a secret field (password / one-time code / card)</text>
+<text x="18.0" y="202" class="k" textLength="79.2" lengthAdjust="spacing">Agent tool:</text>
+<text x="111.6" y="202" textLength="144.0" lengthAdjust="spacing">browser_fill (tab 1)</text>
+<text x="18.0" y="220" class="k" textLength="86.4" lengthAdjust="spacing">Page origin:</text>
+<text x="111.6" y="220" textLength="151.2" lengthAdjust="spacing">http://127.0.0.1:5070</text>
+<text x="18.0" y="238" class="k" textLength="50.4" lengthAdjust="spacing">Target:</text>
+<text x="111.6" y="238" textLength="252.0" lengthAdjust="spacing">e2 &quot;textbox&quot; &quot;Password&quot; (from page)</text>
+<text x="18.0" y="256" class="k" textLength="36.0" lengthAdjust="spacing">Data:</text>
+<text x="111.6" y="256" textLength="180.0" lengthAdjust="spacing">•••••• (12 chars, hidden)</text>
+<text x="18.0" y="292" class="p" textLength="21.6" lengthAdjust="spacing">&gt;&gt;&gt;</text>
+<text x="46.8" y="292" class="cmd" textLength="86.4" lengthAdjust="spacing">browser_fill</text>
+<text x="140.4" y="292" class="g" textLength="273.6" lengthAdjust="spacing">{&quot;ref&quot;: &quot;e2&quot;, &quot;value&quot;: &quot;hunter2-demo&quot;,</text>
+<text x="147.6" y="310" class="g" textLength="345.6" lengthAdjust="spacing">&quot;confirm_token&quot;: &quot;uct_N5YKNnymb7nvZFsP8r0yayc1&quot;}</text>
+<text x="18.0" y="328" class="ok" textLength="151.2" lengthAdjust="spacing">Filled e2 (12 chars).</text>
+<text x="18.0" y="346" textLength="115.2" lengthAdjust="spacing">Engine: switched</text>
+<text x="140.4" y="346" class="c" textLength="144.0" lengthAdjust="spacing">&quot;lite&quot; -&gt; &quot;chromium&quot;</text>
+<text x="291.6" y="346" class="d" textLength="345.6" lengthAdjust="spacing">(fill requires capability &quot;js&quot; which lite lacks)</text>
+<text x="18.0" y="364" class="d" textLength="7.2" lengthAdjust="spacing">…</text>
+<text x="46.8" y="382" textLength="504.0" lengthAdjust="spacing">- textbox &quot;Password&quot; [ref=e2] [required] [secret] type=password value=</text>
+<text x="550.8" y="382" class="y" textLength="72.0" lengthAdjust="spacing">[REDACTED]</text>
+</svg>

@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="544" viewBox="0 0 960 544" role="img" aria-labelledby="t d">
+<title id="t">Tokens to read the 30-page bench corpus, by format</title>
+<desc id="d">Total tokens across 30 synthetic pages with content-check passes: und auto, full snapshot: 52,924 tokens, 30/30 checks, refs yes; Chromium ariaSnapshot({ mode: 'ai' }): 99,276 tokens, 30/30 checks, refs yes; Chromium ariaSnapshot(): 68,275 tokens, 29/30 checks, refs no; Chromium innerText: 26,326 tokens, 28/30 checks, refs no; Chromium page.content(): 70,105 tokens, 27/30 checks, refs no; Obscura --dump text: 24,138 tokens, 26/30 checks, refs no; plain fetch tag-stripped text: 26,169 tokens, 23/30 checks, refs no.</desc>
+<style>
+text{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif;fill:#31363c}
+.title{font-size:19px;font-weight:600;fill:#1f2328}
+.subt{font-size:13px;fill:#59636e}
+.lbl{font-size:14px;fill:#1f2328}
+.hi{font-weight:600}
+.sub{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:11.5px;fill:#59636e}
+.val{font-size:13.5px;fill:#31363c;font-variant-numeric:tabular-nums}
+.val.hi{fill:#1f2328}
+.dim{fill:#59636e}
+.annot{font-size:12.5px;fill:#59636e}
+.tick{font-size:11.5px;fill:#59636e;font-variant-numeric:tabular-nums}
+.colh{font-size:12px;fill:#59636e}
+.cap{font-size:11.5px;fill:#59636e}
+</style>
+<rect x="0.5" y="0.5" width="959" height="543" rx="12" fill="#ffffff" stroke="#d1d9e0"/>
+<text x="24" y="42" class="title">Tokens to read the whole 30-page corpus</text>
+<text x="24" y="66" class="subt">Total tokens per format (js-tiktoken o200k_base, for relative size only). A content check passes when every</text>
+<text x="24" y="84" class="subt">expected string is present and no hidden string is. Shorter bars are cheaper; they only help if the checks pass.</text>
+
+<path d="M250 132 V448" stroke="#c8d1da" stroke-width="1"/>
+<text x="250" y="466" class="tick" text-anchor="middle">0</text>
+<path d="M357.5 132 V448" stroke="#e7ebef" stroke-width="1"/>
+<text x="357.5" y="466" class="tick" text-anchor="middle">25K</text>
+<path d="M465 132 V448" stroke="#e7ebef" stroke-width="1"/>
+<text x="465" y="466" class="tick" text-anchor="middle">50K</text>
+<path d="M572.5 132 V448" stroke="#e7ebef" stroke-width="1"/>
+<text x="572.5" y="466" class="tick" text-anchor="middle">75K</text>
+<path d="M680 132 V448" stroke="#e7ebef" stroke-width="1"/>
+<text x="680" y="466" class="tick" text-anchor="middle">100K</text>
+<text x="820" y="124" class="colh" text-anchor="middle">content checks</text>
+<text x="900" y="124" class="colh" text-anchor="middle">element refs</text>
+<text x="24" y="159" class="lbl hi">und</text>
+<text x="24" y="175" class="sub">auto, full snapshot</text>
+<path d="M250 152 H473.57320000000004 Q477.57320000000004 152 477.57320000000004 156 V168 Q477.57320000000004 172 473.57320000000004 172 H250 Z" fill="#0969da"/>
+<text x="485.57320000000004" y="167" class="val hi">52,924</text>
+<text x="543.9732" y="167" class="annot">0.53× the tokens of aria-ai, same 30/30</text>
+<circle cx="790" cy="162" r="7" fill="#1a7f37"/><path d="M786.5 162 l2.5 2.5 l4.5 -5" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="828" y="167" class="val hi" text-anchor="middle">30/30</text>
+<text x="900" y="167" class="val" text-anchor="middle">yes</text>
+<text x="24" y="203" class="lbl">Chromium</text>
+<text x="24" y="219" class="sub">ariaSnapshot({ mode: 'ai' })</text>
+<path d="M250 196 H672.8868 Q676.8868 196 676.8868 200 V212 Q676.8868 216 672.8868 216 H250 Z" fill="#8c959f"/>
+<text x="684.8868" y="211" class="val">99,276</text>
+<circle cx="790" cy="206" r="7" fill="#1a7f37"/><path d="M786.5 206 l2.5 2.5 l4.5 -5" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="828" y="211" class="val hi" text-anchor="middle">30/30</text>
+<text x="900" y="211" class="val" text-anchor="middle">yes</text>
+<text x="24" y="247" class="lbl">Chromium</text>
+<text x="24" y="263" class="sub">ariaSnapshot()</text>
+<path d="M250 240 H539.5825 Q543.5825 240 543.5825 244 V256 Q543.5825 260 539.5825 260 H250 Z" fill="#8c959f"/>
+<text x="551.5825" y="255" class="val">68,275</text>
+<text x="828" y="255" class="val dim" text-anchor="middle">29/30</text>
+<text x="900" y="255" class="val dim" text-anchor="middle">no</text>
+<text x="24" y="291" class="lbl">Chromium</text>
+<text x="24" y="307" class="sub">innerText</text>
+<path d="M250 284 H359.2018 Q363.2018 284 363.2018 288 V300 Q363.2018 304 359.2018 304 H250 Z" fill="#8c959f"/>
+<text x="371.2018" y="299" class="val">26,326</text>
+<text x="828" y="299" class="val dim" text-anchor="middle">28/30</text>
+<text x="900" y="299" class="val dim" text-anchor="middle">no</text>
+<text x="24" y="335" class="lbl">Chromium</text>
+<text x="24" y="351" class="sub">page.content()</text>
+<path d="M250 328 H547.4514999999999 Q551.4514999999999 328 551.4514999999999 332 V344 Q551.4514999999999 348 547.4514999999999 348 H250 Z" fill="#8c959f"/>
+<text x="559.4514999999999" y="343" class="val">70,105</text>
+<text x="828" y="343" class="val dim" text-anchor="middle">27/30</text>
+<text x="900" y="343" class="val dim" text-anchor="middle">no</text>
+<text x="24" y="379" class="lbl">Obscura</text>
+<text x="24" y="395" class="sub">--dump text</text>
+<path d="M250 372 H349.7934 Q353.7934 372 353.7934 376 V388 Q353.7934 392 349.7934 392 H250 Z" fill="#8c959f"/>
+<text x="361.7934" y="387" class="val">24,138</text>
+<text x="828" y="387" class="val dim" text-anchor="middle">26/30</text>
+<text x="900" y="387" class="val dim" text-anchor="middle">no</text>
+<text x="24" y="423" class="lbl">plain fetch</text>
+<text x="24" y="439" class="sub">tag-stripped text</text>
+<path d="M250 416 H358.5267 Q362.5267 416 362.5267 420 V432 Q362.5267 436 358.5267 436 H250 Z" fill="#8c959f"/>
+<text x="370.5267" y="431" class="val">26,169</text>
+<text x="828" y="431" class="val dim" text-anchor="middle">23/30</text>
+<text x="900" y="431" class="val dim" text-anchor="middle">no</text>
+
+<text x="24" y="498" class="cap">Windows 11 · Intel Core Ultra 5 125U · 15.5 GB · Node 22.23.4 · Chromium 159 (playwright-core 1.65.1) · Obscura 0.2.7 · run 2026-12-01</text>
+<text x="24" y="515" class="cap">Synthetic localhost corpus (bench/); one run. Raw: bench/results/bench-2026-12-01T01-47-26-205Z.json</text>
+</svg>

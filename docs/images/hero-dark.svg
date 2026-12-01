@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-labelledby="t d">
+<title id="t">und-agentic-browser: a browser for AI agents. Cheap per page, hard to hijack.</title>
+<desc id="d">Each page starts on the cheapest engine (lite, no JavaScript), escalates to Obscura and then Chromium only when the page needs it, and is returned as a snapshot with refs. The whole ladder sits inside a policy boundary enforced outside the model: scope, SSRF and DNS pinning, taint, Rule of Two, vault, confirmation, audit.</desc>
+<style>
+.chip{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:14px;text-anchor:middle;dominant-baseline:central;fill:#d1d7e0}
+.note{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:13px;fill:#9198a1}
+.esc{fill:none;stroke:#4493f8;stroke-width:2}
+.out{fill:none;stroke:#9198a1;stroke-width:1.5}
+.halo{animation:breathe 7s ease-in-out infinite}
+@keyframes breathe{0%,100%{opacity:.9}50%{opacity:.35}}
+@media (prefers-reduced-motion: reduce){.halo{animation:none}}
+</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#4493f8"/></marker><marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#9198a1"/></marker></defs>
+<rect x="0.5" y="0.5" width="1279" height="399" rx="12" fill="#0d1117" stroke="#3d444d"/>
+<text x="72" y="100" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="16" fill="#9198a1">mayank-urnextdoor /</text>
+<text x="70" y="158" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="48" font-weight="600" letter-spacing="-1" fill="#f0f6fc">und-agentic-browser</text>
+<text x="72" y="214" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="30" fill="#d1d7e0">A browser for AI agents:</text>
+<text x="72" y="254" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="30" fill="#d1d7e0">cheap per page, hard to hijack.</text>
+<rect x="72.5" y="300.5" width="112" height="32" rx="16" fill="#151b23" stroke="#3d444d"/>
+<text x="128" y="317" class="chip">MCP server</text>
+<rect x="194.5" y="300.5" width="179" height="32" rx="16" fill="#151b23" stroke="#3d444d"/>
+<text x="283.5" y="317" class="chip">TypeScript library</text>
+<rect x="383.5" y="300.5" width="53" height="32" rx="16" fill="#151b23" stroke="#3d444d"/>
+<text x="409.5" y="317" class="chip">CLI</text>
+<rect x="446.5" y="300.5" width="129" height="32" rx="16" fill="#151b23" stroke="#3d444d"/>
+<text x="510.5" y="317" class="chip">CDP endpoint</text>
+
+<rect x="676.5" y="52.5" width="568" height="306" rx="16" fill="#4493f8" fill-opacity="0.06" stroke="#4493f8" stroke-width="1.5" stroke-dasharray="8 6"/>
+<rect x="696" y="38" width="304" height="29" rx="14.5" fill="#0d1117" stroke="#4493f8" stroke-width="1.25"/>
+<text x="848" y="53" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="14" text-anchor="middle" dominant-baseline="central" fill="#4493f8">policy enforced outside the model</text>
+
+<g>
+<path d="M700 246 h32 l13 13 v50 h-45 z" fill="#0d1117" stroke="#9198a1" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M732 246 v13 h13" fill="none" stroke="#9198a1" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M708 270 h28 M708 279 h28 M708 288 h19 M708 297 h24" stroke="#9198a1" stroke-opacity=".6" stroke-width="2" stroke-linecap="round"/>
+<text x="722" y="334" class="note" text-anchor="middle">page</text>
+</g>
+<path d="M752 280 H782" class="esc" marker-end="url(#a)"/>
+
+<rect class="halo" x="784" y="246" width="140" height="68" rx="14" fill="none" stroke="#4493f8" stroke-opacity=".35" stroke-width="6"/>
+<g>
+<rect x="788.5" y="250.5" width="132" height="60" rx="10" fill="#0d1117" stroke="#4493f8" stroke-width="1.75"/>
+<text x="802" y="276" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="17" font-weight="600" fill="#f0f6fc">lite</text>
+<text x="802" y="297" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13.5" fill="#9198a1">no JS · cost 0</text>
+</g>
+<g>
+<rect x="946.5" y="166.5" width="132" height="60" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="960" y="192" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="17" font-weight="600" fill="#f0f6fc">obscura</text>
+<text x="960" y="213" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13.5" fill="#9198a1">JS, read tier · 5</text>
+</g>
+<g>
+<rect x="1094.5" y="84.5" width="140" height="60" rx="10" fill="#0d1117" stroke="#3d444d" stroke-width="1"/>
+<text x="1108" y="110" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="17" font-weight="600" fill="#f0f6fc">chromium</text>
+<text x="1108" y="131" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13.5" fill="#9198a1">full browser · 20</text>
+</g>
+
+<path d="M850 250 V196 H938" class="esc" marker-end="url(#a)"/>
+<path d="M1008 166 V114 H1086" class="esc" marker-end="url(#a)"/>
+<text x="696" y="186" class="note">escalate only</text>
+<text x="696" y="203" class="note">on evidence</text>
+
+<text x="854" y="334" class="note" text-anchor="middle">25 of 30 pages</text>
+<text x="1088" y="214" class="note">5 of 30 pages</text>
+<text x="1096" y="166" class="note" font-size="12">acts, screenshots</text>
+
+<g>
+<rect x="1094.5" y="250.5" width="140" height="60" rx="10" fill="#151b23" stroke="#3d444d" stroke-width="1"/>
+<text x="1108" y="276" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace" font-size="17" font-weight="600" fill="#f0f6fc">snapshot</text>
+<text x="1108" y="297" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13.5" fill="#9198a1">refs · diffs · budget</text>
+</g>
+<path d="M920 280 H1086" class="out" marker-end="url(#m)"/>
+<path d="M1008 226 V280" class="out"/>
+<circle cx="1008" cy="280" r="3.5" fill="#9198a1"/>
+<path d="M1224 144 V242" class="out" marker-end="url(#m)"/>
+<text x="1164" y="334" class="note" text-anchor="middle">to the model</text>
+
+<text x="1244" y="386" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" text-anchor="end" fill="#9198a1">Inside the boundary: scope · SSRF + DNS pinning · taint · Rule of Two · vault · confirm · audit.   Page counts: routing bench, 2026-12-01.</text>
+</svg>

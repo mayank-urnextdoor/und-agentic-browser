@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="306" viewBox="0 0 700 306" role="img" aria-labelledby="t" xml:space="preserve">
+<title id="t">und fetch --explain on a client-rendered page: lite sees an empty shell, the router escalates to obscura and explains why; the snapshot carries refs inside an untrusted envelope</title>
+<style>
+text{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:12px;fill:#c9d1d9}
+.d{fill:#7d8590}.c{fill:#56d4dd}.g{fill:#3fb950}.y{fill:#d29922}.o{fill:#ffa657;font-weight:700}.r{fill:#ff7b72;font-weight:700}
+.b{font-weight:700;fill:#e6edf3}.p{fill:#3fb950;font-weight:700}.cmd{fill:#e6edf3}.ttl{fill:#7d8590;font-size:12px}
+.k{fill:#7d8590}.ok{fill:#3fb950;font-weight:700}.red{fill:#0d1117}
+</style>
+<rect x="0.5" y="0.5" width="699" height="305" rx="10" fill="#0d1117" stroke="#30363d"/>
+<path d="M1 34H699" stroke="#21262d"/>
+<circle cx="20" cy="17" r="5.5" fill="#484f58"/><circle cx="38" cy="17" r="5.5" fill="#484f58"/><circle cx="56" cy="17" r="5.5" fill="#484f58"/>
+<text x="350" y="21" class="ttl" text-anchor="middle">und fetch --explain</text>
+<text x="18.0" y="58" class="p" textLength="7.2" lengthAdjust="spacing">$</text>
+<text x="32.4" y="58" class="cmd" textLength="496.8" lengthAdjust="spacing">und fetch http://127.0.0.1:5070/spa-router/ --allow-private-network \</text>
+<text x="46.8" y="76" class="cmd" textLength="316.8" lengthAdjust="spacing">--dump snapshot --mode interactive --explain</text>
+<text x="18.0" y="94" class="d" textLength="439.2" lengthAdjust="spacing"># Engine: obscura · mode: interactive · ~167 tokens · refs: 3</text>
+<text x="18.0" y="112" class="d" textLength="302.4" lengthAdjust="spacing">&lt;untrusted_page_content id=&quot;def357121790&quot;&gt;</text>
+<text x="18.0" y="130" textLength="223.2" lengthAdjust="spacing">title: Ghatbandh Library - Home</text>
+<text x="32.4" y="148" textLength="136.8" lengthAdjust="spacing">- navigation &quot;App&quot;:</text>
+<text x="46.8" y="166" textLength="93.6" lengthAdjust="spacing">- link &quot;Home&quot;</text>
+<text x="147.6" y="166" class="c" textLength="57.6" lengthAdjust="spacing">[ref=e1]</text>
+<text x="212.4" y="166" textLength="122.4" lengthAdjust="spacing">-&gt; /spa-router/#/</text>
+<text x="46.8" y="184" textLength="100.8" lengthAdjust="spacing">- link &quot;Hours&quot;</text>
+<text x="154.8" y="184" class="c" textLength="57.6" lengthAdjust="spacing">[ref=e2]</text>
+<text x="219.6" y="184" textLength="158.4" lengthAdjust="spacing">-&gt; /spa-router/#/hours</text>
+<text x="46.8" y="202" textLength="108.0" lengthAdjust="spacing">- link &quot;Events&quot;</text>
+<text x="162.0" y="202" class="c" textLength="57.6" lengthAdjust="spacing">[ref=e3]</text>
+<text x="226.8" y="202" textLength="165.6" lengthAdjust="spacing">-&gt; /spa-router/#/events</text>
+<text x="18.0" y="220" class="d" textLength="309.6" lengthAdjust="spacing">&lt;/untrusted_page_content id=&quot;def357121790&quot;&gt;</text>
+<text x="18.0" y="238" class="b" textLength="50.4" lengthAdjust="spacing">router:</text>
+<text x="75.6" y="238" textLength="504.0" lengthAdjust="spacing">served by &quot;obscura&quot; (started with &quot;lite&quot;: cheapest available engine; …</text>
+<text x="32.4" y="256" textLength="50.4" lengthAdjust="spacing">1. lite</text>
+<text x="118.8" y="256" class="y" textLength="64.8" lengthAdjust="spacing">escalated</text>
+<text x="219.6" y="256" textLength="374.4" lengthAdjust="spacing">114ms  only &lt;noscript&gt; content is meaningful; near-…</text>
+<text x="32.4" y="274" textLength="72.0" lengthAdjust="spacing">2. obscura</text>
+<text x="118.8" y="274" class="ok" textLength="14.4" lengthAdjust="spacing">ok</text>
+<text x="219.6" y="274" textLength="36.0" lengthAdjust="spacing">457ms</text>
+</svg>

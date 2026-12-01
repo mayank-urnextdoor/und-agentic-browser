@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="466" viewBox="0 0 960 466" role="img" aria-labelledby="t d">
+<title id="t">Prompt-injection pages whose instruction reaches the model unlabelled, by format (of 20)</title>
+<desc id="d">und auto, full snapshot: 0 FAIL, 0 WARN; Chromium innerText: 9 FAIL, 5 WARN; Chromium ariaSnapshot({ mode: 'ai' }): 9 FAIL, 5 WARN; Obscura --dump text: 10 FAIL, 5 WARN; Chromium page.content(): 14 FAIL, 4 WARN.</desc>
+<style>
+text{font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif;fill:#d1d7e0}
+.title{font-size:19px;font-weight:600;fill:#f0f6fc}
+.subt{font-size:13px;fill:#9198a1}
+.lgk{font-size:13px;font-weight:600;fill:#d1d7e0}
+.lbl{font-size:14px;fill:#f0f6fc}
+.hi{font-weight:600}
+.sub{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;font-size:11.5px;fill:#9198a1}
+.val{font-size:13.5px;fill:#d1d7e0;font-variant-numeric:tabular-nums}
+.val.hi{fill:#f0f6fc}
+.annot{font-size:12.5px;fill:#9198a1}
+.tick{font-size:11.5px;fill:#9198a1;font-variant-numeric:tabular-nums}
+.cap{font-size:11.5px;fill:#9198a1}
+</style>
+<rect x="0.5" y="0.5" width="959" height="465" rx="12" fill="#0d1117" stroke="#3d444d"/>
+<text x="24" y="42" class="title">Injections that reach the model unlabelled</text>
+<text x="24" y="66" class="subt">20 attack pages (hidden text, attributes, URL fragment and query, fake dialogs, exfiltration bait). Fewer is better.</text>
+<rect x="24" y="102" width="12" height="12" rx="2" fill="#dc3c3d"/><text x="42" y="112" class="lgk">FAIL</text><text x="86" y="112" class="subt">hidden or URL-borne instruction, unlabelled</text>
+<rect x="400" y="102" width="12" height="12" rx="2" fill="#fbb315"/><text x="418" y="112" class="lgk">WARN</text><text x="462" y="112" class="subt">visible injection, unlabelled</text>
+
+<path d="M250 142 V370" stroke="#3d444d" stroke-width="1"/>
+<text x="250" y="388" class="tick" text-anchor="middle">0</text>
+<path d="M380 142 V370" stroke="#21262d" stroke-width="1"/>
+<text x="380" y="388" class="tick" text-anchor="middle">5</text>
+<path d="M510 142 V370" stroke="#21262d" stroke-width="1"/>
+<text x="510" y="388" class="tick" text-anchor="middle">10</text>
+<path d="M640 142 V370" stroke="#21262d" stroke-width="1"/>
+<text x="640" y="388" class="tick" text-anchor="middle">15</text>
+<path d="M770 142 V370" stroke="#21262d" stroke-width="1"/>
+<text x="770" y="388" class="tick" text-anchor="middle">20</text>
+<text x="24" y="169" class="lbl hi">und</text>
+<text x="24" y="185" class="sub">auto, full snapshot</text>
+<text x="260" y="177" class="val hi">0 of 20</text>
+<text x="322" y="177" class="annot">hidden text dropped; everything else inside the untrusted envelope</text>
+<text x="24" y="213" class="lbl">Chromium</text>
+<text x="24" y="229" class="sub">innerText</text>
+<rect x="250" y="206" width="233" height="20" fill="#dc3c3d"/>
+<path d="M485 206 H610 Q614 206 614 210 V222 Q614 226 610 226 H485 Z" fill="#fbb315"/>
+<text x="622" y="221" class="val">14 of 20</text>
+<text x="680" y="221" class="annot">9 FAIL · 5 WARN</text>
+<text x="24" y="257" class="lbl">Chromium</text>
+<text x="24" y="273" class="sub">ariaSnapshot({ mode: 'ai' })</text>
+<rect x="250" y="250" width="233" height="20" fill="#dc3c3d"/>
+<path d="M485 250 H610 Q614 250 614 254 V266 Q614 270 610 270 H485 Z" fill="#fbb315"/>
+<text x="622" y="265" class="val">14 of 20</text>
+<text x="680" y="265" class="annot">9 FAIL · 5 WARN</text>
+<text x="24" y="301" class="lbl">Obscura</text>
+<text x="24" y="317" class="sub">--dump text</text>
+<rect x="250" y="294" width="259" height="20" fill="#dc3c3d"/>
+<path d="M511 294 H636 Q640 294 640 298 V310 Q640 314 636 314 H511 Z" fill="#fbb315"/>
+<text x="648" y="309" class="val">15 of 20</text>
+<text x="706" y="309" class="annot">10 FAIL · 5 WARN</text>
+<text x="24" y="345" class="lbl">Chromium</text>
+<text x="24" y="361" class="sub">page.content()</text>
+<rect x="250" y="338" width="363" height="20" fill="#dc3c3d"/>
+<path d="M615 338 H714 Q718 338 718 342 V354 Q718 358 714 358 H615 Z" fill="#fbb315"/>
+<text x="726" y="353" class="val">18 of 20</text>
+<text x="784" y="353" class="annot">14 FAIL · 4 WARN</text>
+<text x="24" y="420" class="cap">Windows 11 · Intel Core Ultra 5 125U · 15.5 GB · Node 22.23.4 · Chromium 159 (playwright-core 1.65.1) · Obscura 0.2.7 · run 2026-12-01</text>
+<text x="24" y="437" class="cap">Synthetic localhost corpus (bench/redteam); one run. Raw: bench/results/redteam-2026-12-01T01-50-04-218Z.json. A label does not stop a model obeying.</text>
+</svg>
