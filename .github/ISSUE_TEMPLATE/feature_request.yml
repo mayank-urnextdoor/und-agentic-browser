@@ -1,0 +1,31 @@
+name: Feature request
+description: Suggest a capability or an improvement.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Out of scope by policy: stealth, fingerprint spoofing, anti-detection, CAPTCHA solving and User-Agent impersonation. Requests for these will be closed (see the README's "No stealth" section).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What should und do? CLI flags, MCP tools or API shape if you have one in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Safety impact
+      description: Does this widen what an agent can reach or do (schemes, networks, origins, actions)? How should it be opt-in and tested?
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

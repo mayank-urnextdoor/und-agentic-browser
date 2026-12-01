@@ -85,45 +85,42 @@ A page counts as broken on lite when it shows real evidence of client-side rende
 
 ### Obscura compatibility profile (0.2.7, measured)
 
-- Matches Chromium on 29 of the 30 bench scenarios for reading, including the open shadow root, the hash-router SPA, XHR search, infinite scroll, `<dialog>`, combobox, the red-team hidden-text pages (all 20 results identical to chromium), cookies, screenshots and PDF. Simple clicks and fills work, but form submits, clicks inside shadow roots, uploads and CSS hover do not reliably, hence the read tier (see *Declared gaps*).
-- **iframes.** Same-origin and cross-origin frame content is missing from snapshots, so it is declared as a gap.
-- **Large DOMs are slow.** On the ~5k-element `large-dom` page, Obscura took 13.8 s against 1.1 s for chromium and 0.6 s for lite. In auto mode, lite serves that page.
+- Passes all 30 bench scenarios for reading when forced (`--engine obscura`, 2026-12-01 run above), including the open shadow root, the hash-router SPA, XHR search, infinite scroll, `<dialog>`, combobox, the red-team hidden-text pages (all 20 results identical to chromium), cookies, screenshots and PDF. Simple clicks and fills work, but form submits, clicks inside shadow roots, uploads and CSS hover do not reliably, hence the read tier (see *Declared gaps*).
+- **iframes.** Earlier measurements found frame content missing from snapshots, so Obscura declares an `iframes` gap and auto mode does not use it for pages with iframes. In the 2026-12-01 run, `--engine obscura` did include same-origin, cross-origin and `srcdoc` frame content (the `iframes` scenario passed in 3.4–3.7 s). The gap declaration has not been revisited yet.
+- **Large DOMs are slow.** On the ~5k-element `large-dom` page, Obscura took 4.4–4.8 s against 0.7–1.0 s for chromium and about 0.25 s for lite (2026-12-01). In auto mode, lite serves that page.
 - Upstream notes: long-tail CSS and layout, media and some Web APIs are incomplete, and the load event can fire before late hydration (handled by the settle loop).
 
 ## Measured results
 
-Setup: the bench corpus (`bench/sites`, 30 scenarios), Windows 11, Core Ultra 5 125U, Node 22.23, Obscura 0.2.7, Chromium 1255 via playwright-core 1.65. The machine was shared with other jobs, so treat differences under about 20% as noise. Each configuration ran 3 passes over all 30 scenarios in one browser (warm processes). Time is `goto` plus a full snapshot. "Pass" means every manifest `expect` string is present and no `expectNot` string is. The script mirrors `bench/run.mjs`'s content check through the library API. `bench/run.mjs --engines und` with `UND_BENCH_ENGINE=<engine>` reproduces the pass counts.
+Measured on 2026-12-01 with `node bench/scripts/routing.mjs --port 4900 --passes 3` on the final 0.1.0 build: Windows 11 (10.0.26300), Intel Core Ultra 5 125U, Node 22.23.4, Obscura 0.2.7, Chromium 159.0.8154.6 (Playwright's `chromium-1255` build, via playwright-core 1.65.1). Raw data: [`bench/results/routing-2026-12-01.json`](../bench/results/routing-2026-12-01.json). Each configuration runs 3 passes over the 30 bench scenarios in one browser (warm processes). Time is `goto` plus a full snapshot. "Passed" means every manifest `expect` string is present and no `expectNot` string is (the same check as `bench/run.mjs`). One machine, other work running; treat differences under about 20% as noise.
 
 | configuration | scenarios passed | median ms (pass 0 / 1 / 2) | total ms (pass 0 / 1 / 2) | served by |
 |---|---|---|---|---|
-| lite only | 25/30 | 22 / 17.5 / 9 | 4410 / 3537 / 3170 | lite 30 |
-| obscura only | 29/30 (iframes) | 361.5 / 424 / 293 | 37847 / 45245 / 30478 | obscura 30 |
-| chromium only | 30/30 | 386.5 / 339.5 / 322 | 19121 / 18324 / 17862 | chromium 30 |
-| **before**: auto = lite → chromium (fast engines disabled, no memory) | 30/30 | 91 / 27.5 / 24.5 | 14775 / 12452 / 12728 | lite 23, chromium 7 |
-| **after**: auto = lite → obscura → chromium (route memory on) | **30/30** | **38.5 / 24 / 41.5** | **12415 / 10991 / 11465** | **lite 23, obscura 7, chromium 0** |
+| lite only | 25/30 | 11 / 7 / 8 | 3371 / 3066 / 3068 | lite 30 |
+| obscura only | 30/30 | 160.5 / 150 / 164 | 19685 / 19820 / 19831 | obscura 30 |
+| chromium only | 30/30 | 251 / 250 / 330 | 15894 / 15000 / 16537 | chromium 30 |
+| **before**: auto = lite → chromium (fast engines disabled, no memory) | 30/30 | 46 / 15 / 10 | 10250 / 8851 / 8411 | lite 25, chromium 5 |
+| **after**: auto = lite → obscura → chromium (route memory on) | **30/30** | **11 / 26.5 / 12.5** | **8207 / 8450 / 7880** | **lite 25, obscura 5** |
 
-Auto passes 30/30 with a median about 10× lower than chromium-only (24–41.5 ms against 322–386.5 ms). Every scenario goes to the cheapest engine that passes: lite for the 23 server-rendered pages, and obscura for the 7 that need JavaScript. Router stats after the 3 auto passes: lite 76 attempts (69 ok, 7 broken, all on pass 0); obscura 21 attempts (21 ok). From pass 1 on, route memory starts the 7 JS routes on obscura directly.
+Auto passes 30/30 and needs about half the total time of chromium-only. lite serves the 25 server-rendered pages; the 5 that need JavaScript go to Obscura. Router stats after the 3 auto passes: lite 80 attempts (75 ok, 5 broken, all on pass 0); obscura 15 attempts (15 ok). From pass 1 on, route memory starts the 5 JavaScript routes on Obscura directly.
 
-The 7 JS scenarios (ms):
+The 5 JavaScript scenarios (ms; lite alone misses all 5):
 
-| scenario | before: lite → chromium (pass 0) | after: lite → obscura (pass 0) | after, memory warm (pass 2) | lite only | obscura only | chromium only |
-|---|---|---|---|---|---|---|
-| search-xhr | 2247 | 1574 | 1025 | MISS | 1240 | 1105 |
-| infinite-scroll | 639 | 539 | 502 | MISS | 633 | 527 |
-| spa-router | 469 | 357 | 251 | MISS | 267 | 255 |
-| hydration-delay | 1711 | 1596 | 1644 | MISS | 1631 | 1641 |
-| shadow-dom | 2000 | 1784 | 1887 | MISS | 2008 | 1812 |
-| combobox | 1935 | 1959 | 1999 | ok (16) | 1934 | 1911 |
-| date-picker | 547 | 384 | 441 | ok (18) | 551 | 264 |
-| **total** (pass 0 / 1 / 2) | 9548 / 8855 / 9336 | 8193 / 7601 / 7749 | | | | |
-
-Cold start, from `createBrowser` to the first snapshot of `spa-router` (3 runs each): obscura 836, 558, 863 ms; chromium 964, 1106, 1013 ms.
+| scenario | before: lite → chromium (pass 0 / 2) | after: lite → obscura (pass 0 / 2) | obscura only (pass 0) | chromium only (pass 0) |
+|---|---|---|---|---|
+| search-xhr | 1561 / 1101 | 1169 / 976 | 980 | 1126 |
+| infinite-scroll | 597 / 692 | 435 / 376 | 382 | 489 |
+| spa-router | 419 / 221 | 175 / 110 | 124 | 218 |
+| hydration-delay | 1687 / 1525 | 1564 / 1528 | 1451 | 1584 |
+| shadow-dom | 1967 / 1826 | 1761 / 1781 | 1721 | 1962 |
+| **total** (pass 0 / 1 / 2) | 6231 / 5414 / 5365 | 5104 / 4791 / 4771 | | |
 
 What the numbers say:
 
-- Most of auto's win over chromium-only comes from lite serving 23 of 30 pages. The fast tier then removes chromium from the remaining 7: total time on those 7 drops by about 14–17%, and cold start is about 25–45% faster.
-- Once both are warm, Obscura and Chromium take about the same time per JS page on this corpus. The time is dominated by the router's settle waits (for example the 1.2 s hydration timer and empty live regions), not by engine speed. Obscura is slower on very large DOMs.
-- `combobox` and `date-picker` were escalated in this run although lite renders them: the heuristic then counted every empty live region and listbox as "needs JavaScript". It is now precise (see *Render heuristics* below) and both stay on lite (about 90-170 ms instead of about 2 s), so auto serves 25 of the 30 scenarios on lite. The table above is from before that change.
+- Most of auto's advantage over chromium-only comes from lite serving 25 of 30 pages in single-digit to low double-digit milliseconds. The fast tier then takes Chromium out of the remaining 5: their total drops by about 11–18% against lite → chromium.
+- Once warm, Obscura and Chromium take similar time per JavaScript page on this corpus. Most of it is the router's settle wait (the 1.2 s hydration timer, debounced search) rather than engine speed.
+- Obscura is much slower on very large DOMs: `large-dom` took 4.4–4.8 s on Obscura, 0.7–1.0 s on Chromium and about 0.25 s on lite. In auto mode lite serves that page.
+- These are synthetic localhost pages; real sites add network latency and page weight. The cross-engine content comparison is in the [README's Benchmarks section](../README.md#benchmarks).
 
 ## Tests
 

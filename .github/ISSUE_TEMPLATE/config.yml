@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/mayank-urnextdoor/und-agentic-browser/security/advisories/new
+    about: Report security issues privately (GitHub private vulnerability reporting). Do not open a public issue. See SECURITY.md.

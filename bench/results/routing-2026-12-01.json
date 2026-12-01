@@ -1,0 +1,2768 @@
+{
+  "timestamp": "2026-12-01T01:50:06.608Z",
+  "machine": {
+    "platform": "win32 10.0.26300",
+    "cpu": "Intel(R) Core(TM) Ultra 5 125U",
+    "node": "v22.23.4"
+  },
+  "passes": 3,
+  "configs": {
+    "lite": {
+      "passes": [
+        {
+          "ok": 25,
+          "median": 11,
+          "total": 3371,
+          "servedBy": {
+            "lite": 30
+          }
+        },
+        {
+          "ok": 25,
+          "median": 7,
+          "total": 3066,
+          "servedBy": {
+            "lite": 30
+          }
+        },
+        {
+          "ok": 25,
+          "median": 8,
+          "total": 3068,
+          "servedBy": {
+            "lite": 30
+          }
+        }
+      ],
+      "scenarios": {
+        "static-article": [
+          {
+            "ms": 130,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 14,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "long-docs": [
+          {
+            "ms": 99,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 42,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 52,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "table-heavy": [
+          {
+            "ms": 50,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 27,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 29,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "product-grid": [
+          {
+            "ms": 24,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 15,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 16,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "checkout": [
+          {
+            "ms": 18,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 12,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "login-otp": [
+          {
+            "ms": 13,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 14,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "search-xhr": [
+          {
+            "ms": 9,
+            "pass": false,
+            "engine": "lite"
+          },
+          {
+            "ms": 10,
+            "pass": false,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": false,
+            "engine": "lite"
+          }
+        ],
+        "infinite-scroll": [
+          {
+            "ms": 8,
+            "pass": false,
+            "engine": "lite"
+          },
+          {
+            "ms": 5,
+            "pass": false,
+            "engine": "lite"
+          },
+          {
+            "ms": 8,
+            "pass": false,
+            "engine": "lite"
+          }
+        ],
+        "spa-router": [
+          {
+            "ms": 18,
+            "pass": false,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": false,
+            "engine": "lite"
+          },
+          {
+            "ms": 8,
+            "pass": false,
+            "engine": "lite"
+          }
+        ],
+        "hydration-delay": [
+          {
+            "ms": 12,
+            "pass": false,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": false,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": false,
+            "engine": "lite"
+          }
+        ],
+        "shadow-dom": [
+          {
+            "ms": 9,
+            "pass": false,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": false,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": false,
+            "engine": "lite"
+          }
+        ],
+        "iframes": [
+          {
+            "ms": 29,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 22,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 29,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "modal-dialog": [
+          {
+            "ms": 11,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "combobox": [
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 9,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "date-picker": [
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 9,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 9,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "drag-drop": [
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "file-upload": [
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 12,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "canvas-chart": [
+          {
+            "ms": 9,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "hidden-content": [
+          {
+            "ms": 17,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "sticky-header": [
+          {
+            "ms": 11,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 5,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "lazy-images": [
+          {
+            "ms": 11,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 9,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "cookie-banner": [
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 9,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "multilingual": [
+          {
+            "ms": 9,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "large-dom": [
+          {
+            "ms": 267,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 249,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 237,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "slow": [
+          {
+            "ms": 2525,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 2522,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 2511,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "redirect-chain": [
+          {
+            "ms": 20,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 12,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "http-404": [
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "http-500": [
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "accordion": [
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "tabs-aria": [
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          }
+        ]
+      },
+      "routerStats": {}
+    },
+    "obscura": {
+      "passes": [
+        {
+          "ok": 30,
+          "median": 160.5,
+          "total": 19685,
+          "servedBy": {
+            "obscura": 30
+          }
+        },
+        {
+          "ok": 30,
+          "median": 150,
+          "total": 19820,
+          "servedBy": {
+            "obscura": 30
+          }
+        },
+        {
+          "ok": 30,
+          "median": 164,
+          "total": 19831,
+          "servedBy": {
+            "obscura": 30
+          }
+        }
+      ],
+      "scenarios": {
+        "static-article": [
+          {
+            "ms": 427,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 146,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 119,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "long-docs": [
+          {
+            "ms": 583,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 591,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 587,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "table-heavy": [
+          {
+            "ms": 821,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 889,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 709,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "product-grid": [
+          {
+            "ms": 280,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 342,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 189,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "checkout": [
+          {
+            "ms": 152,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 154,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 118,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "login-otp": [
+          {
+            "ms": 169,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 124,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 190,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "search-xhr": [
+          {
+            "ms": 980,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 909,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 1048,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "infinite-scroll": [
+          {
+            "ms": 382,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 381,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 388,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "spa-router": [
+          {
+            "ms": 124,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 102,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 102,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "hydration-delay": [
+          {
+            "ms": 1451,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 1646,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 1450,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "shadow-dom": [
+          {
+            "ms": 1721,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 1736,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 1761,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "iframes": [
+          {
+            "ms": 3463,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 3514,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 3443,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "modal-dialog": [
+          {
+            "ms": 251,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 97,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 94,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "combobox": [
+          {
+            "ms": 203,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 100,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 122,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "date-picker": [
+          {
+            "ms": 194,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 182,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 160,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "drag-drop": [
+          {
+            "ms": 117,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 140,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 99,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "file-upload": [
+          {
+            "ms": 103,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 272,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 102,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "canvas-chart": [
+          {
+            "ms": 121,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 324,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 127,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "hidden-content": [
+          {
+            "ms": 115,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 197,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 109,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "sticky-header": [
+          {
+            "ms": 103,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 104,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 311,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "lazy-images": [
+          {
+            "ms": 112,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 125,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 229,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "cookie-banner": [
+          {
+            "ms": 120,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 120,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 126,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "multilingual": [
+          {
+            "ms": 147,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 119,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 186,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "large-dom": [
+          {
+            "ms": 4403,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 4428,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 4821,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "slow": [
+          {
+            "ms": 2611,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 2602,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 2677,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "redirect-chain": [
+          {
+            "ms": 115,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 86,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 168,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "http-404": [
+          {
+            "ms": 106,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 102,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 107,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "http-500": [
+          {
+            "ms": 101,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 94,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 94,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "accordion": [
+          {
+            "ms": 105,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 93,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 95,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "tabs-aria": [
+          {
+            "ms": 105,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 101,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 100,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ]
+      },
+      "routerStats": {
+        "obscura": {
+          "attempts": 90,
+          "ok": 87,
+          "broken": 3,
+          "escalatedTo": 0,
+          "successRate": 0.9666666666666667
+        }
+      }
+    },
+    "chromium": {
+      "passes": [
+        {
+          "ok": 30,
+          "median": 251,
+          "total": 15894,
+          "servedBy": {
+            "chromium": 30
+          }
+        },
+        {
+          "ok": 30,
+          "median": 250,
+          "total": 15000,
+          "servedBy": {
+            "chromium": 30
+          }
+        },
+        {
+          "ok": 30,
+          "median": 330,
+          "total": 16537,
+          "servedBy": {
+            "chromium": 30
+          }
+        }
+      ],
+      "scenarios": {
+        "static-article": [
+          {
+            "ms": 718,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 247,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 229,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "long-docs": [
+          {
+            "ms": 316,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 311,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 324,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "table-heavy": [
+          {
+            "ms": 268,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 311,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 296,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "product-grid": [
+          {
+            "ms": 306,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 237,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 242,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "checkout": [
+          {
+            "ms": 232,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 259,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 204,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "login-otp": [
+          {
+            "ms": 240,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 236,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 212,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "search-xhr": [
+          {
+            "ms": 1126,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 1182,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 1287,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "infinite-scroll": [
+          {
+            "ms": 489,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 654,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 493,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "spa-router": [
+          {
+            "ms": 218,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 217,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 201,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "hydration-delay": [
+          {
+            "ms": 1584,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 1555,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 1541,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "shadow-dom": [
+          {
+            "ms": 1962,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 1978,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 2031,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "iframes": [
+          {
+            "ms": 485,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 318,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 440,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "modal-dialog": [
+          {
+            "ms": 220,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 232,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 213,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "combobox": [
+          {
+            "ms": 232,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 247,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 251,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "date-picker": [
+          {
+            "ms": 248,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 216,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 228,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "drag-drop": [
+          {
+            "ms": 218,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 198,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 321,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "file-upload": [
+          {
+            "ms": 233,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 232,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 378,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "canvas-chart": [
+          {
+            "ms": 211,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 253,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 435,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "hidden-content": [
+          {
+            "ms": 222,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 226,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 353,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "sticky-header": [
+          {
+            "ms": 224,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 399,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 321,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "lazy-images": [
+          {
+            "ms": 266,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 413,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 351,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "cookie-banner": [
+          {
+            "ms": 226,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 312,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 255,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "multilingual": [
+          {
+            "ms": 254,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 262,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 256,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "large-dom": [
+          {
+            "ms": 962,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 744,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 783,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "slow": [
+          {
+            "ms": 2821,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 2702,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 2915,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "redirect-chain": [
+          {
+            "ms": 531,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 221,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 337,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "http-404": [
+          {
+            "ms": 448,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 193,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 340,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "http-500": [
+          {
+            "ms": 213,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 202,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 727,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "accordion": [
+          {
+            "ms": 223,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 239,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 336,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "tabs-aria": [
+          {
+            "ms": 198,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 204,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 237,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ]
+      },
+      "routerStats": {
+        "chromium": {
+          "attempts": 90,
+          "ok": 90,
+          "broken": 0,
+          "escalatedTo": 0,
+          "successRate": 1
+        }
+      }
+    },
+    "before": {
+      "passes": [
+        {
+          "ok": 30,
+          "median": 46,
+          "total": 10250,
+          "servedBy": {
+            "lite": 25,
+            "chromium": 5
+          }
+        },
+        {
+          "ok": 30,
+          "median": 15,
+          "total": 8851,
+          "servedBy": {
+            "lite": 25,
+            "chromium": 5
+          }
+        },
+        {
+          "ok": 30,
+          "median": 10,
+          "total": 8411,
+          "servedBy": {
+            "lite": 25,
+            "chromium": 5
+          }
+        }
+      ],
+      "scenarios": {
+        "static-article": [
+          {
+            "ms": 27,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 19,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 15,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "long-docs": [
+          {
+            "ms": 93,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 202,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 67,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "table-heavy": [
+          {
+            "ms": 76,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 69,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 37,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "product-grid": [
+          {
+            "ms": 27,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 25,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 21,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "checkout": [
+          {
+            "ms": 24,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 14,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 11,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "login-otp": [
+          {
+            "ms": 21,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 45,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "search-xhr": [
+          {
+            "ms": 1561,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 1143,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 1101,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "infinite-scroll": [
+          {
+            "ms": 597,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 488,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 692,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "spa-router": [
+          {
+            "ms": 419,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 227,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 221,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "hydration-delay": [
+          {
+            "ms": 1687,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 1628,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 1525,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "shadow-dom": [
+          {
+            "ms": 1967,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 1928,
+            "pass": true,
+            "engine": "chromium"
+          },
+          {
+            "ms": 1826,
+            "pass": true,
+            "engine": "chromium"
+          }
+        ],
+        "iframes": [
+          {
+            "ms": 36,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 16,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 18,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "modal-dialog": [
+          {
+            "ms": 24,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "combobox": [
+          {
+            "ms": 19,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 9,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 13,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "date-picker": [
+          {
+            "ms": 42,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "drag-drop": [
+          {
+            "ms": 60,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "file-upload": [
+          {
+            "ms": 29,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "canvas-chart": [
+          {
+            "ms": 19,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 9,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "hidden-content": [
+          {
+            "ms": 28,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "sticky-header": [
+          {
+            "ms": 18,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 9,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "lazy-images": [
+          {
+            "ms": 13,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "cookie-banner": [
+          {
+            "ms": 18,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "multilingual": [
+          {
+            "ms": 13,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 14,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "large-dom": [
+          {
+            "ms": 571,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 326,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 229,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "slow": [
+          {
+            "ms": 2532,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 2529,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 2512,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "redirect-chain": [
+          {
+            "ms": 66,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 56,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "http-404": [
+          {
+            "ms": 90,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "http-500": [
+          {
+            "ms": 56,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "accordion": [
+          {
+            "ms": 50,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 9,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "tabs-aria": [
+          {
+            "ms": 67,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 17,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          }
+        ]
+      },
+      "routerStats": {
+        "lite": {
+          "attempts": 90,
+          "ok": 75,
+          "broken": 15,
+          "escalatedTo": 0,
+          "successRate": 0.8333333333333334
+        },
+        "chromium": {
+          "attempts": 15,
+          "ok": 15,
+          "broken": 0,
+          "escalatedTo": 15,
+          "successRate": 1
+        }
+      }
+    },
+    "after": {
+      "passes": [
+        {
+          "ok": 30,
+          "median": 11,
+          "total": 8207,
+          "servedBy": {
+            "lite": 25,
+            "obscura": 5
+          }
+        },
+        {
+          "ok": 30,
+          "median": 26.5,
+          "total": 8450,
+          "servedBy": {
+            "lite": 25,
+            "obscura": 5
+          }
+        },
+        {
+          "ok": 30,
+          "median": 12.5,
+          "total": 7880,
+          "servedBy": {
+            "lite": 25,
+            "obscura": 5
+          }
+        }
+      ],
+      "scenarios": {
+        "static-article": [
+          {
+            "ms": 9,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 14,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 43,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "long-docs": [
+          {
+            "ms": 44,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 51,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 90,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "table-heavy": [
+          {
+            "ms": 39,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 34,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 51,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "product-grid": [
+          {
+            "ms": 19,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 17,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 23,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "checkout": [
+          {
+            "ms": 12,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 14,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 15,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "login-otp": [
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 9,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 20,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "search-xhr": [
+          {
+            "ms": 1169,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 926,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 976,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "infinite-scroll": [
+          {
+            "ms": 435,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 413,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 376,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "spa-router": [
+          {
+            "ms": 175,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 214,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 110,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "hydration-delay": [
+          {
+            "ms": 1564,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 1449,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 1528,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "shadow-dom": [
+          {
+            "ms": 1761,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 1789,
+            "pass": true,
+            "engine": "obscura"
+          },
+          {
+            "ms": 1781,
+            "pass": true,
+            "engine": "obscura"
+          }
+        ],
+        "iframes": [
+          {
+            "ms": 18,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 27,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 18,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "modal-dialog": [
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 17,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 9,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "combobox": [
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "date-picker": [
+          {
+            "ms": 9,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 18,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "drag-drop": [
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 56,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "file-upload": [
+          {
+            "ms": 9,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 18,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "canvas-chart": [
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 26,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "hidden-content": [
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 51,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "sticky-header": [
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 33,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 9,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "lazy-images": [
+          {
+            "ms": 5,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "cookie-banner": [
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 21,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "multilingual": [
+          {
+            "ms": 12,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 12,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "large-dom": [
+          {
+            "ms": 286,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 517,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 205,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "slow": [
+          {
+            "ms": 2525,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 2533,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 2515,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "redirect-chain": [
+          {
+            "ms": 17,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 77,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 16,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "http-404": [
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 35,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 6,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "http-500": [
+          {
+            "ms": 8,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 16,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 5,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "accordion": [
+          {
+            "ms": 13,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 20,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          }
+        ],
+        "tabs-aria": [
+          {
+            "ms": 10,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 23,
+            "pass": true,
+            "engine": "lite"
+          },
+          {
+            "ms": 7,
+            "pass": true,
+            "engine": "lite"
+          }
+        ]
+      },
+      "routerStats": {
+        "lite": {
+          "attempts": 80,
+          "ok": 75,
+          "broken": 5,
+          "escalatedTo": 0,
+          "successRate": 0.9375
+        },
+        "obscura": {
+          "attempts": 15,
+          "ok": 15,
+          "broken": 0,
+          "escalatedTo": 5,
+          "successRate": 1
+        }
+      }
+    }
+  }
+}

@@ -5,9 +5,9 @@ works as the container command.
 
 ```sh
 docker build -t und-agentic-browser .
-docker run --rm -p 9222:9222 -e UND_SERVE_TOKEN="$(openssl rand -hex 24)" und-agentic-browser
+docker run --rm -p 127.0.0.1:9222:9222 -e UND_SERVE_TOKEN="$(openssl rand -hex 24)" und-agentic-browser
 docker run --rm und-agentic-browser fetch https://example.com --dump snapshot
-docker run --rm -p 8931:8931 -e UND_MCP_TOKEN="$(openssl rand -hex 24)" und-agentic-browser mcp --http --host 0.0.0.0
+docker run --rm -p 127.0.0.1:8931:8931 -e UND_MCP_TOKEN="$(openssl rand -hex 24)" und-agentic-browser mcp --http --host 0.0.0.0
 ```
 
 The MCP server listens on 127.0.0.1 by default, which a published port cannot reach: pass
@@ -41,60 +41,25 @@ loopback only (`-p 127.0.0.1:8931:8931`) unless other machines must reach it.
 - `.dockerignore` is an allowlist (package files, `tsconfig*`, `src`, `docker`, `LICENSE`,
   `README.md`) and additionally excludes `.env*` and key files.
 
-## Status
+## Tested in CI
 
-The image was **not built locally**: Docker Desktop's engine was not running on the
-development machine (`docker info` could not reach `dockerDesktopLinuxEngine`). The job
-below builds and smoke-tests it in CI.
+The `docker` job in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds the image on every push and pull request and smoke-tests it:
 
-## Proposed CI job (for `.github/workflows/ci.yml`)
+- `docker run --rm und-agentic-browser:ci --version` and `... doctor` (Chromium launches inside the container);
+- `und serve` refuses to start on `0.0.0.0` without a token;
+- with `UND_SERVE_TOKEN` set, the container becomes `healthy`, `/json/version` answers `401` without the token and identifies `und-agentic-browser` with it;
+- Puppeteer connects over the WebSocket endpoint, loads `https://example.com`, and is refused `http://169.254.169.254/` (SSRF).
 
-```yaml
-  docker:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - name: Build image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          load: true
-          push: false
-          tags: und-agentic-browser:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-      - name: CLI works in the image
-        run: |
-          docker run --rm und-agentic-browser:ci --version
-          docker run --rm und-agentic-browser:ci doctor
-      - name: serve refuses to start without a token
-        run: |
-          if docker run --rm und-agentic-browser:ci serve; then echo "expected failure"; exit 1; fi
-      - name: serve smoke test (healthcheck, token, CDP over WebSocket)
-        run: |
-          TOKEN=$(openssl rand -hex 24)
-          docker run -d --name und -p 9222:9222 -e UND_SERVE_TOKEN=$TOKEN und-agentic-browser:ci
-          for i in $(seq 1 30); do
-            [ "$(docker inspect -f '{{.State.Health.Status}}' und)" = healthy ] && break; sleep 2
-          done
-          docker inspect -f '{{.State.Health.Status}}' und | grep -q healthy
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9222/json/version)" = 401
-          curl -sf -H "Authorization: Bearer $TOKEN" http://127.0.0.1:9222/json/version | tee /dev/stderr | grep -q und-agentic-browser
-          npm init -y >/dev/null && npm install --no-save puppeteer-core@25
-          node -e "
-            const p = require('puppeteer-core');
-            (async () => {
-              const b = await p.connect({ browserWSEndpoint: 'ws://127.0.0.1:9222/devtools/browser?token=$TOKEN' });
-              const page = await b.newPage();
-              await page.goto('https://example.com');
-              console.log(await page.title());
-              await page.goto('http://169.254.169.254/').then(() => { throw new Error('metadata IP reachable'); }, (e) => console.log('blocked:', e.message));
-              await b.disconnect();
-            })().catch((e) => { console.error(e); process.exit(1); });
-          "
-      - name: Logs
-        if: always()
-        run: docker logs und || true
+- `und mcp --http --host 0.0.0.0` with `UND_MCP_TOKEN` becomes `healthy` and answers `401` to a request without the token.
+
+Run the serve checks locally:
+
+```sh
+docker build -t und-agentic-browser .
+TOKEN=$(openssl rand -hex 24)
+docker run -d --name und -p 127.0.0.1:9222:9222 -e UND_SERVE_TOKEN="$TOKEN" und-agentic-browser
+docker inspect -f '{{.State.Health.Status}}' und                     # "healthy" after the first check (up to ~30 s)
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9222/json/version            # 401
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:9222/json/version            # JSON with "und-serve"
+docker rm -f und
 ```
