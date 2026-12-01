@@ -60,7 +60,8 @@ Policy:
   --allowed-origins <list>            Only navigate to these origins (comma-separated; e.g. example.com,*.example.org)
                                       (alias --allow-origin, repeatable)
   --allowed-write-origins <list>      Only act (click/fill/...) on pages from these origins
-  --blocked-hosts <list>              Never visit these hosts (alias --block-host, repeatable)
+  --blocked-hosts <list>              Never visit these hosts (alias --block-host, repeatable); also matches
+                                      them with a trailing dot (localhost.) or in Unicode / punycode form
   --allow-private-network             Permit localhost / private IPs (SSRF protection off)
   --audit <file>                      Append a redacted, hash-chained JSONL audit log (und audit verify <file>);
                                       the head hash is printed at exit (und audit verify --expect-head)

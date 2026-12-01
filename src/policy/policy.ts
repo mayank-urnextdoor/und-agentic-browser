@@ -18,7 +18,7 @@ import type { AuditEntry, AuditSink } from './audit.js';
 import { nullAuditSink } from './audit.js';
 import type { ConfirmAnswer, ConfirmationData, ConfirmationSummary, ConfirmHandler, Gate, GateAction } from './gate.js';
 import { sensitiveActionGate, WRITE_ACTIONS } from './gate.js';
-import { effectivePort, hostMatches, matchesAnyOrigin, originMatches, originOf, splitHostPort } from './origin.js';
+import { canonicalHost, effectivePort, hostMatches, matchesAnyOrigin, originMatches, originOf, splitHostPort } from './origin.js';
 import { redact } from './redact.js';
 import type { SafetyStatus } from './risk.js';
 import { SafetyState } from './risk.js';
@@ -131,6 +131,12 @@ interface Finding {
 }
 
 const NON_STATE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/** `localhost` and `*.localhost` (RFC 6761), also written with the root dot (`localhost.`). */
+function isLoopbackName(host: string): boolean {
+  const h = canonicalHost(host);
+  return h === 'localhost' || h.endsWith('.localhost');
+}
 
 /** OK on a JavaScript dialog (`UndPage.handleDialog(true)`). */
 function isDialogAccept(a: GateAction): boolean {
@@ -250,17 +256,17 @@ export class Policy {
   /** Is this host (and port) explicitly trusted to be private? */
   isTrustedHost(hostname: string, port: string): boolean {
     const list = this.options.trustedHosts ?? [];
-    const h = stripBrackets(hostname).toLowerCase();
+    const h = canonicalHost(stripBrackets(hostname));
     return list.some((entry) => {
-      const [eh, ep] = splitHostPort(entry.toLowerCase());
-      return stripBrackets(eh) === h && (ep === undefined || ep === port);
+      const [eh, ep] = splitHostPort(entry.trim().toLowerCase());
+      return canonicalHost(stripBrackets(eh)) === h && (ep === undefined || ep === port);
     });
   }
 
   /** Is this host trusted on any port? (used at connect time, after the port-aware URL check) */
   isTrustedHostAnyPort(hostname: string): boolean {
-    const h = stripBrackets(hostname).toLowerCase();
-    return (this.options.trustedHosts ?? []).some((entry) => stripBrackets(splitHostPort(entry.toLowerCase())[0]) === h);
+    const h = canonicalHost(stripBrackets(hostname));
+    return (this.options.trustedHosts ?? []).some((entry) => canonicalHost(stripBrackets(splitHostPort(entry.trim().toLowerCase())[0])) === h);
   }
 
   /** Connect-time check of a resolved address (used by the lite engine's dialer and the pinning proxy). */
@@ -306,7 +312,7 @@ export class Policy {
     const host = stripBrackets(u.hostname);
     const port = effectivePort(u);
     if (this.allowPrivateNetwork || this.isTrustedHost(host, port)) return ALLOW;
-    if (host === 'localhost' || host.endsWith('.localhost')) {
+    if (isLoopbackName(host)) {
       return { allowed: false, rule: 'ssrf', reason: `${host} is a loopback name ${this.privateHint()}` };
     }
     let ips: string[];
@@ -333,11 +339,12 @@ export class Policy {
    */
   async checkConnectTarget(hostname: string, port: string): Promise<{ allowed: true; addresses: string[] } | { allowed: false; rule: string; reason: string; network?: boolean }> {
     const host = stripBrackets(hostname).toLowerCase();
+    // Blocklist and loopback names compare in canonical form (`localhost.`, Unicode names).
     for (const b of this.options.blockedHosts ?? []) {
       if (hostMatches(b, host)) return { allowed: false, rule: 'blocked-host', reason: `${host} is on the blocklist` };
     }
     const trusted = this.allowPrivateNetwork || this.isTrustedHost(host, port);
-    if (!trusted && (host === 'localhost' || host.endsWith('.localhost'))) {
+    if (!trusted && isLoopbackName(host)) {
       return { allowed: false, rule: 'ssrf', reason: `${host} is a loopback name ${this.privateHint()}` };
     }
     let ips: string[];

@@ -7,6 +7,7 @@ import type { CliIO } from '../run.js';
 import { readEnvConfig } from '../../config.js';
 import { JsonlAuditLog } from '../../policy/audit.js';
 import { startServe } from '../../serve/server.js';
+import { sanitizeForTerminal } from '../../policy/untrusted.js';
 
 const HELP = `und serve — Chrome DevTools Protocol endpoint (Puppeteer / Playwright connectOverCDP)
 
@@ -24,7 +25,8 @@ Usage: und serve [options]
 Policy:
   --allow-private-network    Let pages reach localhost / private IPs (SSRF protection off)
   --trusted-host <host[:port]>  Allow one private host (repeatable)
-  --block-host <pattern>     Always block a host, e.g. *.ads.example (repeatable or comma-separated;
+  --block-host <pattern>     Always block a host, e.g. *.ads.example, also written with a trailing dot or
+                             in Unicode / punycode form (repeatable or comma-separated;
                              alias --blocked-hosts)
   --allow-origin <pattern>   Only allow top-level navigation to these origins, including link clicks
                              and script navigations (repeatable or comma-separated; alias --allowed-origins)
@@ -139,7 +141,8 @@ export async function runServe(argv: string[], io: CliIO): Promise<number> {
       chromiumArgs: [...envArgs, ...(v['chromium-arg'] ?? [])],
       allowOrigins: v['allow-ws-origin'],
       allowHosts: [...(v['allow-host'] ?? []), ...(process.env.UND_SERVE_ALLOW_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean)],
-      onLog: (line) => io.stderr.write(`${new Date().toISOString()} ${line}\n`),
+      // Log lines quote request and page data: one line each, no control characters.
+      onLog: (line) => io.stderr.write(`${new Date().toISOString()} ${sanitizeForTerminal(line, { singleLine: true })}\n`),
     });
   } catch (err) {
     io.stderr.write(`und serve: error: ${(err as Error).message}\n`);

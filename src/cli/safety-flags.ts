@@ -29,7 +29,8 @@ export const SAFETY_HELP = `safety options (fetch, scrape, live, replay; same na
   --scope-write <origins>             Task write scope: state changes elsewhere need confirmation
   --strict-scope                      Sub-resources (scripts, XHR, images) must also be in the read scope
   --sensitive <origins|all>           Origins whose logged-in state is sensitive (Rule of Two); "all" = whole session
-  --block-host <hosts>                Never load these hosts, e.g. *.ads.example (alias --blocked-hosts)
+  --block-host <hosts>                Never load these hosts, e.g. *.ads.example (alias --blocked-hosts); also
+                                      matches them written with a trailing dot or in Unicode / punycode form
   --allow-origin <origins>            Only navigate to these origins (alias --allowed-origins)
   --audit <file>                      Hash-chained JSONL audit log (verify with: und audit verify <file>)
 `;

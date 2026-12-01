@@ -5,6 +5,7 @@
 import { parseArgs } from 'node:util';
 import { readEnvConfig } from '../../config.js';
 import { createLiveBrowser } from '../../live/index.js';
+import { sanitizeForTerminal } from '../../policy/untrusted.js';
 import { SAFETY_HELP, SAFETY_OPTIONS, safetyPolicyOptions } from '../safety-flags.js';
 import type { CliIO } from '../run.js';
 
@@ -60,7 +61,7 @@ export async function cmdLive(argv: string[], io: CliIO): Promise<number> {
     await page.snapshot({ mode: 'interactive' });
     const res = await page.handoff(v.reason ?? 'Interactive session: use the page, then press Done', { timeoutMs: (v.timeout ? Number(v.timeout) : 900) * 1000 });
     io.stderr.write(`hand-off ${res.outcome}\n`);
-    if (!v['no-snapshot']) io.stdout.write(res.snapshot.text.endsWith('\n') ? res.snapshot.text : res.snapshot.text + '\n');
+    if (!v['no-snapshot']) io.stdout.write(sanitizeForTerminal(res.snapshot.text.endsWith('\n') ? res.snapshot.text : res.snapshot.text + '\n'));
     return res.outcome === 'done' ? 0 : 1;
   } finally {
     await live.close();
