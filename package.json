@@ -1,7 +1,7 @@
 {
   "name": "und-agentic-browser",
   "version": "0.1.0",
-  "description": "Agent-first browser layer for AI agents: engine router with automatic fallback, LLM-optimised snapshots, and a safety layer.",
+  "description": "Browser layer for AI agents: routes each page to the cheapest engine that renders it (HTTP parser, Obscura, Chromium), returns compact ref-based snapshots, and enforces SSRF, scope, secret and confirmation rules outside the model. MCP server, library, CLI and policy-enforcing CDP endpoint.",
   "license": "Apache-2.0",
   "author": "Mayank",
   "type": "module",
@@ -25,7 +25,16 @@
     "robots-txt",
     "web-bot-auth",
     "http-message-signatures",
-    "ssrf"
+    "ssrf",
+    "model-context-protocol",
+    "mcp-server",
+    "browser-automation",
+    "prompt-injection",
+    "agent-security",
+    "web-scraping",
+    "accessibility-tree",
+    "obscura",
+    "lightpanda"
   ],
   "engines": {
     "node": ">=22.12"
@@ -71,7 +80,8 @@
     "README.md",
     "LICENSE",
     "ARCHITECTURE.md",
-    "SECURITY.md"
+    "SECURITY.md",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

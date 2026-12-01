@@ -118,7 +118,7 @@ export interface ResolvedOptions extends Required<Omit<McpServerOptions, 'profil
 
 /**
  * Absolute path with the real (long) names: on Windows the temp directory is often reported in
- * 8.3 form (C:\Users\MAYANK~1\...), which is confusing in messages. Paths that do not exist
+ * 8.3 form (C:\Users\RUNNER~1\...), which is confusing in messages. Paths that do not exist
  * yet keep their resolved form below the nearest existing parent.
  */
 export function realPath(p: string): string {
