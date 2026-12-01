@@ -66,6 +66,11 @@ export function collectRefs(nodes: RawNode[], out: Record<string, RefInfo> = {})
 
 // ------------------------------------------------------------------ redaction
 
+/**
+ * Redact secret-looking values in place. Returns how many values are redacted in the snapshot:
+ * those this pass replaced plus the secret fields the page agent already masked (a password /
+ * OTP field with a value never carries it; it renders as `value=[REDACTED]`).
+ */
 function redactTree(nodes: RawNode[]): number {
   let count = 0;
   const fix = (s: string | undefined): string | undefined => {
@@ -80,6 +85,7 @@ function redactTree(nodes: RawNode[]): number {
       n.name = fix(n.name);
       if (n.secret) {
         delete n.value;
+        if (n.hasValue) count++;
       } else {
         n.value = fix(n.value);
       }
