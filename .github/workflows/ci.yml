@@ -144,6 +144,19 @@ jobs:
             await b.disconnect();
             if (!blocked) { console.error('metadata address was reachable'); process.exit(1); }
           "
+      - name: mcp --http smoke test (healthcheck, bearer token)
+        run: |
+          TOKEN=$(openssl rand -hex 24)
+          echo "::add-mask::$TOKEN"
+          docker run -d --name und-mcp -p 127.0.0.1:8931:8931 -e UND_MCP_TOKEN="$TOKEN" und-agentic-browser:ci mcp --http --host 0.0.0.0
+          for i in $(seq 1 45); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' und-mcp)" = healthy ] && break
+            sleep 2
+          done
+          docker inspect -f '{{.State.Health.Status}}' und-mcp | grep -qx healthy
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8931/mcp)" = 401
       - name: Container logs
         if: always()
-        run: docker logs und || true
+        run: |
+          docker logs und || true
+          docker logs und-mcp || true
