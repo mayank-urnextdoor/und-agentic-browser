@@ -20,7 +20,7 @@ import { compactNotices, describeError, REMINDER } from '../src/mcp/format.js';
 import type { McpServerOptions } from '../src/mcp/options.js';
 import { realPath } from '../src/mcp/options.js';
 import { createMcpServer } from '../src/mcp/server.js';
-import { EngineCapabilityError, NavigationError } from '../src/errors.js';
+import { ActionError, EngineCapabilityError, NavigationError } from '../src/errors.js';
 import { wrapUntrusted } from '../src/policy/untrusted.js';
 import { hasChromium, memoryIO, tmpDir } from './helpers.js';
 
@@ -214,6 +214,15 @@ describe('MCP QA regressions: results, flags and the tool list (no browser)', ()
     const cap = describeError(new EngineCapabilityError('lite', 'screenshot', 'screenshot'), { escalate: false });
     expect(cap).toContain('--no-escalate');
     expect(cap).not.toContain('Install Chromium');
+    // Playwright failures arrive wrapped as ActionError (original in `cause`): same hints as raw ones.
+    const raw = Object.assign(new Error('locator.click: Timeout 5000ms exceeded.'), { name: 'TimeoutError' });
+    const wrapped = describeError(new ActionError('click', `click failed: ${raw.message}`, { cause: raw, code: 'ACTION_TIMEOUT' }));
+    expect(wrapped).toMatch(/^Timed out: click failed: locator\.click: Timeout 5000ms exceeded\. The element may be hidden/);
+    expect(wrapped).not.toContain('ACTION_TIMEOUT');
+    const notSelect = new Error('locator.selectOption: Error: Element is not a <select> element');
+    const sel = describeError(new ActionError('select', `select failed: ${notSelect.message}`, { cause: notSelect }));
+    expect(sel).toContain('use browser_select_option for <select>, browser_click for custom dropdowns');
+    expect(describeError(new ActionError('press', 'press failed: Unknown key: "Foo"', { cause: new Error('Unknown key: "Foo"') }))).toBe('ACTION_FAILED: press failed: Unknown key: "Foo".');
   });
 
   it('markdown of an unrendered JavaScript app shell says so', async () => {
@@ -259,6 +268,23 @@ describe('MCP QA regressions: results, flags and the tool list (no browser)', ()
     const h = memoryIO();
     expect(await runMcpCommand(['--help'], h.io)).toBe(0);
     for (const k of ['obscura', 'lightpanda', '--live-open', 'mcp-<pid>.url', 'else in the live view']) expect(h.out).toContain(k);
+  });
+
+  it('flags: --block-host / --allow-origin / --headful aliases; refusals name the und mcp flag', async () => {
+    const o = parseMcpArgs(['--block-host', 'a.test,b.test', '--blocked-hosts', 'c.test', '--allow-origin', 'https://x.test', '--allowed-origins', 'https://y.test', '--headful']).options;
+    expect(o.blockedHosts).toEqual(['c.test', 'a.test', 'b.test']);
+    expect(o.allowedOrigins).toEqual(['https://y.test', 'https://x.test']);
+    expect(o.headed).toBe(true);
+    expect(o.hintStyle).toBe('cli');
+    expect(() => parseMcpArgs(['--headful', '--headless'])).toThrow(/either --headed or --headless/);
+    const s = await connect({ engine: 'lite', allowPrivateNetwork: false, hintStyle: 'cli' });
+    try {
+      const r = await s.call('browser_navigate', { url: 'http://127.0.0.1:9/' });
+      expect(r.text).toContain('pass --allow-private-network to permit');
+      expect(r.text).not.toContain('set allowPrivateNetwork');
+    } finally {
+      await s.close();
+    }
   });
 
   it('paths: real (long) names, and the live URL file is written owner-only', () => {
