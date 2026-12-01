@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [0.1.0] - 2026-12-01
 
-First public release. Not yet published to npm.
+First public release. Not yet published to npm; installable from GitHub (`npm install github:mayank-urnextdoor/und-agentic-browser`).
 
 ### Engines and routing
 
@@ -31,10 +31,11 @@ First public release. Not yet published to npm.
 
 ### Interfaces
 
-- `und` CLI: `fetch`, `scrape` (robots.txt, per-host rate limits, `Retry-After`), `engines`, `doctor`, `mcp`, `serve`, `live`, `record`, `replay`, `audit`, `identity`.
+- `und` CLI: `fetch`, `scrape` (robots.txt, per-host rate limits, `Retry-After`), `engines`, `doctor`, `mcp`, `serve`, `live`, `record`, `replay`, `audit`, `identity`. Documented exit codes (0 ok, 1 error, 2 usage, 3 blocked, 4 HTTP error); JSON, text and PDF responses (bounded PDF text extraction); terminal output stripped of control characters.
+- Library: stable root entry point plus `und-agentic-browser/advanced` for building blocks; ESM and CommonJS; typed errors (`PolicyViolationError`, `NetworkError`, `ActionError`, `EvaluationError`, ...); `approveWithin()` confirm handler for unattended runs of known flows (`und replay --approve-origin`).
 - MCP server (`und mcp`) over stdio and Streamable HTTP, with 22 default tools and 3 optional ones, Playwright MCP-compatible names, and human confirmation through elicitation, the live view or single-use confirm tokens.
 - `und serve`: a CDP endpoint for Puppeteer and Playwright with a token, a deny-by-default CDP filter, a fresh Chromium per connection and a policy proxy for all web traffic.
-- Live view: a loopback page to watch the agent, approve actions and take over the page (hand-off) for CAPTCHAs, MFA or logins.
+- Live view: a loopback page to watch the agent, approve actions and take over the page (hand-off) for CAPTCHAs, MFA or logins. Links are single-use.
 - Record and replay: portable JSON flows, self-healing replay without an LLM, export to Playwright Test.
 - Honest identity: product token in the User-Agent, optional Web Bot Auth signing (RFC 9421, Ed25519), robots.txt (RFC 9309).
 - Docker image running `und serve` as a non-root user with a health check.
