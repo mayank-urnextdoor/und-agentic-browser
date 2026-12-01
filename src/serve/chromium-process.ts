@@ -94,7 +94,9 @@ export class ChromiumProcess extends EventEmitter<PipeEvents> {
   }
 
   static launch(opts: ChromiumLaunchOptions): ChromiumProcess {
-    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'und-serve-profile-'));
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), PROFILE_PREFIX));
+    // Who uses this profile: lets a later server tell a dead session's profile from a live one.
+    fs.writeFileSync(path.join(userDataDir, OWNER_FILE), `${process.pid}\n`, { mode: 0o600 });
     // Downloads are denied over CDP; should one ever slip through, it lands inside the
     // throwaway profile (deleted with the session), never in the server user's folders.
     const downloads = path.join(userDataDir, 'Downloads');
@@ -197,6 +199,61 @@ export class ChromiumProcess extends EventEmitter<PipeEvents> {
       this.proc.kill('SIGKILL');
     }
   }
+}
+
+const PROFILE_PREFIX = 'und-serve-profile-';
+const OWNER_FILE = '.und-serve-owner';
+
+function processAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
+ * Remove session profiles a killed `und serve` left in the temp directory. A profile is
+ * removed only if it is a real directory (not a symlink) owned by this user (POSIX), its
+ * owner process (recorded at launch) is gone and it was last touched more than `minAgeMs` ago;
+ * profiles without an owner record (older versions) only after `legacyAgeMs`. Files a running
+ * browser still holds (Windows) make the removal fail harmlessly. Returns the removed paths.
+ */
+export function sweepStaleProfiles(opts: { dir?: string; minAgeMs?: number; legacyAgeMs?: number } = {}): string[] {
+  const dir = opts.dir ?? os.tmpdir();
+  const minAge = opts.minAgeMs ?? 10 * 60_000;
+  const legacyAge = opts.legacyAgeMs ?? 24 * 3_600_000;
+  const removed: string[] = [];
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir).filter((n) => n.startsWith(PROFILE_PREFIX));
+  } catch {
+    return removed;
+  }
+  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+  for (const name of names.slice(0, 1000)) {
+    const p = path.join(dir, name);
+    try {
+      const st = fs.lstatSync(p);
+      if (!st.isDirectory() || (uid !== undefined && st.uid !== uid)) continue;
+      let owner: number | undefined;
+      try {
+        owner = Number(fs.readFileSync(path.join(p, OWNER_FILE), 'utf8').trim());
+      } catch {
+        owner = undefined;
+      }
+      if (owner === process.pid || (owner !== undefined && processAlive(owner))) continue;
+      const age = Date.now() - st.mtimeMs;
+      if (age < (owner === undefined ? legacyAge : minAge)) continue;
+      fs.rmSync(p, { recursive: true, force: true });
+      removed.push(p);
+    } catch {
+      /* in use or already gone */
+    }
+  }
+  return removed;
 }
 
 async function removeDir(dir: string): Promise<void> {

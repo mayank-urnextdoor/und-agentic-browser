@@ -41,9 +41,15 @@ Browser:
   --headed                   Show the browser windows (alias --headful)
   --sandbox                  Keep Chromium's OS sandbox on (off by default, like Playwright)
   --chromium-arg <arg>       Extra Chromium flag (repeatable; also UND_CHROMIUM_ARGS, space-separated)
+  --allow-tracing            Forward the CDP Tracing domain (browser.startTracing, Puppeteer page.tracing).
+                             Off by default: a trace contains the server's Chromium command line (user
+                             name, home and profile paths, proxy port). Playwright context.tracing
+                             does not need it.
 
 Downloads are always denied (and audited); file uploads from the server's disk (DOM.setFileInputFiles)
-are refused: send file contents instead (Playwright setInputFiles with a buffer).
+are refused: send file contents instead (Playwright setInputFiles with a buffer). Clipboard permissions
+are never granted (the clipboard is the server machine's). Profiles of sessions a killed server left
+behind in the temp directory are removed at the next start.
 
 Environment: UND_SERVE_TOKEN, UND_SERVE_HOST, UND_SERVE_PORT, UND_SERVE_ALLOW_HOSTS (comma-separated),
              UND_CHROMIUM_ARGS, UND_CHROMIUM_EXECUTABLE, UND_ALLOW_PRIVATE_NETWORK, UND_HEADLESS
@@ -84,6 +90,7 @@ export async function runServe(argv: string[], io: CliIO): Promise<number> {
         headed: { type: 'boolean' },
         sandbox: { type: 'boolean' },
         'chromium-arg': { type: 'string', multiple: true },
+        'allow-tracing': { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -140,6 +147,7 @@ export async function runServe(argv: string[], io: CliIO): Promise<number> {
       sandbox: v.sandbox === true,
       chromiumArgs: [...envArgs, ...(v['chromium-arg'] ?? [])],
       allowOrigins: v['allow-ws-origin'],
+      allowTracing: v['allow-tracing'] === true,
       allowHosts: [...(v['allow-host'] ?? []), ...(process.env.UND_SERVE_ALLOW_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean)],
       // Log lines quote request and page data: one line each, no control characters.
       onLog: (line) => io.stderr.write(`${new Date().toISOString()} ${sanitizeForTerminal(line, { singleLine: true })}\n`),
