@@ -104,6 +104,8 @@ export interface BrowserOptions {
  * gap `actions`, e.g. Obscura): the page moves to an engine that can act first.
  */
 const ACTING_KINDS: ReadonlySet<ActionKind> = new Set<ActionKind>(['click', 'fill', 'type', 'press', 'select', 'hover', 'upload', 'evaluate']);
+/** A prompt() that asks for a credential: its answer is treated like typing into a password field. */
+const SECRET_PROMPT_RE = /\b(pass(?:word|code|phrase)?|pin|otp|one[- ]time|verification code|security code|2fa|mfa|cvv|cvc|secret|api[- ]?key|token)\b/i;
 
 export interface NavigationResult extends GotoResult {
   engine: string;
@@ -508,6 +510,20 @@ export class UndPage {
       await s.answerDialog(false, undefined, opts);
       await this.policy.audit({ action: 'click', sessionId: this.id, outcome: 'ok', engine: s.engine, url: this.url(), reason: `dismissed a ${d.type} dialog` });
       return d;
+    }
+    // A prompt() answer is text typed into the page (its script reads it): it is checked like
+    // `type` into a field, so taint (data read elsewhere), the Rule of Two, secret-field and
+    // value checks all apply. The value is masked in confirmation summaries.
+    if (promptText !== undefined && d.type === 'prompt') {
+      const field: ActionTarget = { ref: 'dialog', role: 'textbox', tag: 'dialog', name: `prompt: ${d.message}`.slice(0, 300), inDialog: true, secret: SECRET_PROMPT_RE.test(d.message) || undefined };
+      const typed: GateAction = { kind: 'type', sessionId: this.id, pageUrl: this.policy.safety.secrets.scrub(s.url()), engine: s.engine, ref: 'dialog', target: field, valueLength: promptText.length };
+      if (this.handoffWait) await this.handoffWait;
+      await this.refreshSensitive();
+      await this.policy.authorize(typed, { value: promptText });
+      if (field.secret && promptText) {
+        this.policy.safety.secrets.add(promptText);
+        this.policy.safety.noteSensitive('secret entered in this session');
+      }
     }
     const target: ActionTarget = { ref: 'dialog', role: 'button', tag: 'dialog', name: `OK (${d.type}): ${d.message}`.slice(0, 300), inDialog: true };
     await this.act('click', undefined, { target }, (s2) => s2.answerDialog!(true, promptText, opts));
@@ -1130,6 +1146,28 @@ export class UndPage {
     }
     this.noteRead(text);
     return out;
+  }
+  /**
+   * @internal Server-authored read-only probe (MCP: what a click would do, a checkbox's state,
+   * the DOM size while lazy content loads). Runs on the engine directly: it never goes
+   * through `Policy.authorize`, so it is never "approved", writes no `confirmed` audit entry
+   * and never pre-approves an origin for the agent's next action. Requests the page makes
+   * while it runs are still checked by the network layer (evaluate window). Agent code uses
+   * `evaluate` / `evaluateOn`, which are gated.
+   */
+  async probe<T = unknown>(program: { ref?: ElementTarget; fn: string; arg?: unknown }): Promise<T> {
+    const { ref, fn, arg } = program;
+    // Same engine placement and target resolution as a gated action, without the gate.
+    await this.gateAction('evaluate', ref, {});
+    const s = this.requireSession();
+    const out =
+      ref === undefined
+        ? await s.evaluate<T>(`(${fn})(null, ${JSON.stringify(arg ?? null)})`)
+        : await (() => {
+            if (!s.evaluateOn) throw new UndError('UNSUPPORTED', `engine "${s.engine}" cannot run page functions on elements`);
+            return s.evaluateOn<T>(ref, fn, arg);
+          })();
+    return this.scrub(redactDeep(out));
   }
   async click(target: ElementTarget, opts?: ActionOptions): Promise<void> {
     return this.act('click', target, {}, (s) => s.click(target, opts));

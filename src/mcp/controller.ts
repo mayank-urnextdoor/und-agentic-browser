@@ -169,9 +169,12 @@ export class BrowserController {
         confirm: (action: GateAction, reason: string, summary: ConfirmationSummary) => {
           const ctx = this.contexts.get(action.sessionId);
           if (!ctx) return Promise.resolve(false); // nothing the user asked for is running: refuse
-          // Server-authored read-only probes (internal) are not agent actions.
-          if (ctx.internal && action.kind === 'evaluate') return Promise.resolve(true);
-          if (this.isApprovedLoginContinuation(action, summary, ctx)) return Promise.resolve(true);
+          // Server-authored probes never get here: they run on the page directly
+          // (UndPage.probe), so nothing is ever approved without the human.
+          // Automatic approvals ('auto') never pre-approve what the action then sends: the
+          // login form's own POST is let through by isLoginContinuationRequest, nothing else.
+          if (this.isApprovedLoginContinuation(action, summary, ctx)) return Promise.resolve('auto' as const);
+          if (this.isLoginContinuationRequest(action, summary, ctx)) return Promise.resolve('auto' as const);
           return this.broker.confirm(ctx, action, reason, this.elicit, summary);
         },
       });
@@ -376,7 +379,28 @@ export class BrowserController {
     const tab = this.tabs.find((x) => x.page.id === action.sessionId);
     if (!tab?.approvals.secretOrigins.has(page) && !ctx.secretOrigins.has(page)) return false;
     const reasons = this.policy!.status().ruleOfTwo.sensitiveReasons;
-    return reasons.length === 1 && reasons[0] === 'secret entered in this session';
+    if (reasons.length !== 1 || reasons[0] !== 'secret entered in this session') return false;
+    ctx.loginSubmit = { url: t.form.action, method: (t.form.method || 'get').toUpperCase() };
+    return true;
+  }
+
+  /** The submission request of a login form whose submit was just let through as a continuation (same call, same URL, Rule of Two only). */
+  private isLoginContinuationRequest(action: GateAction, summary: ConfirmationSummary, ctx: CallContext): boolean {
+    const sub = ctx.loginSubmit;
+    if (!sub || action.kind !== 'request' || !action.url) return false;
+    if (summary.rules.length !== 1 || summary.rules[0] !== 'rule-of-two') return false;
+    const strip = (u: string) => {
+      try {
+        const x = new URL(u);
+        x.hash = '';
+        return x.href;
+      } catch {
+        return '';
+      }
+    };
+    if ((action.method ?? '').toUpperCase() !== sub.method || strip(action.url) !== strip(sub.url) || !strip(sub.url)) return false;
+    ctx.loginSubmit = undefined; // one request
+    return true;
   }
 
   /** Safety status of this server's policy (Rule of Two, scope, taint, decisions). */
@@ -398,19 +422,6 @@ export class BrowserController {
     if (this.contexts.get(tab.page.id) === ctx) this.contexts.delete(tab.page.id);
   }
 
-  /** Run `fn` with the gate bypassed (internal probes). */
-  async internal<T>(tab: Tab, fn: () => Promise<T>): Promise<T> {
-    const ctx = this.contexts.get(tab.page.id);
-    const prev = ctx?.internal;
-    if (ctx) ctx.internal = true;
-    else this.contexts.set(tab.page.id, { tool: 'internal', tabId: tab.id, callFp: '', internal: true, approved: new Set(), secretOrigins: new Set() });
-    try {
-      return await fn();
-    } finally {
-      if (ctx) ctx.internal = prev;
-      else this.contexts.delete(tab.page.id);
-    }
-  }
 
   /**
    * Make sure the tab is on an engine that can act: JavaScript, and not a read-tier engine

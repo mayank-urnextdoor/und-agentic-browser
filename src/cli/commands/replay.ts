@@ -10,12 +10,13 @@ import type { LiveView } from '../../live/index.js';
 import { createLiveBrowser } from '../../live/index.js';
 import type { ConfirmHandler } from '../../policy/gate.js';
 import { approveWithin } from '../../policy/gate.js';
+import { exactOrigin } from '../../policy/origin.js';
 import { Policy } from '../../policy/policy.js';
 import { SAFETY_HELP, SAFETY_OPTIONS, safetyPolicyOptions } from '../safety-flags.js';
 import { parseFlow } from '../../record/flow.js';
 import { formatReport, replayFlow } from '../../record/replay.js';
 import type { CliIO } from '../common.js';
-import { engineFlag, list } from '../common.js';
+import { engineFlag, list, sanitizeForTerminal } from '../common.js';
 
 export const REPLAY_HELP = `und replay <flow.json> [options]   Replay a recorded flow without an LLM (self-healing locators)
 
@@ -30,9 +31,12 @@ replay options:
   --json                              Print the report as JSON
   --allow-private-network             Permit localhost / private IPs
   --approve-origin <origin>           Pre-approve confirmations (sensitive-action gate, Rule of Two) for
-                                      actions that stay on this origin (repeatable / comma-separated).
-                                      Each automatic approval is printed and audited. Uploads, downloads,
-                                      exfiltration (taint) and write-scope checks are never pre-approved.
+                                      actions that stay on this exact origin: scheme, host and port
+                                      (https://app.example.com means port 443 only; a bare host name is
+                                      read as https://). Repeatable / comma-separated. Each automatic
+                                      approval is printed and audited. Uploads, downloads, exfiltration
+                                      (taint) and write-scope checks are never pre-approved, and requests
+                                      an approved action causes are checked on their own.
 
 Sensitive steps (passwords, payments, uploads...) need a human: without --live or
 --approve-origin they fail (fail closed); with --live they are approved in the live view.
@@ -89,14 +93,26 @@ export async function cmdReplay(argv: string[], io: CliIO): Promise<number> {
   const flow = parseFlow(fs.readFileSync(file, 'utf8'));
   const env = readEnvConfig();
   const engine = engineFlag(v.engine, flow.engine ?? 'chromium');
-  const approveOrigins = list(v['approve-origin']);
+  const approveOrigins: string[] = [];
+  for (const o of list(v['approve-origin'])) {
+    try {
+      const { origin, note } = exactOrigin(o);
+      if (note) io.stderr.write(`und: --approve-origin ${sanitizeForTerminal(note, { singleLine: true })}\n`);
+      approveOrigins.push(origin);
+    } catch (err) {
+      io.stderr.write(`und: --approve-origin: ${sanitizeForTerminal((err as Error).message, { singleLine: true })}\n`);
+      return 2;
+    }
+  }
   // Late-bound: the handler audits through the policy it belongs to.
   const holder: { policy?: Policy } = {};
   const confirm: ConfirmHandler | undefined = approveOrigins.length
     ? approveWithin({
         origins: approveOrigins,
         audit: { audit: (e) => holder.policy?.audit(e) },
-        onApprove: (a, summary) => io.stderr.write(`und: pre-approved (--approve-origin): ${a.kind}${summary.target ? ` on ${summary.target}` : ''} at ${a.pageUrl || a.url || ''} [${summary.rules.join(', ')}]\n`),
+        // Target names and URLs come from the page: never raw on a terminal.
+        onApprove: (a, summary) =>
+          io.stderr.write(`${sanitizeForTerminal(`und: pre-approved (--approve-origin): ${a.kind}${summary.target ? ` on ${summary.target}` : ''} at ${a.pageUrl || a.url || ''} [${summary.rules.join(', ')}]`, { singleLine: true })}\n`),
       })
     : undefined;
   const policyOptions = { allowPrivateNetwork: v['allow-private-network'] === true || env.allowPrivateNetwork, ...safetyPolicyOptions(v, env.auditLog) };
@@ -117,7 +133,7 @@ export async function cmdReplay(argv: string[], io: CliIO): Promise<number> {
       stepTimeoutMs: (v.timeout ? Number(v.timeout) : 10) * 1000,
       onHandoff,
     });
-    io.stdout.write(v.json ? JSON.stringify(report, null, 2) + '\n' : formatReport(report));
+    io.stdout.write(v.json ? JSON.stringify(report, null, 2) + '\n' : sanitizeForTerminal(formatReport(report)));
     return report.ok ? 0 : 1;
   } finally {
     await live?.close();

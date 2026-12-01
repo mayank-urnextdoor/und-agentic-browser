@@ -5,7 +5,7 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { ActionError, ConfirmationRequiredError, EngineCapabilityError, EvaluationError, EngineUnavailableError, NavigationError, PolicyViolationError, StaleRefError, UndError } from '../errors.js';
 import { redact } from '../policy/redact.js';
-import { UNTRUSTED_TAG, wrapUntrusted } from '../policy/untrusted.js';
+import { sanitizeForTerminal, UNTRUSTED_TAG, wrapUntrusted } from '../policy/untrusted.js';
 import type { Tab } from './controller.js';
 import { ToolError } from './controller.js';
 
@@ -68,7 +68,8 @@ export class Result {
   }
 
   build(): CallToolResult {
-    const text = this.parts.join('\n') + (this.pageText ? `\n${REMINDER}` : '');
+    // Clients render this text (often in a terminal): no control characters but newline and tab.
+    const text = sanitizeForTerminal(this.parts.join('\n') + (this.pageText ? `\n${REMINDER}` : ''));
     const content: CallToolResult['content'] = [{ type: 'text', text }, ...this.extra];
     return this.isError ? { content, isError: true } : { content };
   }

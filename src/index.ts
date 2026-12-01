@@ -53,6 +53,7 @@ export type {
   Gate,
   GateAction,
   GateVerdict,
+  ConfirmAnswer,
   ConfirmHandler,
   ConfirmationSummary,
   ConfirmationData,

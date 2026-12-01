@@ -102,8 +102,8 @@ export interface CallContext {
   callFp: string;
   /** Token supplied by the model on this call, if any. */
   token?: string;
-  /** Run gate-free (internal probes / helpers). */
-  internal?: boolean;
+  /** A login form submit let through as the continuation of an approved secret entry: its own submission request. */
+  loginSubmit?: { url: string; method: string };
   /** Probe of the element about to be clicked / pressed. */
   probe?: ProbeResult | null;
   /** Digest of the value being typed (binds tokens to the exact value). */
@@ -247,7 +247,6 @@ export function mcpGate(deps: GateDeps): Gate {
   return {
     beforeAction(a: GateAction): GateVerdict | Promise<GateVerdict> {
       const ctx = deps.context(a.sessionId);
-      if (ctx?.internal) return { decision: 'allow' };
       const approvals = deps.tabApprovals(a.sessionId);
       const c = classify(a, ctx, approvals);
       if (c) return { decision: 'needsConfirmation', reason: `${c.category}: ${c.reason}` };

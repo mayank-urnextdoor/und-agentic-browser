@@ -19,13 +19,24 @@ import { RobotsCache } from '../../net/robots.js';
 import { Policy } from '../../policy/policy.js';
 import type { SnapshotMode } from '../../snapshot/types.js';
 import type { CliIO, Values } from '../common.js';
-import { EXIT, UsageError, engineFlag, formatDecision, normalizeUrl, num, oneOf } from '../common.js';
+import { EXIT, UsageError, engineFlag, formatDecision, normalizeUrl, num, oneOf, sanitizeDeepForTerminal, sanitizeForTerminal } from '../common.js';
 import { safetyPolicyOptions } from '../safety-flags.js';
 
 const DUMPS = ['text', 'html', 'markdown', 'links', 'snapshot', 'json'] as const;
 type Dump = (typeof DUMPS)[number];
 const WAITS = ['load', 'domcontentloaded', 'networkidle', 'commit'];
 const MODES = ['full', 'viewport', 'interactive', 'diff'];
+
+/** Dumps that are text for people (and models): control characters are removed from them. */
+const TEXT_DUMPS: ReadonlySet<Dump> = new Set<Dump>(['text', 'markdown', 'links', 'snapshot']);
+
+/**
+ * JSON output: JSON.stringify escapes C0 controls but writes DEL and C1 (U+0080-U+009F, e.g.
+ * the 8-bit CSI U+009B) as they are. Escaping them keeps the same JSON value, terminal-safe.
+ */
+function escapeJsonControls(json: string): string {
+  return json.replace(/[\u007f-\u009f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
 
 /** Snapshot warnings worth a line on stderr when the dump itself cannot show them. */
 const STDERR_WARNINGS = new Set(['app-shell', 'page-truncated', 'prompt-injection-suspect']);
@@ -144,7 +155,11 @@ export async function cmdFetch(args: string[], v: Values, io: CliIO): Promise<nu
     }
     if (v.screenshot) await page.screenshot({ path: path.resolve(v.screenshot as string), fullPage: true });
     if (v.pdf) await page.pdf({ path: path.resolve(v.pdf as string) });
-    const text = v.eval !== undefined && typeof out !== 'string' ? JSON.stringify(out, null, 2) + '\n' : render(out);
+    let text = v.eval !== undefined && typeof out !== 'string' ? JSON.stringify(out, null, 2) + '\n' : render(out);
+    // Text renderings never carry meaningful control characters: strip them always (also in
+    // files). HTML and --eval output stay raw unless they go to a terminal (run.ts cleans that).
+    if (v.eval === undefined && TEXT_DUMPS.has(dump)) text = sanitizeForTerminal(text);
+    else if (v.eval === undefined && dump === 'json') text = escapeJsonControls(text);
     if (typeof v.output === 'string') fs.writeFileSync(v.output, text);
     else io.stdout.write(text);
     return httpFailure(nav, io);
@@ -294,13 +309,16 @@ export async function cmdScrape(urlsIn: string[], v: Values, io: CliIO): Promise
         if (err instanceof PolicyViolationError || err instanceof ConfirmationRequiredError || err instanceof RobotsDisallowedError) failure = 'policy';
       }
       if (!rec.ok) failures.push(failure);
+      // Text dumps lose control characters; JSON escapes the rest (DEL, C1) itself.
+      if (v.eval === undefined && TEXT_DUMPS.has(dump) && rec.data !== undefined) rec.data = sanitizeDeepForTerminal(rec.data);
+      if (rec.error) rec.error = sanitizeForTerminal(rec.error, { singleLine: true });
       results[i] = rec;
-      if (format === 'ndjson') emit(JSON.stringify(rec) + '\n');
+      if (format === 'ndjson') emit(escapeJsonControls(JSON.stringify(rec)) + '\n');
     }
   };
   try {
     await Promise.all(Array.from({ length: Math.min(concurrency, urls.length) }, worker));
-    if (format === 'json') emit(JSON.stringify(results, null, 2) + '\n');
+    if (format === 'json') emit(escapeJsonControls(JSON.stringify(results, null, 2)) + '\n');
   } finally {
     await browser.close();
     if (out) await new Promise((r) => out.end(r));

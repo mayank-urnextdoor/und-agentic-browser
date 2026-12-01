@@ -105,8 +105,10 @@ describe('live view server security', () => {
   it('swaps the URL token for an HttpOnly SameSite=Strict cookie and redirects', async () => {
     const r = await request(live.url);
     expect(r.status).toBe(303);
-    expect(r.headers.location).toBe('/');
-    expect(r.headers['set-cookie']?.[0]).toMatch(/^und_live_\d+=[\w-]+; HttpOnly; SameSite=Strict; Path=\/$/);
+    // The UI lives under a random path; the session cookie is scoped to it (not sent to other loopback ports' "/").
+    expect(r.headers.location).toMatch(/^\/s\/[\w-]{16,}\/$/);
+    expect(r.headers['set-cookie']?.[0]).toMatch(/^und_live_\d+=[\w-]+; HttpOnly; SameSite=Strict; Path=\/s\/[\w-]{16,}$/);
+    expect(r.headers['set-cookie']?.[0]).not.toContain(live.token);
     const cookie = await login(live);
     const page = await request(`${live.origin}/`, { headers: { cookie } });
     expect(page.status).toBe(200);

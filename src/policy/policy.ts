@@ -16,9 +16,9 @@
 import { PolicyViolationError, ConfirmationRequiredError, NetworkError } from '../errors.js';
 import type { AuditEntry, AuditSink } from './audit.js';
 import { nullAuditSink } from './audit.js';
-import type { ConfirmationData, ConfirmationSummary, ConfirmHandler, Gate, GateAction } from './gate.js';
+import type { ConfirmAnswer, ConfirmationData, ConfirmationSummary, ConfirmHandler, Gate, GateAction } from './gate.js';
 import { sensitiveActionGate, WRITE_ACTIONS } from './gate.js';
-import { effectivePort, hostMatches, matchesAnyOrigin, originMatches, originOf, splitHostPort } from './origin.js';
+import { canonicalHost, effectivePort, hostMatches, matchesAnyOrigin, originMatches, originOf, splitHostPort } from './origin.js';
 import { redact } from './redact.js';
 import type { SafetyStatus } from './risk.js';
 import { SafetyState } from './risk.js';
@@ -131,6 +131,17 @@ interface Finding {
 }
 
 const NON_STATE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/** `localhost` and `*.localhost` (RFC 6761), also written with the root dot (`localhost.`). */
+function isLoopbackName(host: string): boolean {
+  const h = canonicalHost(host);
+  return h === 'localhost' || h.endsWith('.localhost');
+}
+
+/** OK on a JavaScript dialog (`UndPage.handleDialog(true)`). */
+function isDialogAccept(a: GateAction): boolean {
+  return a.kind === 'click' && a.target?.ref === 'dialog' && a.target?.tag === 'dialog' && a.target.inDialog === true;
+}
 
 function maskValue(v: string): string {
   return `•••••• (${v.length} chars)`;
@@ -245,17 +256,17 @@ export class Policy {
   /** Is this host (and port) explicitly trusted to be private? */
   isTrustedHost(hostname: string, port: string): boolean {
     const list = this.options.trustedHosts ?? [];
-    const h = stripBrackets(hostname).toLowerCase();
+    const h = canonicalHost(stripBrackets(hostname));
     return list.some((entry) => {
-      const [eh, ep] = splitHostPort(entry.toLowerCase());
-      return stripBrackets(eh) === h && (ep === undefined || ep === port);
+      const [eh, ep] = splitHostPort(entry.trim().toLowerCase());
+      return canonicalHost(stripBrackets(eh)) === h && (ep === undefined || ep === port);
     });
   }
 
   /** Is this host trusted on any port? (used at connect time, after the port-aware URL check) */
   isTrustedHostAnyPort(hostname: string): boolean {
-    const h = stripBrackets(hostname).toLowerCase();
-    return (this.options.trustedHosts ?? []).some((entry) => stripBrackets(splitHostPort(entry.toLowerCase())[0]) === h);
+    const h = canonicalHost(stripBrackets(hostname));
+    return (this.options.trustedHosts ?? []).some((entry) => canonicalHost(stripBrackets(splitHostPort(entry.trim().toLowerCase())[0])) === h);
   }
 
   /** Connect-time check of a resolved address (used by the lite engine's dialer and the pinning proxy). */
@@ -301,7 +312,7 @@ export class Policy {
     const host = stripBrackets(u.hostname);
     const port = effectivePort(u);
     if (this.allowPrivateNetwork || this.isTrustedHost(host, port)) return ALLOW;
-    if (host === 'localhost' || host.endsWith('.localhost')) {
+    if (isLoopbackName(host)) {
       return { allowed: false, rule: 'ssrf', reason: `${host} is a loopback name ${this.privateHint()}` };
     }
     let ips: string[];
@@ -328,11 +339,12 @@ export class Policy {
    */
   async checkConnectTarget(hostname: string, port: string): Promise<{ allowed: true; addresses: string[] } | { allowed: false; rule: string; reason: string; network?: boolean }> {
     const host = stripBrackets(hostname).toLowerCase();
+    // Blocklist and loopback names compare in canonical form (`localhost.`, Unicode names).
     for (const b of this.options.blockedHosts ?? []) {
       if (hostMatches(b, host)) return { allowed: false, rule: 'blocked-host', reason: `${host} is on the blocklist` };
     }
     const trusted = this.allowPrivateNetwork || this.isTrustedHost(host, port);
-    if (!trusted && (host === 'localhost' || host.endsWith('.localhost'))) {
+    if (!trusted && isLoopbackName(host)) {
       return { allowed: false, rule: 'ssrf', reason: `${host} is a loopback name ${this.privateHint()}` };
     }
     let ips: string[];
@@ -420,6 +432,8 @@ export class Policy {
       case 'press': {
         const t = a.target;
         if (t?.submits || t?.download || t?.inputType === 'file') return true;
+        // OK on a page's confirm()/prompt(): the page's script decides what accepting does.
+        if (isDialogAccept(a)) return true;
         return t?.role === 'link' && !!t.href && !!originOf(t.href) && originOf(t.href) !== page;
       }
       case 'evaluate':
@@ -481,6 +495,12 @@ export class Policy {
       }
     }
 
+    // Accepting a page's JavaScript dialog lets its script carry on (often a fetch / POST the
+    // dialog guarded): outside the write scope it needs confirmation like any other write.
+    if (isDialogAccept(action) && this.options.scope && !this.inWriteScope(action.pageUrl)) {
+      ask.push({ rule: 'write-scope', reason: `accepting a ${action.target?.name?.match(/^OK ((w+))/)?.[1] ?? 'JavaScript'} dialog on ${originOf(action.pageUrl) || '(no page)'} (outside the task's write scope) lets the page's script continue` });
+    }
+
     if (action.secretRef) {
       const v = this.vault;
       if (!v.has(action.secretRef)) deny.push({ rule: 'secret-missing', reason: `no secret named "${action.secretRef}" in the vault` });
@@ -530,7 +550,8 @@ export class Policy {
     }
     if (!ask.length) return;
     const summary = this.buildSummary(action, ask, destination, secret.value);
-    const approved = await this.askHuman(action, summary);
+    const answer = await this.askHuman(action, summary);
+    const approved = answer !== false;
     await this.audit({
       action: action.kind,
       sessionId: action.sessionId,
@@ -543,8 +564,11 @@ export class Policy {
       reason: summary.reasons.join('; '),
     });
     if (!approved) throw new ConfirmationRequiredError(action, `${summary.reasons.join('; ')} [rules: ${summary.rules.join(', ')}]`);
-    // The approval covers requests this action causes towards its destination (or, when it
-    // names none, the page it happens on), during the action window only (authorizeRequest).
+    // A person's approval covers requests this action causes towards its destination (or, when
+    // it names none, the page it happens on), during the action window only (authorizeRequest).
+    // Never for evaluate (the human approved running script, not the requests it makes: those
+    // are checked one by one) and never for automatic approvals (no person saw anything).
+    if (answer !== true || action.kind === 'evaluate') return;
     const approvedOrigin = originOf(destination) || originOf(action.pageUrl);
     if (approvedOrigin) this.safety.preApprove(approvedOrigin);
   }
@@ -601,10 +625,11 @@ export class Policy {
     if (until && until > Date.now()) return this.blockRequest(r, 'confirmation-rejected', ask.map((a) => a.reason).join('; '));
     const action: GateAction = { kind: 'request', sessionId: r.sessionId, pageUrl: r.pageUrl, engine: r.engine, url: r.url, method, destination: r.url };
     const summary = this.buildSummary(action, ask, r.url, undefined, r.postDataLength);
-    const approved = await this.askHuman(action, summary);
+    const answer = await this.askHuman(action, summary);
+    const approved = answer !== false;
     await this.audit({ action: 'request', sessionId: r.sessionId, outcome: approved ? 'confirmed' : 'rejected', url: r.pageUrl, destination: r.url, method, rules: summary.rules, reason: summary.reasons.join('; ') });
     if (approved) {
-      this.safety.preApprove(origin);
+      if (answer === true) this.safety.preApprove(origin);
       return ALLOW;
     }
     this.rejectedUntil.set(key, Date.now() + 5000);
@@ -633,7 +658,7 @@ export class Policy {
     const summary = this.buildSummary(action, [{ rule: 'gate', reason: verdict.reason }], url);
     summary.data.push({ field: 'file name', value: filename.slice(0, 200), masked: false });
     summary.text += `\n  file name: ${filename.slice(0, 200)}`;
-    const ok = await this.askHuman(action, summary);
+    const ok = (await this.askHuman(action, summary)) !== false;
     await this.audit({ action: 'download', sessionId, outcome: ok ? 'confirmed' : 'rejected', url: pageUrl, destination: url, rules: ['gate'], reason: verdict.reason });
     return ok;
   }
@@ -644,18 +669,19 @@ export class Policy {
   }
 
   /** Serialise confirmations (one question at a time) and fail closed without a handler. */
-  private askHuman(action: GateAction, summary: ConfirmationSummary): Promise<boolean> {
-    const run = async (): Promise<boolean> => {
-      let ok = false;
+  private askHuman(action: GateAction, summary: ConfirmationSummary): Promise<ConfirmAnswer> {
+    const run = async (): Promise<ConfirmAnswer> => {
+      let answer: ConfirmAnswer = false;
       if (this.options.confirm) {
         try {
-          ok = (await this.options.confirm(action, summary.reasons.join('; '), summary)) === true;
+          const r = await this.options.confirm(action, summary.reasons.join('; '), summary);
+          answer = r === true || r === 'auto' ? r : false;
         } catch {
-          ok = false;
+          answer = false;
         }
       }
-      this.safety.recordDecision(action.kind, ok, summary.rules, summary.destination ? originOf(summary.destination) || summary.destination : undefined);
-      return ok;
+      this.safety.recordDecision(action.kind, answer !== false, summary.rules, summary.destination ? originOf(summary.destination) || summary.destination : undefined);
+      return answer;
     };
     const p = this.confirmQueue.then(run, run);
     this.confirmQueue = p.catch(() => undefined);
@@ -669,7 +695,8 @@ export class Policy {
     if ((action.kind === 'fill' || action.kind === 'type') && (value !== undefined || action.secretRef)) {
       const field = t?.name ?? t?.role ?? action.ref ?? 'field';
       if (action.secretRef) data.push({ field, value: `secret:${action.secretRef} (value hidden)`, masked: true });
-      else if (t?.secret) data.push({ field, value: maskValue(value ?? ''), masked: true });
+      // Secret fields, and prompt() answers (dialog text is read by the page's script), are masked.
+      else if (t?.secret || (t?.tag === 'dialog' && t.ref === 'dialog')) data.push({ field, value: maskValue(value ?? ''), masked: true });
       else data.push({ field, value: this.safety.secrets.scrub(redact((value ?? '').slice(0, 300))), masked: false });
     }
     if (t?.form?.data && (t.submits || action.kind === 'click')) {

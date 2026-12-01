@@ -60,7 +60,8 @@ Policy:
   --allowed-origins <list>            Only navigate to these origins (comma-separated; e.g. example.com,*.example.org)
                                       (alias --allow-origin, repeatable)
   --allowed-write-origins <list>      Only act (click/fill/...) on pages from these origins
-  --blocked-hosts <list>              Never visit these hosts (alias --block-host, repeatable)
+  --blocked-hosts <list>              Never visit these hosts (alias --block-host, repeatable); also matches
+                                      them with a trailing dot (localhost.) or in Unicode / punycode form
   --allow-private-network             Permit localhost / private IPs (SSRF protection off)
   --audit <file>                      Append a redacted, hash-chained JSONL audit log (und audit verify <file>);
                                       the head hash is printed at exit (und audit verify --expect-head)
@@ -241,16 +242,28 @@ function waitForSignal(): Promise<void> {
  * Write the live view URL owner-only (file 0600 in a 0700 directory; on Windows the per-user
  * cache directory's ACL applies) so users of clients that hide server logs can find it.
  * Returns the path, or undefined if it could not be written.
+ *
+ * The file is created fresh every time (whatever is at that path, file or symlink, is removed,
+ * then it is opened with O_CREAT|O_EXCL, plus O_NOFOLLOW on POSIX), so nothing planted there
+ * can redirect the write. On POSIX the directory must be a real directory owned by this user;
+ * it is tightened to 0700 when it is not already.
  */
 export function writeLiveUrlFile(url: string, dir = path.join(readEnvConfig().cacheDir, 'live')): string | undefined {
   try {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (process.platform !== 'win32') {
+      const st = fs.lstatSync(dir);
+      if (!st.isDirectory() || (typeof process.getuid === 'function' && st.uid !== process.getuid())) return undefined;
+      if ((st.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700);
+    }
     const file = path.join(dir, `mcp-${process.pid}.url`);
-    fs.writeFileSync(file, `${url}\n`, { mode: 0o600 });
+    fs.rmSync(file, { force: true });
+    const nofollow = process.platform === 'win32' ? 0 : (fs.constants.O_NOFOLLOW ?? 0);
+    const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | nofollow, 0o600);
     try {
-      fs.chmodSync(file, 0o600);
-    } catch {
-      /* not supported on this file system */
+      fs.writeSync(fd, `${url}\n`);
+    } finally {
+      fs.closeSync(fd);
     }
     return fs.realpathSync.native(file);
   } catch {
@@ -282,12 +295,16 @@ export async function runMcpCommand(argv: string[], io: McpIO): Promise<number> 
   if (cfg.options.live) {
     const live = typeof cfg.options.live === 'object' ? cfg.options.live : {};
     shared = await startSharedLive(live.port ?? 0, { confirmTimeoutMs: 5 * 60_000 });
-    const url = shared.server.url;
-    liveFile = writeLiveUrlFile(url);
-    io.stderr.write(`live view (watch, audit tail, hand-offs, approvals; contains an access token, open it only on this machine): ${url}\n`);
-    if (liveFile) io.stderr.write(`live view URL also written to ${liveFile} (owner-only; removed at exit)\n`);
-    shared.hub.events.on('pending', () => io.stderr.write(`waiting for approval in the live view: ${url}\n`));
-    shared.hub.events.on('handoff', () => io.stderr.write(`waiting for the user to finish a hand-off in the live view: ${url}\n`));
+    const server = shared.server;
+    liveFile = writeLiveUrlFile(server.url);
+    io.stderr.write(`live view (watch, audit tail, hand-offs, approvals; open it only on this machine; each link works once, a fresh one is printed when needed): ${server.url}\n`);
+    if (liveFile) io.stderr.write(`live view URL also written to ${liveFile} (owner-only; kept current; removed at exit)\n`);
+    // Each link works once: keep the file current, and print the current link when it is needed.
+    server.onUrl = (next) => {
+      if (liveFile) writeLiveUrlFile(next);
+    };
+    shared.hub.events.on('pending', () => io.stderr.write(`waiting for approval in the live view: ${server.url}\n`));
+    shared.hub.events.on('handoff', () => io.stderr.write(`waiting for the user to finish a hand-off in the live view: ${server.url}\n`));
   }
   const serverOptions: McpServerOptions = shared ? { ...cfg.options, liveShared: shared, liveUrlFile: liveFile } : cfg.options;
   const cleanup = async () => {

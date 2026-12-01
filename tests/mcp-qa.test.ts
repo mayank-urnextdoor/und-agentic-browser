@@ -320,7 +320,7 @@ describe('MCP QA regressions: live view as the human channel (no browser)', () =
   it('the live view client falls back to polling when EventSource is missing or fails', async () => {
     const { CLIENT_JS } = await import('../src/live/ui/client.js');
     expect(CLIENT_JS).toMatch(/typeof EventSource !== ["']function["']/);
-    expect(CLIENT_JS).toContain('/api/frame');
+    expect(CLIENT_JS).toMatch(/["']api\/frame["']/);
     expect(CLIENT_JS).toContain('Live (polling)');
   });
 });

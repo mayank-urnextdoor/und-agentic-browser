@@ -121,3 +121,32 @@ export function inspectFragment(url: string): FragmentFlag | null {
   if (anchorLike) return null;
   return { fragment: frag.length > 300 ? frag.slice(0, 299) + '…' : frag, suspicious: looksLikeInjection(frag) || frag.split(/\s+/).length >= 6 };
 }
+
+/**
+ * Remove terminal control characters from text that came (even partly) from a page: C0
+ * controls except newline and tab, DEL, C1 controls (U+0080-U+009F, which include the 8-bit
+ * CSI / OSC introducers), and carriage returns (CRLF becomes LF; a lone CR, which lets text
+ * overwrite what is already on the line, is dropped). Without ESC / CSI / OSC, sequences such
+ * as OSC 52 (clipboard write), OSC 8 (hyperlinks) or CSI 2J (clear screen) are inert text.
+ * `singleLine` also turns newlines and tabs into spaces (log lines, one-line summaries).
+ */
+export function sanitizeForTerminal(text: string, opts: { singleLine?: boolean } = {}): string {
+  if (!text) return text;
+  // eslint-disable-next-line no-control-regex -- removing control characters is the point
+  let out = text.replace(/\r\n/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
+  if (opts.singleLine) out = out.replace(/[\n\t]/g, ' ');
+  return out;
+}
+
+/**
+ * The same for structured values (JSON output, MCP structured content): every string inside
+ * is sanitised; newlines and tabs are kept.
+ */
+export function sanitizeDeepForTerminal<T>(value: T): T {
+  if (typeof value === 'string') return sanitizeForTerminal(value) as T;
+  if (Array.isArray(value)) return value.map((v: unknown) => sanitizeDeepForTerminal(v)) as T;
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, sanitizeDeepForTerminal(v)])) as T;
+  }
+  return value;
+}
