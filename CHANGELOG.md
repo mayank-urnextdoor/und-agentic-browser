@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Removed
+
+- Dependabot configuration. Dependency and GitHub Actions pin updates are made by maintainers.
+
 ## [0.1.0] - 2026-12-01
 
 First public release. Not yet published to npm; installable from GitHub (`npm install github:mayank-urnextdoor/und-agentic-browser`).

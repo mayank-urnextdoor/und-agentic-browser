@@ -5,25 +5,30 @@
 
 <p align="center">
   <a href="https://github.com/mayank-urnextdoor/und-agentic-browser/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/mayank-urnextdoor/und-agentic-browser/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/mayank-urnextdoor/und-agentic-browser/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://github.com/mayank-urnextdoor/und-agentic-browser/actions/workflows/codeql.yml/badge.svg"></a>
+  <a href="https://github.com/mayank-urnextdoor/und-agentic-browser/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/mayank-urnextdoor/und-agentic-browser?include_prereleases&label=release"></a>
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
   <a href="package.json"><img alt="Node >= 22.12" src="https://img.shields.io/badge/node-%3E%3D22.12-339933.svg"></a>
-  <a href="https://github.com/mayank-urnextdoor/und-agentic-browser/releases"><img alt="Release v0.1.0" src="https://img.shields.io/badge/release-v0.1.0-informational.svg"></a>
   <a href="docs/mcp.md"><img alt="MCP server: stdio and Streamable HTTP" src="https://img.shields.io/badge/MCP-stdio%20%7C%20HTTP-6f42c1.svg"></a>
-  <a href="CONTRIBUTING.md"><img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg"></a>
 </p>
+
+<p align="center"><b>A browser layer for AI agents: the cheapest engine that renders each page, compact snapshots with stable refs, and safety rules enforced outside the model.</b></p>
 
 Agents read far more pages than they act on, and most pages don't need a full browser. **und** starts each page on a plain HTTP + HTML parser and moves to a JavaScript engine (Obscura, Lightpanda, a remote CDP browser or Chromium) only when the page needs one. The model gets a compact snapshot with stable element refs, whichever engine served the page.
 
 Every page is treated as hostile, and so is the model's judgement once it has read one. Network rules, secret handling, human confirmation and an audit log are enforced in code, outside the model. It runs as an MCP server, a TypeScript library, a CLI, and a policy-enforcing CDP endpoint for Puppeteer and Playwright.
 
-> **Status: 0.1.0, early.** Not on npm yet: install the prebuilt package from the [v0.1.0 release](https://github.com/mayank-urnextdoor/und-agentic-browser/releases/tag/v0.1.0), or build a clone ([Quick start](#quick-start)). Apache-2.0. Release notes: [CHANGELOG.md](CHANGELOG.md) and [GitHub releases](https://github.com/mayank-urnextdoor/und-agentic-browser/releases).
+> [!NOTE]
+> **Status: 0.1.0, early.** Not on npm yet: install the prebuilt package from the [v0.1.0 release](https://github.com/mayank-urnextdoor/und-agentic-browser/releases/tag/v0.1.0), from GitHub source, or from a clone ([Install](#install)). APIs may change before 1.0. Release notes: [CHANGELOG.md](CHANGELOG.md).
 
 <p align="center">
   <a href="#why-und">Why und</a> ·
   <a href="#what-it-looks-like">Demo</a> ·
+  <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#feature-tour">Features</a> ·
+  <a href="#configuration">Configuration</a> ·
   <a href="#benchmarks">Benchmarks</a> ·
   <a href="#comparison">Comparison</a> ·
   <a href="#security">Security</a> ·
@@ -151,34 +156,51 @@ Engine: switched "lite" -> "chromium" (fill requires capability "js" which lite 
 
 </details>
 
-## Quick start
+## Install
 
-Requirements: Node 22.12 or newer. Chromium is optional (the `lite` engine works without it), but JavaScript pages, screenshots and PDFs need a JavaScript engine.
+Requirements: Node 22.12 or newer on Windows, macOS or Linux. Chromium is optional (the `lite` engine works without it), but JavaScript pages, screenshots and PDFs need a JavaScript engine.
 
 ```sh
+# Prebuilt release package, no build step: the global `und` command...
+npm install -g https://github.com/mayank-urnextdoor/und-agentic-browser/releases/download/v0.1.0/und-agentic-browser-0.1.0.tgz
+# ...or as a library in your project
+npm install https://github.com/mayank-urnextdoor/und-agentic-browser/releases/download/v0.1.0/und-agentic-browser-0.1.0.tgz
+
+# From GitHub source (builds on install, several minutes)
+npm install github:mayank-urnextdoor/und-agentic-browser
+
+# From a clone
 git clone https://github.com/mayank-urnextdoor/und-agentic-browser
-cd und-agentic-browser
-npm ci && npm run build
-npx playwright-core install chromium        # optional, recommended
-node dist/cli/bin.js doctor                 # checks Node, engines, and that Chromium launches
+cd und-agentic-browser && npm ci && npm run build
 ```
 
-Until the package is on npm, `und` below means `node /path/to/und-agentic-browser/dist/cli/bin.js`.
+Each release also ships a `.sha256` file for the `.tgz`. Then, optionally:
+
+```sh
+npx playwright-core install chromium   # recommended: JavaScript pages, screenshots, PDFs
+und doctor                             # checks Node, engines, and that Chromium launches
+und engines                            # what is available on this machine
+```
+
+In a clone, `und` means `node dist/cli/bin.js` (or `npm run und --`).
+
+## Quick start
 
 ### MCP
 
 Claude Code:
 
 ```sh
-claude mcp add --scope user und -- node /path/to/und-agentic-browser/dist/cli/bin.js mcp
+claude mcp add --scope user und -- und mcp                                                # global install
+claude mcp add --scope user und -- node /path/to/und-agentic-browser/dist/cli/bin.js mcp  # clone
 ```
 
-Add `--live --live-open` to watch the agent, approve actions, and take over for CAPTCHAs or MFA in your browser. On Windows, write the path with forward slashes (`C:/Users/you/und-agentic-browser/dist/cli/bin.js`) or doubled backslashes.
+Add `--live --live-open` to watch the agent, approve actions, and take over for CAPTCHAs or MFA in your browser. On Windows, MCP clients cannot start the `und.cmd` shim directly: use `cmd /c und mcp`, or `node` with the path written with forward slashes (`C:/Users/you/und-agentic-browser/dist/cli/bin.js`).
 
 <details>
 <summary>Claude Desktop, Cursor, VS Code</summary>
 
-Claude Desktop (`claude_desktop_config.json`) and Cursor (`~/.cursor/mcp.json`):
+Claude Desktop (`claude_desktop_config.json`) and Cursor (`~/.cursor/mcp.json`), with a clone:
 
 ```json
 {
@@ -218,7 +240,7 @@ Ready-to-copy files for every client, the HTTP transport and all options: [docs/
 
 ### Library (TypeScript)
 
-In your project: `npm install https://github.com/mayank-urnextdoor/und-agentic-browser/releases/download/v0.1.0/und-agentic-browser-0.1.0.tgz` (prebuilt), `npm install github:mayank-urnextdoor/und-agentic-browser` (builds from source on install), or `npm install /path/to/und-agentic-browser` from a clone.
+Install it in your project with one of the [install routes](#install) (or `npm install /path/to/und-agentic-browser` from a built clone).
 
 ```ts
 import { createBrowser, sensitiveActionGate, PolicyViolationError } from 'und-agentic-browser';
@@ -422,6 +444,26 @@ Typed values become `{{variables}}` and are never stored in the flow. Replay goe
 - `und scrape` honours robots.txt (RFC 9309) and `Crawl-delay`, waits at least 1 s between requests to one host by default, and retries 429/503 after `Retry-After`. `--ignore-robots` exists for sites you own or may crawl, and prints a warning.
 
 See [docs/identity.md](docs/identity.md).
+
+## Configuration
+
+Each command takes flags (`und <command> --help`), and the library takes options in `createBrowser()`. Many settings can also come from environment variables. The ones you are most likely to need:
+
+| Variable | Flag | What it does |
+|---|---|---|
+| `UND_ENGINE` | `--engine` | `auto` (default), `lite`, `obscura`, `lightpanda`, `cdp`, `chromium` |
+| `UND_DISABLE_ENGINES` | | Engines to treat as unavailable, e.g. `obscura,lightpanda` |
+| `UND_ALLOW_PRIVATE_NETWORK` | `--allow-private-network` | Turn SSRF protection off (local development only) |
+| `UND_CDP_ENDPOINT` | `--cdp-endpoint` | Enables the `cdp` engine |
+| `UND_CHROMIUM_EXECUTABLE` | | Use a specific Chromium or Chrome binary |
+| `UND_OBSCURA_BIN`, `UND_LIGHTPANDA_BIN` | | Paths to the Obscura and Lightpanda binaries (otherwise PATH) |
+| `UND_AUDIT_LOG`, `UND_AUDIT_KEY` | `--audit` | Hash-chained JSONL audit log, and an HMAC key for the chain |
+| `UND_SECRETS_FILE`, `UND_SECRET_<NAME>` | | Origin-bound vault secrets, used as `secret:name` |
+| `UND_MCP_TOKEN` | `--token` (mcp) | Bearer token for `und mcp --http` |
+| `UND_SERVE_TOKEN` | `--token` (serve) | Token for `und serve` (required off loopback) |
+| `UND_CACHE_DIR` | | Router memory and live-view URL files |
+
+All variables, with defaults: [ARCHITECTURE.md](ARCHITECTURE.md#configuration).
 
 ## Benchmarks
 

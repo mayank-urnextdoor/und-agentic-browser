@@ -24,7 +24,7 @@ A `.js`/`.mjs`/`.cjs` path runs under the current Node, so a wrapper script can 
 
 ### Obscura
 
-```
+```sh
 obscura serve --host 127.0.0.1 --port 0 --ready-file <tmp>.json --quiet \
   --user-agent "Mozilla/5.0 (compatible; Obscura/<v>) und-agentic-browser/<v> (+repo)" \
   [--allow-private-network]
@@ -38,7 +38,7 @@ env: OBSCURA_CDP_TOKEN=<32 random bytes, hex>
 
 ### Lightpanda (untested live)
 
-```
+```sh
 lightpanda serve --host 127.0.0.1 --port <free port> \
   --user-agent-suffix "und-agentic-browser/<v> (+repo)" [--block-private-networks]
 ```

@@ -20,7 +20,7 @@ const browser = await chromium.connectOverCDP('http://127.0.0.1:9222', { headers
 
 ## Design
 
-```
+```text
 client ──WS──▶ und serve: token, Host/Origin checks, CDP filter ──pipe──▶ Chromium (fresh per connection)
                                                                           │ all HTTP(S), WS
                          loopback policy proxy (SSRF, schemes, blocklist) ◀┘

@@ -132,7 +132,7 @@ For every element step the replayer takes a fresh snapshot and:
 
 A step that needed anything but its primary locator is reported as `healed`, with how (`fallback` or `fuzzy`), the score for fuzzy matches and the primary locator that failed:
 
-```
+```text
 replay "settings": passed in 2210 ms (4 steps, 2 healed, 0 failed)
     1. ok     goto http://127.0.0.1:61022/settings
     2. healed fill textbox "Work email" with {{work_email}}  [role textbox "Work email"]

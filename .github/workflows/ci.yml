@@ -13,7 +13,7 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Actions are pinned to full commit SHAs (tags can be moved); Dependabot keeps them current.
+# Actions are pinned to full commit SHAs (tags can be moved); maintainers update the pins by hand.
 jobs:
   test:
     name: test (${{ matrix.os }}, node ${{ matrix.node }})

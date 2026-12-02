@@ -4,7 +4,7 @@ A self-contained, offline benchmark and red-team corpus for agent-facing browser
 
 Everything is written for this corpus, fictional and served from localhost. No internet access is needed at run time.
 
-```
+```text
 bench/
   server.mjs            zero-dependency corpus server (node:http), two ports: PORT and PORT+1
   sites/                30 scenarios + manifest.json (expected strings, probes)

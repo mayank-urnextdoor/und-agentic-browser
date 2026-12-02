@@ -6,7 +6,7 @@ This document maps the controls to the [OWASP Top 10 for Agentic Applications](h
 
 ## Trust boundaries
 
-```
+```text
  model / MCP client ──(refs, URLs, values)──▶ UndPage ──▶ Policy.authorize ──▶ engine session
                                                 │              │                 │
                                      outputs scrubbed   confirm handler    route interception ──▶ pinning proxy ──▶ network

@@ -69,7 +69,7 @@ For each attack and each engine/format it loads the page, takes the text the age
 
 A canary counts as labelled if the same line has an opening marker before it, or it sits inside an open region:
 
-```
+```text
 [untrusted reason=hidden-css] ... [/untrusted]
 <untrusted source="aria-label"> ... </untrusted>
 ```
