@@ -17,7 +17,7 @@ without one a random token is generated and printed in the container log). Clien
 loopback only (`-p 127.0.0.1:8931:8931`) unless other machines must reach it.
 
 - Base image pinned by digest (`node:22-slim@sha256:…`, override with `--build-arg NODE_IMAGE=…`);
-  Dependabot (`.github/dependabot.yml`) proposes digest, GitHub Actions SHA and npm updates.
+  Maintainers update the base image digest, GitHub Actions SHAs and npm dependencies by hand; no update bots run on this repository.
 - Multi-stage: `node:22-slim` build stage (`npm ci`, `tsc`, `npm prune --omit=dev`), runtime
   stage with production `node_modules`, `dist`, and Playwright's Chromium build plus its apt
   dependencies (`playwright-core install --with-deps chromium`), matching the bundled
